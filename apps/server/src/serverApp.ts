@@ -12,6 +12,7 @@ import {
   removeAsset,
   writeAssetFile,
 } from "./assets";
+import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./projectAssets";
 import { createH3Client } from "./h3Client";
 import {
   canvasFilePath,
@@ -378,12 +379,19 @@ export function createApp(database: Database, options: { dataDirectory: string }
     res.json({ code: 200, data: { id: canvas.id, name }, message: "已重命名" });
   });
 
-  app.delete("/api/canvases/:id", (req, res) => {
+  app.delete("/api/canvases/:id", async (req, res, next) => {
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
-    deleteCanvasRow.run(canvas.id);
-    if (existsSync(canvas.file)) rmSync(canvas.file, { force: true });
-    res.json({ code: 200, data: null, message: "已删除" });
+    try {
+      deleteCanvasRow.run(canvas.id);
+      if (existsSync(canvas.file)) rmSync(canvas.file, { force: true });
+      // 画布删除后，只属于它的节点素材也一起清理（素材库里的文件不受影响）。
+      const project = findProject.get(canvas.projectId);
+      if (project) await removeCanvasAssets(project.directory, canvas.id);
+      res.json({ code: 200, data: null, message: "已删除" });
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ---------- 上传 ----------
@@ -407,19 +415,19 @@ export function createApp(database: Database, options: { dataDirectory: string }
   // 全局素材库：跨项目共用的图片 / 视频 / 音频文件树，页面按路径读写。
   const assetQuery = z.object({ path: z.string().trim().min(1).max(1024) });
 
-  app.get("/api/assets/list", (_req, res, next) => {
+  app.get("/api/assets/list", async (_req, res, next) => {
     try {
       res.set("Cache-Control", "no-store");
-      res.json({ code: 200, data: listAssetTree(options.dataDirectory), message: "成功" });
+      res.json({ code: 200, data: await listAssetTree(options.dataDirectory), message: "成功" });
     } catch (error) {
       next(error);
     }
   });
 
-  app.get("/api/assets/read", (req, res, next) => {
+  app.get("/api/assets/read", async (req, res, next) => {
     try {
       const path = typeof req.query.path === "string" ? req.query.path : "";
-      const file = readAssetFile(options.dataDirectory, path);
+      const file = await readAssetFile(options.dataDirectory, path);
       res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       if (req.query.download === "true") res.attachment(basename(file.absolute));
       res.sendFile(file.absolute, { dotfiles: "allow" }, (error) => {
@@ -430,45 +438,98 @@ export function createApp(database: Database, options: { dataDirectory: string }
     }
   });
 
-  app.put("/api/assets/save", express.raw({ type: () => true, limit: "100mb" }), (req, res, next) => {
+  app.put("/api/assets/save", express.raw({ type: () => true, limit: "100mb" }), async (req, res, next) => {
     try {
       const path = typeof req.query.path === "string" ? req.query.path : "";
       const body = req.body as Buffer | undefined;
       if (!Buffer.isBuffer(body) || !body.length) {
         return res.status(400).json({ code: 400, data: null, message: "素材内容为空" });
       }
-      const saved = writeAssetFile(options.dataDirectory, path, body, { overwrite: req.query.overwrite === "true" });
+      // 与 Toonflow 一致：不覆盖已有素材；带 revision 时才按乐观锁覆盖。
+      const revision = typeof req.query.revision === "string" ? req.query.revision : undefined;
+      const saved = await writeAssetFile(options.dataDirectory, path, body, { revision });
       res.status(201).json({ code: 201, data: saved, message: "已保存到素材库" });
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/assets/mkdir", (req, res, next) => {
+  app.post("/api/assets/mkdir", async (req, res, next) => {
     try {
       const { path } = assetQuery.parse(req.body);
-      res.status(201).json({ code: 201, data: createAssetDirectory(options.dataDirectory, path), message: "已创建文件夹" });
+      res
+        .status(201)
+        .json({ code: 201, data: await createAssetDirectory(options.dataDirectory, path), message: "已创建文件夹" });
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/assets/rename", (req, res, next) => {
+  app.post("/api/assets/rename", async (req, res, next) => {
     try {
       const { path, target } = z
         .object({ path: z.string().trim().min(1).max(1024), target: z.string().trim().min(1).max(1024) })
         .parse(req.body);
-      res.json({ code: 200, data: moveAsset(options.dataDirectory, path, target), message: "已保存" });
+      res.json({ code: 200, data: await moveAsset(options.dataDirectory, path, target), message: "已保存" });
     } catch (error) {
       next(error);
     }
   });
 
-  app.delete("/api/assets/remove", (req, res, next) => {
+  app.delete("/api/assets/remove", async (req, res, next) => {
     try {
       const { path } = assetQuery.parse(req.body);
-      removeAsset(options.dataDirectory, path);
+      await removeAsset(options.dataDirectory, path);
       res.json({ code: 200, data: null, message: "已删除" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ---------- 项目内素材（插入画布时复制，项目文件夹自包含） ----------
+  app.get("/api/projects/:id/assets", async (req, res, next) => {
+    try {
+      const project = requireProject(req.params.id);
+      if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
+      const path = typeof req.query.path === "string" ? req.query.path : "";
+      const file = await readProjectAsset(project.directory, path);
+      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      if (req.query.download === "true") res.attachment(basename(file.absolute));
+      res.sendFile(file.absolute, { dotfiles: "allow" }, (error) => {
+        if (error && !res.headersSent) next(error);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.put("/api/projects/:id/assets", express.raw({ type: () => true, limit: "100mb" }), async (req, res, next) => {
+    try {
+      const project = requireProject(req.params.id);
+      if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
+      if (!directoryExists(project.directory)) {
+        return res.status(404).json({ code: 404, data: null, message: "项目文件夹不存在" });
+      }
+      const { canvas, node, name } = z
+        .object({
+          canvas: z.string().trim().min(1).max(64),
+          node: z.string().trim().min(1).max(64),
+          name: z.string().trim().max(255).optional(),
+        })
+        .parse(req.query);
+      const body = req.body as Buffer | undefined;
+      if (!Buffer.isBuffer(body) || !body.length) {
+        return res.status(400).json({ code: 400, data: null, message: "素材内容为空" });
+      }
+      const relativePath = await writeProjectAsset(project.directory, canvas, node, name ?? "asset", body);
+      res.status(201).json({
+        code: 201,
+        data: {
+          path: relativePath,
+          url: `/api/projects/${encodeURIComponent(project.id)}/assets?path=${encodeURIComponent(relativePath)}`,
+        },
+        message: "已复制到项目",
+      });
     } catch (error) {
       next(error);
     }

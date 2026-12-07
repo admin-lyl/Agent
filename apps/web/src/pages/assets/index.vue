@@ -49,11 +49,21 @@
     </aside>
 
     <div class="assetsMain">
+      <nav class="breadcrumb" aria-label="当前目录">
+        <button type="button" :class="{ current: scope === '.' }" @click="selectScope('.')">素材库</button>
+        <template v-for="part in breadcrumb" :key="part.path">
+          <IconChevronRight :size="13" aria-hidden="true" />
+          <button type="button" :class="{ current: part.path === scope }" @click="selectScope(part.path)">{{ part.name }}</button>
+        </template>
+      </nav>
+
       <header class="assetsHeader">
         <div class="headerText">
           <p class="kicker">LIBRARY</p>
           <h1>{{ scopeName }}</h1>
-          <p class="headerMeta">{{ scopeFiles.length }} 个素材<span v-if="scope !== '.'"> · {{ scope }}</span></p>
+          <p class="headerMeta">
+            {{ scopeFiles.length }} 个素材<span v-if="scopeDirectories.length"> · {{ scopeDirectories.length }} 个文件夹</span>
+          </p>
         </div>
         <div class="headerActions">
           <label class="searchBox">
@@ -69,16 +79,29 @@
               <IconX :size="13" />
             </button>
           </label>
-          <button class="ghostButton" type="button" @click="startCreateFolder">
+          <button class="ghostButton" type="button" :disabled="folderDraft" @click="startFolderDraft">
             <IconFolderPlus :size="15" aria-hidden="true" />
             <span>新建文件夹</span>
           </button>
-          <button class="uploadButton" type="button" :disabled="uploading" @click="fileInput?.click()">
+          <button class="uploadButton" type="button" :disabled="uploading || folderDraft" @click="fileInput?.click()">
             <IconUpload :size="15" aria-hidden="true" />
             <span>{{ uploading ? "上传中…" : "本地上传" }}</span>
           </button>
         </div>
       </header>
+
+      <form v-if="folderDraft" class="newFolderRow" @submit.prevent="saveFolderDraft">
+        <IconFolderPlus :size="18" aria-hidden="true" />
+        <input
+          ref="folderInput"
+          v-model="folderName"
+          class="folderNameInput"
+          aria-label="新文件夹名称"
+          :disabled="folderSaving"
+          @keydown.esc.prevent.stop="cancelFolderDraft" />
+        <button class="createFolderButton" type="submit" :disabled="!folderName.trim() || folderSaving">创建</button>
+        <button class="ghostButton" type="button" :disabled="folderSaving" @click="cancelFolderDraft">取消</button>
+      </form>
 
       <div class="kindTabs" role="tablist" aria-label="素材类型">
         <button
@@ -96,9 +119,13 @@
 
       <div v-if="loading && !entries.length" class="assetsHint">正在读取素材库…</div>
 
-      <div v-else-if="visibleFiles.length" class="assetGrid">
-        <article v-for="entry in visibleFiles" :key="entry.path" class="assetCard">
-          <button class="cardMedia" type="button" :title="entry.name" @click="openPreview(entry)">
+      <div v-else-if="visibleEntries.length" class="assetGrid">
+        <article v-for="entry in visibleEntries" :key="entry.path" class="assetCard" :class="{ folderCard: entry.type === 'directory' }">
+          <button v-if="entry.type === 'directory'" class="cardMedia folderMedia" type="button" :title="entry.name" @click="selectScope(entry.path)">
+            <span class="folderGlyph"><IconFolder :size="34" /></span>
+            <span class="kindBadge">文件夹</span>
+          </button>
+          <button v-else class="cardMedia" type="button" :title="entry.name" @click="openPreview(entry)">
             <img v-if="assetKind(entry.name) === 'image'" :src="assetReadUrl(entry.path)" :alt="entry.name" loading="lazy" />
             <span v-else class="cardGlyph">
               <IconMovie v-if="assetKind(entry.name) === 'video'" :size="26" />
@@ -111,19 +138,26 @@
           <div class="cardMeta">
             <div class="cardTitles">
               <strong :title="entry.name" dir="auto">{{ entry.name }}</strong>
-              <span>{{ formatAssetSize(entry.size) || "—" }}<template v-if="folderOf(entry.path)"> · {{ folderOf(entry.path) }}</template></span>
+              <span>{{ entryMeta(entry) }}</span>
             </div>
-            <el-dropdown trigger="click" placement="bottom-end" @command="(command: string) => onFileCommand(command, entry)">
+            <el-dropdown trigger="click" placement="bottom-end" @command="(command: string) => onEntryCommand(command, entry)">
               <button class="cardMore" type="button" :aria-label="`${entry.name} 的更多操作`" title="更多操作">
                 <IconDots :size="15" />
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="preview">预览</el-dropdown-item>
-                  <el-dropdown-item command="download">下载</el-dropdown-item>
-                  <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                  <el-dropdown-item command="move">移动到…</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                  <template v-if="entry.type === 'directory'">
+                    <el-dropdown-item command="open">打开文件夹</el-dropdown-item>
+                    <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>删除文件夹</el-dropdown-item>
+                  </template>
+                  <template v-else>
+                    <el-dropdown-item command="preview">预览</el-dropdown-item>
+                    <el-dropdown-item command="download">下载</el-dropdown-item>
+                    <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                    <el-dropdown-item command="move">移动到…</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                  </template>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -209,9 +243,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  IconChevronRight,
   IconDots,
   IconFile,
   IconFolder,
@@ -256,6 +291,10 @@ const preview = ref<{ name: string; path: string; kind: AssetKind; text?: string
 const moveVisible = ref(false);
 const moveTarget = ref(".");
 const moving = ref(false);
+const folderDraft = ref(false);
+const folderName = ref("");
+const folderInput = ref<HTMLInputElement>();
+const folderSaving = ref(false);
 let moveEntry: AssetEntry | undefined;
 
 type FolderRow = { path: string; name: string; depth: number; files: number };
@@ -306,31 +345,65 @@ const fileCount = computed(() => allFiles.value.length);
 const folderCount = computed(() => countFolders(entries.value));
 const folderRows = computed(() => folderRowsOf(entries.value));
 const scopeName = computed(() => (scope.value === "." ? "全部素材" : (scope.value.split("/").pop() ?? scope.value)));
-const scopeFiles = computed(() => (scope.value === "." ? allFiles.value : walkFiles(findFolder(scope.value)?.children ?? [])));
+const breadcrumb = computed(() =>
+  scope.value === "."
+    ? []
+    : scope.value.split("/").map((name, index, parts) => ({ name, path: parts.slice(0, index + 1).join("/") })),
+);
+/** 与 Toonflow 一致：根目录列出全部素材（递归），进入文件夹后列出该目录的子项（含子文件夹）。 */
+const scopeEntries = computed(() => {
+  const items = scope.value === "." ? allFiles.value : (findFolder(scope.value)?.children ?? []);
+  return [...items].sort(
+    (left, right) =>
+      Number(right.type === "directory") - Number(left.type === "directory") ||
+      left.name.localeCompare(right.name, "zh-CN", { numeric: true }),
+  );
+});
+const scopeFiles = computed(() => scopeEntries.value.filter((entry) => entry.type === "file"));
+const scopeDirectories = computed(() => scopeEntries.value.filter((entry) => entry.type === "directory"));
 const folderOptions = computed(() => [
   { path: ".", label: "素材库" },
   ...folderRows.value.map((folder) => ({ path: folder.path, label: `素材库 / ${folder.path.split("/").join(" / ")}` })),
 ]);
 
+/** 类型标签与 Toonflow 一致：全部 / 图片 / 视频 / 音频 / 其他（文本、未知都归到其他）。 */
 const kindTabs = computed(() => {
-  const count = (kind: AssetKind) => scopeFiles.value.filter((entry) => assetKind(entry.name) === kind).length;
+  const kindOf = (entry: AssetEntry) => assetKind(entry.name);
+  const media = (kind: AssetKind) => scopeFiles.value.filter((entry) => kindOf(entry) === kind).length;
+  const other = scopeFiles.value.filter((entry) => !["image", "video", "audio"].includes(kindOf(entry))).length;
   return [
     { key: "all" as const, label: "全部", count: scopeFiles.value.length },
-    { key: "image" as const, label: "图片", count: count("image") },
-    { key: "video" as const, label: "视频", count: count("video") },
-    { key: "audio" as const, label: "音频", count: count("audio") },
-    { key: "text" as const, label: "文本", count: count("text") },
-    { key: "other" as const, label: "其他", count: count("other") },
+    { key: "image" as const, label: "图片", count: media("image") },
+    { key: "video" as const, label: "视频", count: media("video") },
+    { key: "audio" as const, label: "音频", count: media("audio") },
+    { key: "other" as const, label: "其他", count: other },
   ];
 });
 
-const visibleFiles = computed(() => {
+function matchesKind(entry: AssetEntry) {
+  if (kindFilter.value === "all") return true;
+  const kind = assetKind(entry.name);
+  if (kindFilter.value === "other") return !["image", "video", "audio"].includes(kind);
+  return kind === kindFilter.value;
+}
+
+const visibleEntries = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase();
-  return scopeFiles.value.filter((entry) => {
-    if (kindFilter.value !== "all" && assetKind(entry.name) !== kindFilter.value) return false;
+  return scopeEntries.value.filter((entry) => {
+    // 筛选某一类型时只留文件；文件夹始终只在「全部」里显示。
+    if (kindFilter.value !== "all" && entry.type === "directory") return false;
+    if (entry.type === "file" && !matchesKind(entry)) return false;
     return !keyword || entry.name.toLocaleLowerCase().includes(keyword) || entry.path.toLocaleLowerCase().includes(keyword);
   });
 });
+
+function entryMeta(entry: AssetEntry) {
+  if (entry.type === "directory") return `${walkFiles(entry.children ?? []).length} 个项目`;
+  const size = formatAssetSize(entry.size);
+  // 根目录是跨文件夹的平铺列表，显示所在文件夹；进入文件夹后显示类型。
+  if (scope.value === ".") return [size, folderOf(entry.path) || "素材库"].filter(Boolean).join(" · ");
+  return [size, assetKindLabels[assetKind(entry.name)]].filter(Boolean).join(" · ");
+}
 
 function folderOf(path: string) {
   return path.split("/").slice(0, -1).join("/");
@@ -374,7 +447,8 @@ function openPreview(entry: AssetEntry) {
     });
 }
 
-async function onFileCommand(command: string, entry: AssetEntry) {
+async function onEntryCommand(command: string, entry: AssetEntry) {
+  if (command === "open") return selectScope(entry.path);
   if (command === "preview") return openPreview(entry);
   if (command === "download") {
     try {
@@ -396,25 +470,33 @@ async function onFolderCommand(command: string, path: string) {
   if (command === "delete") return deleteEntry(folder);
 }
 
-async function startCreateFolder() {
+function startFolderDraft() {
+  folderDraft.value = true;
+  folderName.value = "新建文件夹";
+  void nextTick(() => folderInput.value?.select());
+}
+
+function cancelFolderDraft() {
+  folderDraft.value = false;
+  folderName.value = "";
+}
+
+async function saveFolderDraft() {
+  const name = folderName.value.trim();
+  if (!name || folderSaving.value) return;
+  if (/[\\/]/.test(name)) return void ElMessage.warning("文件夹名称不能包含斜杠");
+  folderSaving.value = true;
   try {
-    const { value } = await ElMessageBox.prompt(
-      scope.value === "." ? "文件夹会创建在素材库根目录" : `文件夹会创建在「${scope.value}」里`,
-      "新建文件夹",
-      {
-        inputValue: "新建文件夹",
-        inputValidator: (input: string) => (!!input?.trim() && !/[\\/]/.test(input) ? true : "名称不能为空且不能包含斜杠"),
-        confirmButtonText: "创建",
-        cancelButtonText: "取消",
-      },
-    );
-    const path = scope.value === "." ? value.trim() : `${scope.value}/${value.trim()}`;
+    const path = scope.value === "." ? name : `${scope.value}/${name}`;
     await createAssetFolder(path);
+    cancelFolderDraft();
     ElMessage.success("已创建文件夹");
     await refresh();
     selectScope(path);
   } catch (error) {
-    if (error !== "cancel" && error !== "close") ElMessage.error(messageOf(error));
+    ElMessage.error(messageOf(error));
+  } finally {
+    folderSaving.value = false;
   }
 }
 
@@ -733,6 +815,107 @@ onMounted(refresh);
   align-items: flex-end;
   justify-content: space-between;
   gap: 18px;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  color: #6f7972;
+  font-size: 12px;
+}
+
+.breadcrumb svg {
+  flex: 0 0 auto;
+  color: #5f6862;
+}
+
+.breadcrumb button {
+  max-width: 220px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #9aa59c;
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.breadcrumb button:hover {
+  color: var(--accent);
+}
+
+.breadcrumb button.current {
+  color: #e8ebe8;
+  cursor: default;
+}
+
+.newFolderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid #343a35;
+  border-radius: 10px;
+  background: #1b201c;
+  color: #8d968f;
+}
+
+.folderNameInput {
+  width: min(320px, 42vw);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #343a35;
+  border-radius: 8px;
+  outline: none;
+  background: #141715;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.folderNameInput:focus {
+  border-color: #5b7350;
+}
+
+.createFolderButton {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #182015;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.createFolderButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.folderMedia {
+  background: #191d1a;
+}
+
+.folderGlyph {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  border: 1px solid #333a34;
+  border-radius: 14px;
+  background: #1b201c;
+  color: var(--accent);
 }
 
 .kicker {

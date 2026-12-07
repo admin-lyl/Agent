@@ -92,9 +92,10 @@ export function listAssets() {
   return request<{ root: string; entries: AssetEntry[] }>("/api/assets/list");
 }
 
-export function saveAsset(path: string, content: Blob, options: { overwrite?: boolean } = {}) {
-  return request<{ path: string; size: number }>(
-    `/api/assets/save?path=${encodeURIComponent(path)}${options.overwrite ? "&overwrite=true" : ""}`,
+/** 写入素材：与 Toonflow 一致，默认只新建不覆盖（重名返回 409）。 */
+export function saveAsset(path: string, content: Blob) {
+  return request<{ path: string; size: number; revision: string }>(
+    `/api/assets/save?path=${encodeURIComponent(path)}`,
     {
       method: "PUT",
       headers: { "Content-Type": content.type || "application/octet-stream" },
@@ -152,4 +153,41 @@ export async function downloadAsset(path: string, name: string) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * 把素材库文件复制进项目，返回项目内素材地址。
+ * 与 Toonflow 一致：插入画布的素材落在 <项目>/assets/<画布>/<节点>/，画布不再依赖素材库。
+ */
+export async function copyAssetToProject(
+  projectId: string,
+  canvasId: string,
+  nodeId: string,
+  entry: AssetEntry,
+  signal?: AbortSignal,
+) {
+  const blob = await fetchAssetBlob(entry.path);
+  return uploadProjectBlob(projectId, canvasId, nodeId, entry.name, blob, signal);
+}
+
+export async function uploadProjectBlob(
+  projectId: string,
+  canvasId: string,
+  nodeId: string,
+  name: string,
+  blob: Blob,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ canvas: canvasId, node: nodeId, name });
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets?${query}`, {
+    method: "PUT",
+    headers: { "Content-Type": blob.type || "application/octet-stream" },
+    body: blob,
+    signal,
+  });
+  const payload = (await response.json().catch(() => undefined)) as
+    | { code: number; data: { path: string; url: string }; message: string }
+    | undefined;
+  if (!response.ok || !payload) throw new Error(payload?.message || `复制到项目失败（HTTP ${response.status}）`);
+  return payload.data.url;
 }

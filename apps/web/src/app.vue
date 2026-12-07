@@ -8,10 +8,11 @@
     @open="openCanvas"
     @rename="(name) => (project = project ? { ...project, name } : project)" />
   <canvasPage
-    v-else-if="page === 'canvas' && canvas"
+    v-else-if="page === 'canvas' && canvas && project"
     :key="canvas.id"
     :canvas-id="canvas.id"
     :canvas-name="canvas.name"
+    :project-id="project.id"
     :initial-prompt="initialPrompt"
     @back="backToProject"
     @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />

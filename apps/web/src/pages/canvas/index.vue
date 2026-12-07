@@ -125,6 +125,7 @@
         :visible="assetsVisible"
         @close="assetsVisible = false"
         @insert="insertAsset"
+        @insert-many="insertAssets"
         @pick="onAssetPicked"
         @pick-cancel="finishAssetPick(undefined)" />
 
@@ -170,6 +171,7 @@ import {
   assetIdentityFromUrl,
   assetKind,
   assetReadUrl,
+  copyAssetToProject,
   type AssetEntry,
   type AssetKind,
 } from "../../lib/assetApi";
@@ -189,7 +191,7 @@ import { useCanvasHistory } from "./useCanvasHistory";
 import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
 import { canvasNodeActionsKey } from "./canvasContext";
 
-const props = defineProps<{ canvasId: string; canvasName: string; initialPrompt?: string }>();
+const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; initialPrompt?: string }>();
 const emit = defineEmits<{ back: []; rename: [name: string] }>();
 
 const flowId = `h3-canvas-${props.canvasId}`;
@@ -804,7 +806,7 @@ async function onDrop(event: DragEvent) {
   // 从素材库拖进来的文件只有库内相对路径，直接按扩展名生成素材节点。
   const assetPath = event.dataTransfer?.getData(assetDragType);
   if (assetPath) {
-    insertAsset({ name: assetPath.split("/").pop() ?? assetPath, path: assetPath, type: "file" }, point);
+    await insertAsset({ name: assetPath.split("/").pop() ?? assetPath, path: assetPath, type: "file" }, point);
     return;
   }
   const files = [...(event.dataTransfer?.files ?? [])];
@@ -872,25 +874,55 @@ function assetNodeType(entry: AssetEntry): NodeType | undefined {
   return kind === "image" ? "image" : kind === "video" ? "video" : undefined;
 }
 
-/** 把素材库文件放到画布上：图片生图片节点，视频生视频节点，节点直接引用素材库地址。 */
-function insertAsset(entry: AssetEntry, position?: { x: number; y: number }) {
+/** 把素材文件落到项目里（与 Toonflow 一致：插入画布会复制，项目自包含）。 */
+async function materializeAsset(entry: AssetEntry, nodeId: string) {
+  if (!props.projectId) return assetReadUrl(entry.path);
+  return copyAssetToProject(props.projectId, props.canvasId, nodeId, entry);
+}
+
+/** 把素材库文件放到画布上：图片生图片节点，视频生视频节点，文件复制进项目。 */
+async function insertAsset(entry: AssetEntry, position?: { x: number; y: number }) {
   const type = assetNodeType(entry);
   if (!type) return void ElMessage.warning("仅支持把图片或视频素材插入画布");
   const rect = workspace.value?.getBoundingClientRect();
   const base = position
     ?? (rect ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 240, y: 240 });
   const node = createNode(type, { x: base.x - 120, y: base.y - 80 });
-  node.data.url = assetReadUrl(entry.path);
+  try {
+    node.data.url = await materializeAsset(entry, node.id);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "素材复制失败");
+    return;
+  }
   node.data.mediaName = entry.name;
   node.data.status = "done";
   deselectAll();
   node.selected = true;
   flow.addNodes(node);
+  return node;
 }
 
-function applyAssetToNode(id: string, entry: AssetEntry) {
+/** 一次插入多个素材：每个素材复制一份到项目，按 36px 阶梯错开摆放。 */
+async function insertAssets(entries: AssetEntry[], position?: { x: number; y: number }) {
+  if (!entries.length) return;
+  const rect = workspace.value?.getBoundingClientRect();
+  const base = position
+    ?? (rect ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 240, y: 240 });
+  let offset = 0;
+  for (const entry of entries) {
+    await insertAsset(entry, { x: base.x + offset, y: base.y + offset });
+    offset += 36;
+  }
+}
+
+async function applyAssetToNode(id: string, entry: AssetEntry) {
   if (!assetNodeType(entry)) return void ElMessage.warning("该节点只接受图片或视频素材");
-  flow.updateNodeData(id, { url: assetReadUrl(entry.path), mediaName: entry.name, status: "done" });
+  try {
+    const url = await materializeAsset(entry, id);
+    flow.updateNodeData(id, { url, mediaName: entry.name, status: "done" });
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "素材复制失败");
+  }
 }
 
 async function pickAssetForNode(id: string) {
@@ -898,7 +930,7 @@ async function pickAssetForNode(id: string) {
   if (!node) return;
   const kind: AssetKind = node.type === "video" ? "video" : "image";
   const entry = await chooseAsset([kind]);
-  if (entry) applyAssetToNode(id, entry);
+  if (entry) await applyAssetToNode(id, entry);
 }
 
 function suggestedAssetName(node: CanvasNode) {

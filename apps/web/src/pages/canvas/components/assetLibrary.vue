@@ -56,11 +56,15 @@
           v-for="row in rows"
           :key="row.entry.path"
           class="assetRow"
-          :class="{ active: row.entry.type === 'directory' && row.entry.path === currentPath, file: row.entry.type === 'file' }"
+          :class="{
+            active: row.entry.type === 'directory' && row.entry.path === currentPath,
+            file: row.entry.type === 'file',
+            picked: picked.has(row.entry.path),
+          }"
           :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
           :draggable="row.entry.type === 'file'"
           :title="row.entry.name"
-          @click="onRowClick(row.entry)"
+          @click="onRowClick(row.entry, $event)"
           @dblclick.stop="onRowDoubleClick(row.entry)"
           @contextmenu.prevent.stop="openEntryMenu($event, row.entry)"
           @dragstart.stop="onDragStart($event, row.entry)">
@@ -75,6 +79,9 @@
             <IconMovie v-else-if="assetKind(row.entry.name) === 'video'" :size="16" />
             <IconMusic v-else-if="assetKind(row.entry.name) === 'audio'" :size="16" />
             <IconFile v-else :size="16" />
+          </span>
+          <span v-if="row.entry.type === 'file'" class="pickedMark" :class="{ on: picked.has(row.entry.path) }" aria-hidden="true">
+            <IconCheck v-if="picked.has(row.entry.path)" :size="11" />
           </span>
           <span class="assetName" dir="auto">{{ row.entry.name }}</span>
           <span v-if="row.entry.type === 'file'" class="assetMeta">{{ formatAssetSize(row.entry.size) }}</span>
@@ -92,6 +99,14 @@
             @click.stop="openEntryMenu($event, row.entry)" />
         </div>
       </el-scrollbar>
+    </div>
+
+    <div v-if="!pickKinds && pickedEntries.length" class="pickedBar">
+      <span>已选 {{ pickedEntries.length }} 个素材</span>
+      <div class="pickedActions">
+        <el-button text size="small" @click="clearPicked">清空</el-button>
+        <el-button size="small" type="primary" @click="insertPicked">插入画布</el-button>
+      </div>
     </div>
 
     <footer class="libraryFooter">
@@ -210,6 +225,7 @@
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconDots,
@@ -249,6 +265,7 @@ const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{
   close: [];
   insert: [entry: AssetEntry];
+  "insert-many": [entries: AssetEntry[]];
   pick: [entry: AssetEntry];
   "pick-cancel": [];
 }>();
@@ -264,6 +281,7 @@ const expanded = ref<string[]>([]);
 const fileInput = ref<HTMLInputElement>();
 const preview = ref<{ name: string; path: string; kind: AssetKind }>();
 const pickKinds = ref<AssetKind[]>();
+const picked = ref<Set<string>>(new Set());
 
 const menu = ref<{ visible: boolean; x: number; y: number; entry?: AssetEntry }>({ visible: false, x: 0, y: 0 });
 const saveVisible = ref(false);
@@ -371,12 +389,46 @@ function existingNames(directory: string) {
   return new Set(childrenOf(directory).map((item) => item.name.toLocaleLowerCase()));
 }
 
+function allFilesOf(items: AssetEntry[], result: AssetEntry[] = []) {
+  for (const item of items) {
+    if (item.type === "directory") allFilesOf(item.children ?? [], result);
+    else result.push(item);
+  }
+  return result;
+}
+
+/** 已勾选素材（按素材库路径去重，文件被删除后自动失效）。 */
+const pickedEntries = computed(() => {
+  const index = new Map(allFilesOf(entries.value).map((entry) => [entry.path, entry]));
+  return [...picked.value].map((path) => index.get(path)).filter((entry): entry is AssetEntry => !!entry);
+});
+
+function clearPicked() {
+  picked.value = new Set();
+}
+
+function togglePicked(entry: AssetEntry, additive: boolean) {
+  const next = new Set(additive ? picked.value : []);
+  if (picked.value.has(entry.path)) next.delete(entry.path);
+  else next.add(entry.path);
+  picked.value = next;
+}
+
+function insertPicked() {
+  const entries = pickedEntries.value;
+  if (!entries.length) return;
+  clearPicked();
+  emit("insert-many", entries);
+}
+
 async function refresh() {
   loading.value = true;
   try {
     const data = await listAssets();
     root.value = data.root;
     entries.value = data.entries;
+    const existing = new Set(allFilesOf(data.entries).map((entry) => entry.path));
+    picked.value = new Set([...picked.value].filter((path) => existing.has(path)));
   } catch (error) {
     ElMessage.error(messageOf(error));
   } finally {
@@ -389,6 +441,7 @@ function close() {
   menu.value.visible = false;
   preview.value = undefined;
   pickKinds.value = undefined;
+  clearPicked();
   emit("close");
   // 关闭面板时如果还在选择素材，调用方需要收到取消，否则对话框会一直等下去。
   if (picking) emit("pick-cancel");
@@ -413,17 +466,20 @@ function cancelPick() {
 
 function startPick(kinds: AssetKind[]) {
   pickKinds.value = kinds;
+  clearPicked();
   menu.value.visible = false;
 }
 
-function onRowClick(entry: AssetEntry) {
+function onRowClick(entry: AssetEntry, event?: MouseEvent) {
   if (entry.type === "directory") {
     currentPath.value = entry.path;
     toggleFolder(entry.path);
     return;
   }
   currentPath.value = entry.path.split("/").slice(0, -1).join("/") || ".";
-  if (canPick(entry)) pick(entry);
+  if (canPick(entry)) return pick(entry);
+  // 浏览模式下单击选中；按住 Ctrl / ⌘ / Shift 追加，便于一次插入多个素材。
+  togglePicked(entry, !!event && (event.ctrlKey || event.metaKey || event.shiftKey));
 }
 
 function onRowDoubleClick(entry: AssetEntry) {
@@ -845,6 +901,49 @@ defineExpose({ refresh, openSave, startPick, cancelPick });
 
 .assetRow.active {
   background: var(--el-color-primary-light-9);
+}
+
+.assetRow.picked {
+  background: var(--el-color-primary-light-9);
+}
+
+.pickedMark {
+  display: flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--el-border-color-darker);
+  border-radius: 4px;
+  color: var(--el-color-primary);
+}
+
+.pickedMark.on {
+  border-color: var(--el-color-primary);
+}
+
+.pickedBar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-text-color-primary);
+  font-size: 11px;
+}
+
+.pickedActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pickedActions :deep(.el-button) {
+  margin: 0;
 }
 
 .assetRow.file[draggable="true"] {
