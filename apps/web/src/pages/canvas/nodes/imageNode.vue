@@ -12,6 +12,9 @@
         <span>上传图片</span>
         <small>支持拖入 PNG / JPG / WEBP</small>
       </button>
+      <div v-if="!data.url" class="libraryEntry">
+        <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
+      </div>
       <el-input
         v-if="data.url"
         v-model="data.mediaName"
@@ -22,26 +25,35 @@
     </div>
     <div class="nodeFooter">
       <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
-      <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
+      <div class="footerActions">
+        <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">素材库</el-button>
+        <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
+      </div>
     </div>
     <input ref="fileInput" class="hiddenInput" type="file" accept="image/*" @change="onFileChange" />
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { inject, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { IconPhotoPlus } from "@tabler/icons-vue";
+import { IconFolders, IconPhotoPlus } from "@tabler/icons-vue";
 import { uploadMedia } from "../canvasApi";
 import { statusText, type H3NodeData } from "../nodeSpecs";
+import { canvasNodeActionsKey } from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const actions = inject(canvasNodeActionsKey, undefined);
 const fileInput = ref<HTMLInputElement>();
 const uploading = ref(false);
 
 function pick() {
   fileInput.value?.click();
+}
+
+function pickFromLibrary() {
+  actions?.pickAssetForNode(props.id);
 }
 
 async function onFileChange(event: Event) {
@@ -123,9 +135,33 @@ async function applyFile(file: File) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding-top: 6px;
   color: var(--el-text-color-secondary);
   font-size: 11px;
+}
+
+.nodeFooter :deep(.el-button) {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.libraryEntry {
+  display: flex;
+  justify-content: center;
+}
+
+.libraryEntry :deep(.el-button) {
+  margin: 0;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 
 .hiddenInput {

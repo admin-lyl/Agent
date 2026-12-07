@@ -21,6 +21,7 @@
           <el-button :icon="IconArrowForwardUp" :disabled="!history.canRedo.value" @click="redo">重做</el-button>
         </el-button-group>
         <el-button :icon="IconDeviceFloppy" :loading="saving" @click="save(true)">保存</el-button>
+        <el-button :icon="IconFolders" :type="assetsVisible ? 'primary' : 'default'" @click="toggleAssets">素材库</el-button>
         <el-button :icon="IconMessageChatbot" :type="agentVisible ? 'primary' : 'default'" @click="agentVisible = !agentVisible">助手</el-button>
       </div>
     </header>
@@ -118,6 +119,15 @@
 
       <agentPanel v-if="agentVisible" :canvas-id="canvasId" @close="agentVisible = false" />
 
+      <assetLibrary
+        v-if="assetsVisible"
+        ref="assetLibraryRef"
+        :visible="assetsVisible"
+        @close="assetsVisible = false"
+        @insert="insertAsset"
+        @pick="onAssetPicked"
+        @pick-cancel="finishAssetPick(undefined)" />
+
       <input ref="uploadInput" class="hiddenInput" type="file" multiple accept="image/*,video/*" @change="onUploadChange" />
     </div>
   </div>
@@ -143,6 +153,7 @@ import {
   IconArrowForwardUp,
   IconArrowLeft,
   IconDeviceFloppy,
+  IconFolders,
   IconMessageChatbot,
   IconUnlink,
 } from "@tabler/icons-vue";
@@ -153,6 +164,15 @@ import addNodeMenu from "./components/addNodeMenu.vue";
 import canvasContextMenu, { type ContextMenuItem } from "./components/contextMenu.vue";
 import nodeSearch from "./components/nodeSearch.vue";
 import agentPanel from "./components/agentPanel.vue";
+import assetLibrary from "./components/assetLibrary.vue";
+import {
+  assetDragType,
+  assetIdentityFromUrl,
+  assetKind,
+  assetReadUrl,
+  type AssetEntry,
+  type AssetKind,
+} from "./assetApi";
 import { nodeTypes } from "./nodeTypes";
 import {
   filterTargets,
@@ -190,6 +210,9 @@ const tool = ref<"move" | "hand" | "select">("move");
 const snapEnabled = ref(false);
 const showEdges = ref(true);
 const agentVisible = ref(false);
+const assetsVisible = ref(false);
+const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
+let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
 let savedSnapshot = "";
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -252,6 +275,8 @@ provide(canvasNodeActionsKey, {
   duplicateNode: (id: string) => void duplicateNode(id),
   removeNode: (id: string) => removeNode(id),
   openNodeMenu: (id: string, event: MouseEvent) => openNodeMenu(id, event),
+  pickAssetForNode: (id: string) => void pickAssetForNode(id),
+  saveNodeToAssets: (id: string) => void saveNodesToAssets([id]),
 });
 
 onMounted(async () => {
@@ -440,11 +465,14 @@ function onPaneContextMenu(event: MouseEvent) {
 
 function onSelectionContextMenu({ event, nodes: selection }: { event: MouseEvent; nodes: GraphNode[] }) {
   event.preventDefault();
+  const mediaCount = selection.filter((node) => typeof node.data?.url === "string" && !!node.data.url).length;
   showContextMenu(event.clientX, event.clientY, [
     { key: "duplicate", label: "创建副本" },
     { key: "horizontal", label: "水平排列", disabled: selection.length < 2 },
     { key: "vertical", label: "垂直排列", disabled: selection.length < 2 },
     { key: "grid", label: "宫格排列", disabled: selection.length < 2 },
+    { key: "divider", label: "" },
+    { key: "saveAsset", label: `添加到素材库${mediaCount > 1 ? `（${mediaCount} 个）` : ""}`, disabled: !mediaCount },
     { key: "divider", label: "" },
     { key: "group", label: "打组", disabled: selection.filter((node) => node.type !== "canvasGroup").length < 2 },
     { key: "ungroup", label: "解组", disabled: !selection.some((node) => node.type === "canvasGroup") },
@@ -454,10 +482,15 @@ function onSelectionContextMenu({ event, nodes: selection }: { event: MouseEvent
 
 function openNodeMenu(id: string, event: MouseEvent) {
   const node = nodes.value.find((item) => item.id === id);
+  const hasMedia = !!node && typeof node.data?.url === "string" && !!node.data.url;
+  const canPickAsset = node?.type === "image" || node?.type === "video";
   showContextMenu(event.clientX, event.clientY, [
     { key: "duplicate", label: "创建副本" },
     { key: "copy", label: "复制节点" },
     { key: "divider", label: "" },
+    ...(canPickAsset ? [{ key: "pickAsset", label: "从素材库选择…" }] : []),
+    ...(hasMedia ? [{ key: "saveAsset", label: "添加到素材库…" }] : []),
+    ...(canPickAsset || hasMedia ? [{ key: "divider", label: "" }] : []),
     { key: "delete", label: "删除节点", danger: true },
   ], "node", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }), node?.type === "canvasGroup" ? id : id);
 }
@@ -492,6 +525,8 @@ function onContextSelect(key: string) {
   if (key === "arrange") return arrangeCanvas();
   if (key === "duplicate") return target === "node" ? void duplicateNode(nodeId) : void duplicateSelection();
   if (key === "copy") return void copyNode(nodeId);
+  if (key === "saveAsset") return void saveNodesToAssets(target === "node" ? [nodeId] : selectedIds());
+  if (key === "pickAsset") return void pickAssetForNode(nodeId);
   if (key === "delete") return target === "node" ? removeNode(nodeId) : deleteSelection();
   if (key === "group") return groupSelection();
   if (key === "ungroup") return ungroupSelection();
@@ -765,9 +800,16 @@ async function onUploadChange(event: Event) {
 
 async function onDrop(event: DragEvent) {
   event.preventDefault();
+  const point = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
+  // 从素材库拖进来的文件只有库内相对路径，直接按扩展名生成素材节点。
+  const assetPath = event.dataTransfer?.getData(assetDragType);
+  if (assetPath) {
+    insertAsset({ name: assetPath.split("/").pop() ?? assetPath, path: assetPath, type: "file" }, point);
+    return;
+  }
   const files = [...(event.dataTransfer?.files ?? [])];
   if (!files.length) return;
-  await createMediaNodes(files, flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
+  await createMediaNodes(files, point);
 }
 
 async function createMediaNodes(files: File[], position?: { x: number; y: number }) {
@@ -796,6 +838,89 @@ async function createMediaNodes(files: File[], position?: { x: number; y: number
       ElMessage.error(error instanceof Error ? error.message : "上传失败");
     }
   }
+}
+
+// ---------- 素材库 ----------
+function toggleAssets() {
+  assetsVisible.value = !assetsVisible.value;
+  // 收起面板时结束还在等待的选择，避免 pickAssetForNode 一直挂着。
+  if (!assetsVisible.value) finishAssetPick(undefined);
+}
+
+/** 打开素材库并进入选择模式，返回用户选中的素材；关闭或取消时返回 undefined。 */
+async function chooseAsset(accept: AssetKind[]) {
+  assetsVisible.value = true;
+  await nextTick();
+  assetLibraryRef.value?.startPick(accept);
+  return new Promise<AssetEntry | undefined>((resolve) => {
+    pendingAssetPick = resolve;
+  });
+}
+
+function finishAssetPick(entry?: AssetEntry) {
+  const resolve = pendingAssetPick;
+  pendingAssetPick = undefined;
+  resolve?.(entry);
+}
+
+function onAssetPicked(entry: AssetEntry) {
+  finishAssetPick(entry);
+}
+
+function assetNodeType(entry: AssetEntry): NodeType | undefined {
+  const kind = assetKind(entry.name);
+  return kind === "image" ? "image" : kind === "video" ? "video" : undefined;
+}
+
+/** 把素材库文件放到画布上：图片生图片节点，视频生视频节点，节点直接引用素材库地址。 */
+function insertAsset(entry: AssetEntry, position?: { x: number; y: number }) {
+  const type = assetNodeType(entry);
+  if (!type) return void ElMessage.warning("仅支持把图片或视频素材插入画布");
+  const rect = workspace.value?.getBoundingClientRect();
+  const base = position
+    ?? (rect ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 240, y: 240 });
+  const node = createNode(type, { x: base.x - 120, y: base.y - 80 });
+  node.data.url = assetReadUrl(entry.path);
+  node.data.mediaName = entry.name;
+  node.data.status = "done";
+  deselectAll();
+  node.selected = true;
+  flow.addNodes(node);
+}
+
+function applyAssetToNode(id: string, entry: AssetEntry) {
+  if (!assetNodeType(entry)) return void ElMessage.warning("该节点只接受图片或视频素材");
+  flow.updateNodeData(id, { url: assetReadUrl(entry.path), mediaName: entry.name, status: "done" });
+}
+
+async function pickAssetForNode(id: string) {
+  const node = nodes.value.find((item) => item.id === id);
+  if (!node) return;
+  const kind: AssetKind = node.type === "video" ? "video" : "image";
+  const entry = await chooseAsset([kind]);
+  if (entry) applyAssetToNode(id, entry);
+}
+
+function suggestedAssetName(node: CanvasNode) {
+  const identity = assetIdentityFromUrl(String(node.data?.url ?? ""));
+  const extension = identity.name.match(/\.[^./\\]+$/)?.[0] ?? "";
+  const base = (node.data?.mediaName || node.data?.label || "素材").trim();
+  if (extension && base.toLocaleLowerCase().endsWith(extension.toLocaleLowerCase())) return base;
+  return `${base}${extension}`;
+}
+
+/** 把节点的图片 / 视频输出收集成保存项，交给素材库的「保存到素材库」对话框。 */
+async function saveNodesToAssets(ids: string[]) {
+  const items = ids
+    .map((id) => nodes.value.find((node) => node.id === id))
+    .filter((node): node is CanvasNode => !!node && typeof node.data?.url === "string" && !!node.data.url)
+    .map((node) => ({ name: suggestedAssetName(node), url: String(node.data.url) }));
+  if (!items.length) return void ElMessage.warning("选中的节点还没有可保存的图片或视频");
+  // 保存对话框是模态的，先清掉选中态，避免浮动工具栏压在对话框上。
+  deselectAll();
+  assetsVisible.value = true;
+  await nextTick();
+  assetLibraryRef.value?.openSave(items);
 }
 
 // ---------- 键盘 ----------

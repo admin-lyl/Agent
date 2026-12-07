@@ -2,7 +2,7 @@
 
 本地优先的 AI 视频创作工作台：选一个**工作目录**，在里面**新建项目**，每个项目用若干张节点画布把「文本 → 图片 → 视频」的创作流程搭出来。
 
-画布与「工作目录 / 新建项目」两部分都以 [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app) 的创作工作区为参照重做：项目是工作目录下的独立文件夹，画布是项目里的 JSON 文件；画布交互保留了 Toonflow 的核心手感——端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等。实现换成 H3-Video 自己的轻量节点体系与后端（Bun + Express），不依赖 Toonflow 的插件/素材库/Agent 运行时。
+画布与「工作目录 / 新建项目」两部分都以 [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app) 的创作工作区为参照重做：项目是工作目录下的独立文件夹，画布是项目里的 JSON 文件；画布交互保留了 Toonflow 的核心手感——端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等。素材库同样按 Toonflow「全局素材库」的目录树 + 上传 + 右键菜单 + 拖进画布重做了一遍，实现换成 H3-Video 自己的轻量节点体系与后端（Bun + Express），不依赖 Toonflow 的插件与 Agent 运行时。
 
 ![画布](docs/screenshots/canvas.png)
 
@@ -41,6 +41,21 @@
 - **画布工具**：缩放菜单、适应视图、网格吸附、隐藏连线、小地图、移动/抓手/框选工具、节点搜索（`Ctrl+F`）。
 - **节点**：文本、图片、视频、图片生成、视频生成；图片/视频支持点击或拖入上传，生成节点带模型与画幅参数。
 - **自动保存**：改动后 1.2s 防抖保存成项目 JSON 文件，顶栏显示「已保存 / 未保存 / 保存中」。
+
+### 素材库
+
+顶栏「素材库」打开浮动面板，是跨项目共用的文件树（默认在 `data/assets`）：
+
+- **目录树**：文件夹可展开收起，行内显示图片缩略图、视频/音频/文本图标与文件大小；搜索按文件名过滤并保留上级目录。
+- **上传与整理**：上传本地文件到当前文件夹（重名自动追加 `(2)`），新建文件夹、重命名、移动到其它文件夹、删除（文件夹连同内容，删除前确认）。
+- **预览**：双击或点「更多 → 预览」查看图片（灯箱）、视频与音频（播放器对话框）。
+- **进画布**：文件行可直接拖到画布生成图片/视频节点；右键「插入到画布」放到视口中央；节点右键「从素材库选择…」替换图片/视频节点的素材。
+- **存进素材库**：节点右键或选区右键「添加到素材库…」打开保存对话框，可改素材名、选目标文件夹；多选时按节点名批量保存并自动避让重名。
+- **引用方式**：节点保存的是 `/api/assets/read?path=...` 地址，素材库文件被移动或删除后节点会显示为空，不复制文件进项目。
+
+| 素材库面板 | 保存到素材库 |
+| --- | --- |
+| ![素材库](docs/screenshots/asset-library.png) | ![保存到素材库](docs/screenshots/asset-save.png) |
 
 ### 其它
 
@@ -91,8 +106,9 @@ H3-Video/
 ├─ apps/server/
 │  └─ src/
 │     ├─ index.ts          # 建表、旧画布迁移、启动
-│     ├─ serverApp.ts      # 工作目录 / 项目 / 画布 / 上传 / 静态托管
+│     ├─ serverApp.ts      # 工作目录 / 项目 / 画布 / 上传 / 素材库 / 静态托管
 │     ├─ workspace.ts      # 目录浏览、项目元数据、画布文件读写
+│     ├─ assets.ts         # 素材库：路径校验、目录树、读写/新建/改名/删除
 │     └─ h3Client.ts       # H3 模型服务健康检查
 ├─ apps/web/
 │  └─ src/
@@ -104,7 +120,8 @@ H3-Video/
 │     │  ├─ nodeSpecs.ts   # 节点类型、端口、类型兼容
 │     │  ├─ nodeSkeleton.vue
 │     │  ├─ nodes/         # 文本/图片/视频/生成/分组节点
-│     │  ├─ components/    # 工具栏、节点菜单、右键菜单、搜索、助手
+│     │  ├─ components/    # 工具栏、节点菜单、右键菜单、搜索、助手、素材库
+│     │  ├─ assetApi.ts    # 素材库客户端 API 与媒体类型判断
 │     │  ├─ canvasModel.ts # 序列化
 │     │  ├─ arrange.ts     # dagre 整理与选区排列
 │     │  └─ useCanvasHistory.ts
@@ -125,8 +142,19 @@ H3-Video/
       └─ ...
 ```
 
-SQLite（`data/h3-video.sqlite`）只做索引与设置：
+素材库默认在 `data/assets`（可以在 `data` 下自行建层级，界面里的路径都是相对素材库根目录的）：
 
+```
+data/
+├─ assets/                  # 全局素材库，跨项目共用
+│  ├─ 角色/
+│  │  └─ 主角.png
+│  └─ 参考视频.mp4
+├─ uploads/                 # 画布上传的临时文件（/uploads/...）
+└─ h3-video.sqlite
+```
+
+SQLite（`data/h3-video.sqlite`）只做索引与设置：
 - `settings(key, value)`：当前工作目录等。
 - `projects(id, name, directory, createdAt, updatedAt)`：项目索引，重命名时同步磁盘文件夹。
 - `canvases(id, projectId, name, file, createdAt, updatedAt)`：画布索引，`file` 指向项目内 JSON。
@@ -160,6 +188,12 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 | `PATCH` | `/api/canvases/:id` | 重命名画布 |
 | `DELETE` | `/api/canvases/:id` | 删除画布文件与索引 |
 | `POST` | `/api/uploads?name=` | 上传图片/视频，返回 `/uploads/...` |
+| `GET` | `/api/assets/list` | 素材库目录树与根路径 |
+| `GET` | `/api/assets/read?path=` | 读取素材文件（支持 `Range`，`download=true` 触发下载） |
+| `PUT` | `/api/assets/save?path=` | 以原始二进制写入素材（默认不覆盖，`overwrite=true` 覆盖） |
+| `POST` | `/api/assets/mkdir` | 在素材库新建文件夹 |
+| `POST` | `/api/assets/rename` | 重命名或移动素材（目标已存在时拒绝） |
+| `DELETE` | `/api/assets/remove` | 删除素材或文件夹（递归） |
 | `POST` | `/api/agent/chat` | SSE 对话（占位） |
 | `GET` | `/api/model/health` | H3 服务健康检查 |
 
@@ -184,10 +218,12 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 - **新建或打开**：新建项目对话框同时提供「打开已有项目」，选中任意文件夹即可登记；项目里的画布以 JSON 文件保存，多画布并存。
 - **节点外观**：标题栏 + 悬浮操作按钮 + 卡片主体 + 端口图标（悬浮/连接时显示）+ 右下缩放手柄。
 - **交互模型**：双击打开节点菜单、端口拖出过滤菜单并自动连线、选区浮动工具栏、打组、整理画布、右键菜单、连线断开按钮。
+- **素材库**：与项目解耦的全局文件树，沿用 Toonflow 的目录树 + 搜索 + 上传 + 新建文件夹 + 右键菜单（插入画布/重命名/移动/下载/删除）+ 拖拽进画布 + 「保存到素材库」对话框，节点通过 `/api/assets/read` 引用库内文件而不是复制。
 - **视觉语言**：Element Plus 暗色变量、16px 网格、`simplebezier` 连线、选中态高亮。
 
 未包含（后续可做）：
 
-- 素材库、插件市场、`dockview` 多面板工作区、文档节点。
+- 插件市场、`dockview` 多面板工作区、文档节点。
+- 素材库的深度能力（音频/文本节点、引用计数、按画布归属清理素材、素材搜索分页与译名）。
 - Toonflow 的 `nodeScaffold` 节点运行时与远程插件节点。
 - 真实的图片/视频生成执行器与 Agent 规划；生成节点目前只校验 H3 服务健康度并提示未配置。

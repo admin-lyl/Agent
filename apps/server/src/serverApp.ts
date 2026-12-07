@@ -4,6 +4,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
+import {
+  createAssetDirectory,
+  listAssetTree,
+  moveAsset,
+  readAssetFile,
+  removeAsset,
+  writeAssetFile,
+} from "./assets";
 import { createH3Client } from "./h3Client";
 import {
   canvasFilePath,
@@ -393,6 +401,77 @@ export function createApp(database: Database, options: { dataDirectory: string }
       data: { url: `/uploads/${fileName}`, name: requestedName, kind, size: body.length, type: String(req.headers["content-type"] ?? "") },
       message: "已上传",
     });
+  });
+
+  // ---------- 素材库 ----------
+  // 全局素材库：跨项目共用的图片 / 视频 / 音频文件树，页面按路径读写。
+  const assetQuery = z.object({ path: z.string().trim().min(1).max(1024) });
+
+  app.get("/api/assets/list", (_req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      res.json({ code: 200, data: listAssetTree(options.dataDirectory), message: "成功" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/assets/read", (req, res, next) => {
+    try {
+      const path = typeof req.query.path === "string" ? req.query.path : "";
+      const file = readAssetFile(options.dataDirectory, path);
+      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      if (req.query.download === "true") res.attachment(basename(file.absolute));
+      res.sendFile(file.absolute, { dotfiles: "allow" }, (error) => {
+        if (error && !res.headersSent) next(error);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.put("/api/assets/save", express.raw({ type: () => true, limit: "100mb" }), (req, res, next) => {
+    try {
+      const path = typeof req.query.path === "string" ? req.query.path : "";
+      const body = req.body as Buffer | undefined;
+      if (!Buffer.isBuffer(body) || !body.length) {
+        return res.status(400).json({ code: 400, data: null, message: "素材内容为空" });
+      }
+      const saved = writeAssetFile(options.dataDirectory, path, body, { overwrite: req.query.overwrite === "true" });
+      res.status(201).json({ code: 201, data: saved, message: "已保存到素材库" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/assets/mkdir", (req, res, next) => {
+    try {
+      const { path } = assetQuery.parse(req.body);
+      res.status(201).json({ code: 201, data: createAssetDirectory(options.dataDirectory, path), message: "已创建文件夹" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/assets/rename", (req, res, next) => {
+    try {
+      const { path, target } = z
+        .object({ path: z.string().trim().min(1).max(1024), target: z.string().trim().min(1).max(1024) })
+        .parse(req.body);
+      res.json({ code: 200, data: moveAsset(options.dataDirectory, path, target), message: "已保存" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/assets/remove", (req, res, next) => {
+    try {
+      const { path } = assetQuery.parse(req.body);
+      removeAsset(options.dataDirectory, path);
+      res.json({ code: 200, data: null, message: "已删除" });
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ---------- Agent 占位 ----------
