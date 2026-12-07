@@ -50,7 +50,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import type { AssetEntry } from "../assetApi";
+import type { AssetEntry } from "../../../lib/assetApi";
 
 const props = defineProps<{
   visible: boolean;

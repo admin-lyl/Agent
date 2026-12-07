@@ -172,7 +172,7 @@ import {
   assetReadUrl,
   type AssetEntry,
   type AssetKind,
-} from "./assetApi";
+} from "../../lib/assetApi";
 import { nodeTypes } from "./nodeTypes";
 import {
   filterTargets,

@@ -13,6 +13,9 @@
           <button class="navItem" :class="{ active: section === 'projects' }" @click="section = 'projects'">
             <span class="navGlyph">▦</span>项目<span class="navCount">{{ projects.length }}</span>
           </button>
+          <button class="navItem" :class="{ active: section === 'assets' }" @click="section = 'assets'">
+            <span class="navGlyph">▤</span>素材库<span class="navCount">{{ assetCount }}</span>
+          </button>
         </nav>
       </div>
       <div class="sidebarBottom">
@@ -24,21 +27,23 @@
 
     <main class="homeMain">
       <header class="homeTopbar">
-        <span>{{ section === "studio" ? "创作台" : "项目" }}</span>
+        <span>{{ sectionLabel }}</span>
         <div class="topbarActions">
-          <button class="workspaceChip" type="button" :title="workspace?.root || '选择工作目录'" @click="openPicker('workspace')">
-            <IconFolder :size="15" aria-hidden="true" />
-            <span>{{ workspace?.name || "工作目录" }}</span>
-            <IconChevronDown :size="13" aria-hidden="true" />
-          </button>
-          <button class="openProjectButton" type="button" @click="openExistingProject">
-            <IconFolderOpen :size="14" aria-hidden="true" />
-            <span>打开项目</span>
-          </button>
-          <button class="newProjectButton" type="button" @click="openCreateDialog">
-            <IconPlus :size="14" aria-hidden="true" />
-            <span>新建项目</span>
-          </button>
+          <template v-if="section !== 'assets'">
+            <button class="workspaceChip" type="button" :title="workspace?.root || '选择工作目录'" @click="openPicker('workspace')">
+              <IconFolder :size="15" aria-hidden="true" />
+              <span>{{ workspace?.name || "工作目录" }}</span>
+              <IconChevronDown :size="13" aria-hidden="true" />
+            </button>
+            <button class="openProjectButton" type="button" @click="openExistingProject">
+              <IconFolderOpen :size="14" aria-hidden="true" />
+              <span>打开项目</span>
+            </button>
+            <button class="newProjectButton" type="button" @click="openCreateDialog">
+              <IconPlus :size="14" aria-hidden="true" />
+              <span>新建项目</span>
+            </button>
+          </template>
           <span class="localBadge"><i /> 本地运行</span>
         </div>
       </header>
@@ -101,7 +106,7 @@
         </section>
       </div>
 
-      <section v-else class="projectsPage">
+      <section v-else-if="section === 'projects'" class="projectsPage">
         <div class="sectionHeading">
           <div>
             <span class="sectionKicker">WORKSPACE</span>
@@ -140,7 +145,9 @@
         </div>
       </section>
 
-      <footer class="homeFooter"><span>H3 VIDEO STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
+      <assetsPage v-else-if="section === 'assets'" @changed="assetCount = $event" />
+
+      <footer v-if="section !== 'assets'" class="homeFooter"><span>H3 VIDEO STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
     </main>
 
     <workspacePicker
@@ -164,6 +171,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { IconChevronDown, IconFolder, IconFolderOpen, IconPlus } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
+import assetsPage from "../assets/index.vue";
+import { listAssets } from "../../lib/assetApi";
 import {
   deleteProject,
   formatTime,
@@ -183,8 +192,9 @@ const emit = defineEmits<{
   open: [project: Project];
 }>();
 
-const section = ref<"studio" | "projects">("studio");
+const section = ref<"studio" | "projects" | "assets">("studio");
 const projects = ref<Project[]>([]);
+const assetCount = ref(0);
 const workspace = ref<WorkspaceInfo>();
 const prompt = ref("");
 const loading = ref(true);
@@ -196,6 +206,7 @@ const createVisible = ref(false);
 const createNameHint = ref("");
 const pickerRef = ref<InstanceType<typeof workspacePicker>>();
 const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已有项目" : "选择工作目录"));
+const sectionLabel = computed(() => ({ studio: "创作台", projects: "项目", assets: "素材库" })[section.value]);
 
 async function load() {
   loading.value = true;
@@ -209,6 +220,24 @@ async function load() {
   } finally {
     loading.value = false;
   }
+  void loadAssetCount();
+}
+
+async function loadAssetCount() {
+  try {
+    const data = await listAssets();
+    assetCount.value = countFiles(data.entries);
+  } catch {
+    /* 素材库读取失败不影响创作台 */
+  }
+}
+
+function countFiles(items: { type: string; children?: unknown[] }[]): number {
+  return items.reduce(
+    (total, item) =>
+      total + (item.type === "file" ? 1 : countFiles((item.children ?? []) as { type: string; children?: unknown[] }[])),
+    0,
+  );
 }
 
 function openPicker(mode: "workspace" | "project" = "workspace") {
