@@ -1,0 +1,98 @@
+export type WorkspaceInfo = { root: string; name: string; exists: boolean };
+
+export type WorkspaceEntry = { name: string; path: string; type: "directory" };
+
+export type WorkspaceListing = {
+  path: string;
+  absolutePath: string;
+  parent: string | null;
+  entries: WorkspaceEntry[];
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  directory: string;
+  createdAt: number;
+  updatedAt: number;
+  exists: boolean;
+  canvasCount: number;
+};
+
+export type ProjectCanvas = { id: string; name: string; updatedAt: number };
+
+export type ProjectDetail = Project & { canvases: ProjectCanvas[] };
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const payload = (await response.json().catch(() => undefined)) as
+    | { code: number; data: T; message: string }
+    | undefined;
+  if (!response.ok) throw new Error(payload?.message || `请求失败（HTTP ${response.status}）`);
+  return payload?.data as T;
+}
+
+const json = (body: unknown, method = "POST"): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export function getWorkspace() {
+  return request<WorkspaceInfo>("/api/workspace");
+}
+
+export function setWorkspace(root: string) {
+  return request<{ root: string; name: string }>("/api/workspace", json({ root }, "PUT"));
+}
+
+export function browseDirectory(path?: string) {
+  const query = path ? `?path=${encodeURIComponent(path)}` : "";
+  return request<WorkspaceListing>(`/api/workspace/list${query}`);
+}
+
+export function createFolder(parent: string, name: string) {
+  return request<{ path: string; name: string }>("/api/workspace/mkdir", json({ parent, name }));
+}
+
+export function listProjects() {
+  return request<Project[]>("/api/projects");
+}
+
+export function createProject(name: string) {
+  return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name }));
+}
+
+export function getProject(id: string) {
+  return request<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`);
+}
+
+/** 把已存在的项目文件夹登记并打开；会导入文件夹里已有的画布 JSON。 */
+export function openProjectDirectory(directory: string) {
+  return request<ProjectDetail & { imported: number }>("/api/projects/open", json({ directory }));
+}
+
+export function renameProject(id: string, name: string) {
+  return request<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`, json({ name }, "PATCH"));
+}
+
+export function deleteProject(id: string, files = true) {
+  return request<null>(`/api/projects/${encodeURIComponent(id)}?files=${files}`, { method: "DELETE" });
+}
+
+export function createProjectCanvas(projectId: string, name?: string) {
+  return request<{ id: string; name: string }>(
+    `/api/projects/${encodeURIComponent(projectId)}/canvases`,
+    json({ name }),
+  );
+}
+
+export function deleteCanvas(canvasId: string) {
+  return request<null>(`/api/canvases/${encodeURIComponent(canvasId)}`, { method: "DELETE" });
+}
+
+export function formatTime(value: number) {
+  return value
+    ? new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(value)
+    : "尚未编辑";
+}

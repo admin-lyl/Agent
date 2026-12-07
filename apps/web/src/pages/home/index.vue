@@ -1,0 +1,455 @@
+<template>
+  <div class="homeLayout">
+    <aside class="homeSidebar">
+      <div>
+        <div class="brandLockup">
+          <span class="brandIcon"><i /><i /><b /></span>
+          <span class="brandText"><strong>H3 Video</strong><small>AI 创作工作台</small></span>
+        </div>
+        <nav class="mainNav" aria-label="主导航">
+          <button class="navItem" :class="{ active: section === 'studio' }" @click="section = 'studio'">
+            <span class="navGlyph">✦</span>创作台
+          </button>
+          <button class="navItem" :class="{ active: section === 'projects' }" @click="section = 'projects'">
+            <span class="navGlyph">▦</span>项目<span class="navCount">{{ projects.length }}</span>
+          </button>
+        </nav>
+      </div>
+      <div class="sidebarBottom">
+        <span class="connectionDot" />
+        <span class="workspaceName" :title="workspace?.root">{{ workspace?.name || "本地工作区" }}</span>
+        <span class="versionLabel">H3</span>
+      </div>
+    </aside>
+
+    <main class="homeMain">
+      <header class="homeTopbar">
+        <span>{{ section === "studio" ? "创作台" : "项目" }}</span>
+        <div class="topbarActions">
+          <button class="workspaceChip" type="button" :title="workspace?.root || '选择工作目录'" @click="openPicker('workspace')">
+            <IconFolder :size="15" aria-hidden="true" />
+            <span>{{ workspace?.name || "工作目录" }}</span>
+            <IconChevronDown :size="13" aria-hidden="true" />
+          </button>
+          <button class="openProjectButton" type="button" @click="openExistingProject">
+            <IconFolderOpen :size="14" aria-hidden="true" />
+            <span>打开项目</span>
+          </button>
+          <button class="newProjectButton" type="button" @click="openCreateDialog">
+            <IconPlus :size="14" aria-hidden="true" />
+            <span>新建项目</span>
+          </button>
+          <span class="localBadge"><i /> 本地运行</span>
+        </div>
+      </header>
+
+      <div v-if="section === 'studio'" class="studioPage">
+        <section class="heroSection">
+          <div class="eyebrow"><span /> AI VIDEO CREATION</div>
+          <h1>把一个念头，<br /><strong>变成一场好戏。</strong></h1>
+          <p class="heroCopy">从一句描述开始，在项目画布上搭建属于你的创作流程。</p>
+          <form class="promptComposer" @submit.prevent="startCreating">
+            <textarea
+              v-model="prompt"
+              placeholder="描述你想创作的视频画面…"
+              aria-label="视频创作描述"
+              @keydown.enter.exact.prevent="startCreating" />
+            <div class="promptFooter">
+              <span>描述会作为项目名，并写进画布的第一个文本节点</span>
+              <button class="createButton" type="submit" :disabled="creating">
+                <span>{{ creating ? "正在创建…" : "开始创作" }}</span><b>↗</b>
+              </button>
+            </div>
+          </form>
+          <p v-if="errorMessage" class="errorMessage" role="alert">{{ errorMessage }}</p>
+        </section>
+
+        <section class="projectSection">
+          <div class="sectionHeading">
+            <div><span class="sectionKicker">WORKSPACE</span><h2>最近项目</h2></div>
+            <button class="textButton" @click="section = 'projects'">查看全部 <span>→</span></button>
+          </div>
+          <div v-if="loading" class="projectLoading">正在读取工作目录…</div>
+          <div v-else-if="projects.length" class="projectGrid">
+            <article v-for="(project, index) in projects.slice(0, 5)" :key="project.id" class="projectCard">
+              <button class="projectEntry" type="button" :title="project.directory" @click="emit('open', project)">
+                <span class="projectCover" :class="`coverTone${index % 4}`">
+                  <span class="coverGrid" />
+                  <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
+                  <span class="coverMark">H3<span>VIDEO</span></span>
+                  <span v-if="!project.exists" class="missingBadge">目录缺失</span>
+                </span>
+                <span class="projectInfo">
+                  <strong>{{ project.name }}</strong>
+                  <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+                </span>
+              </button>
+              <div class="cardActions">
+                <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
+                <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
+              </div>
+            </article>
+            <button class="newProjectCard" @click="openCreateDialog">
+              <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
+            </button>
+          </div>
+          <button v-else class="firstProjectCard" @click="openCreateDialog">
+            <span class="newProjectIcon">＋</span><strong>创建第一个项目</strong>
+            <span>新建项目，或打开已有项目文件夹</span>
+            <b>新建项目　↗</b>
+          </button>
+        </section>
+      </div>
+
+      <section v-else class="projectsPage">
+        <div class="sectionHeading">
+          <div>
+            <span class="sectionKicker">WORKSPACE</span>
+            <h1>项目</h1>
+            <p class="workspacePath" :title="workspace?.root">工作目录：{{ workspace?.root || "未设置" }}</p>
+          </div>
+          <button class="createButton" @click="openCreateDialog"><span>新建项目</span><b>＋</b></button>
+        </div>
+        <div v-if="projects.length" class="projectGrid">
+          <article v-for="(project, index) in projects" :key="project.id" class="projectCard">
+            <button class="projectEntry" type="button" :title="project.directory" @click="emit('open', project)">
+              <span class="projectCover" :class="`coverTone${index % 4}`">
+                <span class="coverGrid" />
+                <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
+                <span class="coverMark">H3<span>VIDEO</span></span>
+                <span v-if="!project.exists" class="missingBadge">目录缺失</span>
+              </span>
+              <span class="projectInfo">
+                <strong>{{ project.name }}</strong>
+                <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+              </span>
+            </button>
+            <div class="cardActions">
+              <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
+              <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
+            </div>
+          </article>
+          <button class="newProjectCard" @click="openCreateDialog">
+            <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
+          </button>
+        </div>
+        <div v-else class="emptyProjects">
+          <span class="emptyOrbit">＋</span><strong>这里还没有项目</strong>
+          <p>项目会创建在工作目录下的独立文件夹里。</p>
+          <button class="createButton" @click="openCreateDialog"><span>新建项目</span><b>↗</b></button>
+        </div>
+      </section>
+
+      <footer class="homeFooter"><span>H3 VIDEO STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
+    </main>
+
+    <workspacePicker
+      ref="pickerRef"
+      v-model="pickerVisible"
+      :initial-path="workspace?.root"
+      :title="pickerTitle"
+      @select="onPickerSelect" />
+    <newProjectDialog
+      v-model="createVisible"
+      :workspace-root="workspace?.root || ''"
+      :initial-name="createNameHint"
+      @created="onProjectCreated"
+      @open-existing="openExistingProject" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { IconChevronDown, IconFolder, IconFolderOpen, IconPlus } from "@tabler/icons-vue";
+import workspacePicker from "../workspace/workspacePicker.vue";
+import newProjectDialog from "../workspace/newProjectDialog.vue";
+import {
+  deleteProject,
+  formatTime,
+  getWorkspace,
+  listProjects,
+  openProjectDirectory,
+  renameProject,
+  setWorkspace,
+  type Project,
+  type ProjectCanvas,
+  type ProjectDetail,
+  type WorkspaceInfo,
+} from "../workspace/workspaceApi";
+
+const emit = defineEmits<{
+  create: [payload: { name: string; prompt: string }];
+  open: [project: Project];
+}>();
+
+const section = ref<"studio" | "projects">("studio");
+const projects = ref<Project[]>([]);
+const workspace = ref<WorkspaceInfo>();
+const prompt = ref("");
+const loading = ref(true);
+const creating = ref(false);
+const errorMessage = ref("");
+const pickerVisible = ref(false);
+const pickerMode = ref<"workspace" | "project">("workspace");
+const createVisible = ref(false);
+const createNameHint = ref("");
+const pickerRef = ref<InstanceType<typeof workspacePicker>>();
+const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已有项目" : "选择工作目录"));
+
+async function load() {
+  loading.value = true;
+  try {
+    const [workspaceInfo, projectList] = await Promise.all([getWorkspace(), listProjects()]);
+    workspace.value = workspaceInfo;
+    projects.value = projectList;
+    errorMessage.value = "";
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "读取工作目录失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openPicker(mode: "workspace" | "project" = "workspace") {
+  pickerMode.value = mode;
+  (pickerRef.value as unknown as { open?: () => void } | undefined)?.open?.();
+}
+
+function openExistingProject() {
+  createVisible.value = false;
+  openPicker("project");
+}
+
+async function onPickerSelect(path: string) {
+  if (pickerMode.value === "project") {
+    try {
+      const project = await openProjectDirectory(path);
+      ElMessage.success(`已打开项目「${project.name}」`);
+      emit("open", project);
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : "打开项目失败");
+    }
+    return;
+  }
+  await changeWorkspace(path);
+}
+
+async function changeWorkspace(root: string) {
+  try {
+    await setWorkspace(root);
+    ElMessage.success("工作目录已切换");
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "切换工作目录失败");
+  }
+}
+
+function openCreateDialog() {
+  createNameHint.value = "";
+  createVisible.value = true;
+}
+
+async function startCreating() {
+  if (creating.value) return;
+  const description = prompt.value.trim();
+  if (!description) {
+    createNameHint.value = "";
+    createVisible.value = true;
+    return;
+  }
+  creating.value = true;
+  try {
+    emit("create", { name: description.slice(0, 40), prompt: description });
+    prompt.value = "";
+  } finally {
+    creating.value = false;
+  }
+}
+
+function onProjectCreated(project: ProjectDetail & { firstCanvas: ProjectCanvas }) {
+  emit("open", project);
+}
+
+async function rename(project: Project) {
+  const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
+    inputValue: project.name,
+    confirmButtonText: "保存",
+    cancelButtonText: "取消",
+    inputValidator: (value) => !!value?.trim() || "项目名称不能为空",
+  }).catch(() => null);
+  if (!result) return;
+  try {
+    const updated = await renameProject(project.id, result.value.trim());
+    projects.value = projects.value.map((item) => (item.id === updated.id ? { ...item, name: updated.name } : item));
+    ElMessage.success("项目已重命名");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "重命名失败");
+  }
+}
+
+async function remove(project: Project) {
+  try {
+    await ElMessageBox.confirm(
+      `将删除项目「${project.name}」及其文件夹中的画布文件，此操作无法撤销。`,
+      "删除项目",
+      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await deleteProject(project.id, true);
+    projects.value = projects.value.filter((item) => item.id !== project.id);
+    ElMessage.success("项目已删除");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "删除项目失败");
+  }
+}
+
+onMounted(load);
+</script>
+
+<style scoped>
+.homeLayout {
+  --accent: #b8ff45;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #181b19;
+  color: #e8ebe8;
+}
+
+.homeSidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 27px 16px 18px;
+  border-right: 1px solid #2e332f;
+  background: #1c201d;
+}
+
+.brandLockup { display: flex; align-items: center; gap: 13px; padding: 0 10px 35px; }
+.brandIcon { position: relative; width: 31px; height: 31px; }
+.brandIcon i, .brandIcon b { position: absolute; left: 4px; width: 22px; height: 13px; border: 1.5px solid var(--accent); border-radius: 4px; transform: rotate(-11deg); }
+.brandIcon i:first-child { top: 2px; }
+.brandIcon i:nth-child(2) { top: 9px; left: 7px; }
+.brandIcon b { top: 17px; left: 10px; width: 17px; height: 9px; background: var(--accent); }
+.brandText { display: flex; flex-direction: column; gap: 3px; }
+.brandText strong { font-size: 15px; }
+.brandText small { color: #818a83; font-size: 9px; letter-spacing: 1.4px; }
+.mainNav { display: grid; gap: 7px; }
+.navItem { display: flex; align-items: center; gap: 13px; height: 46px; padding: 0 13px; border: 0; border-radius: 8px; background: transparent; color: #a9b0ab; font-size: 13px; text-align: left; cursor: pointer; }
+.navItem:hover { background: #282d29; color: #fff; }
+.navItem.active { background: #2a2f2b; color: #fff; box-shadow: inset 3px 0 var(--accent); }
+.navGlyph { width: 19px; color: #aab3ac; font-size: 17px; text-align: center; }
+.navItem.active .navGlyph { color: var(--accent); }
+.navCount { margin-left: auto; color: #7e8880; font-size: 11px; }
+.sidebarBottom { display: flex; align-items: center; gap: 9px; padding: 13px 10px 3px; color: #89928c; font-size: 11px; }
+.connectionDot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #8dd85a; box-shadow: 0 0 10px #8dd85a55; }
+.workspaceName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versionLabel { margin-left: auto; color: #687169; font-size: 10px; letter-spacing: 1px; }
+
+.homeMain { display: flex; min-width: 0; flex-direction: column; overflow: auto; background: radial-gradient(ellipse at 63% 10%, #242b2540 0, transparent 43%), #181b19; }
+.homeTopbar { position: sticky; top: 0; z-index: 2; display: flex; min-height: 58px; flex: 0 0 58px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 34px; border-bottom: 1px solid #2b302c; background: #181b19cc; backdrop-filter: blur(10px); color: #98a29b; font-size: 12px; }
+.topbarActions { display: flex; align-items: center; gap: 10px; }
+.workspaceChip { display: flex; max-width: 260px; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid #343a35; border-radius: 7px; background: #1d211e; color: #b3bcb4; font-size: 11px; cursor: pointer; }
+.workspaceChip:hover { border-color: #56634f; color: var(--accent); }
+.workspaceChip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openProjectButton { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid #343a35; border-radius: 7px; background: #1d211e; color: #b3bcb4; font-size: 11px; cursor: pointer; }
+.openProjectButton:hover { border-color: #56634f; color: var(--accent); }
+.newProjectButton { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--accent); color: #182015; font-size: 11px; font-weight: 600; cursor: pointer; }
+.newProjectButton:hover { filter: brightness(1.05); }
+.localBadge { display: flex; align-items: center; gap: 8px; color: #7f8982; font-size: 11px; }
+.localBadge i { width: 7px; height: 7px; border-radius: 50%; background: #8dd85a; box-shadow: 0 0 10px #8dd85a55; }
+
+.studioPage, .projectsPage { width: 100%; max-width: 1180px; margin: 0 auto; padding: 44px 34px 28px; }
+.heroSection { max-width: 760px; margin-bottom: 40px; }
+.eyebrow { display: flex; align-items: center; gap: 10px; color: #8f9a92; font-size: 10px; letter-spacing: 2.6px; }
+.eyebrow span { width: 26px; height: 1px; background: var(--accent); }
+.heroSection h1 { margin: 18px 0 14px; font-size: 54px; font-weight: 600; line-height: 1.08; letter-spacing: -2.2px; }
+.heroSection h1 strong { color: var(--accent); font-weight: 600; }
+.heroCopy { margin: 0 0 22px; color: #8d978f; font-size: 14px; line-height: 1.8; }
+.promptComposer { padding: 14px 16px 12px; border: 1px solid #333a34; border-radius: 14px; background: #1e231f; transition: border-color 0.2s; }
+.promptComposer:focus-within { border-color: #5b7350; }
+.promptComposer textarea { width: 100%; min-height: 52px; padding: 0; border: 0; outline: none; background: transparent; color: #eef2ee; font: inherit; font-size: 14px; line-height: 1.75; resize: none; }
+.promptComposer textarea::placeholder { color: #6d766f; }
+.promptFooter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.promptFooter > span { color: #6f7972; font-size: 10px; }
+.createButton { display: inline-flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--accent); color: #182015; font-size: 13px; font-weight: 600; cursor: pointer; }
+.createButton b { font-size: 14px; }
+.createButton:disabled { opacity: 0.6; cursor: wait; }
+.errorMessage { margin: 12px 2px 0; color: #ff8d7a; font-size: 12px; }
+
+.sectionHeading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.sectionKicker { color: #758078; font-size: 10px; letter-spacing: 2px; }
+.sectionHeading h1, .sectionHeading h2 { margin: 6px 0 0; color: #eef2ee; font-size: 24px; font-weight: 600; letter-spacing: -0.6px; }
+.sectionHeading p { margin: 8px 0 0; color: #7f8982; font-size: 12px; }
+.workspacePath { overflow: hidden; max-width: 60vw; text-overflow: ellipsis; white-space: nowrap; }
+.textButton { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: #9aa59c; font-size: 12px; cursor: pointer; }
+.textButton:hover { color: var(--accent); }
+
+.projectGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.projectCard { position: relative; display: flex; overflow: hidden; border: 1px solid #2e342f; border-radius: 12px; background: #1d211e; transition: border-color 0.18s, transform 0.18s; }
+.projectCard:hover { border-color: #4a554b; transform: translateY(-2px); }
+.projectEntry { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.projectCover { position: relative; display: flex; align-items: flex-end; justify-content: space-between; width: 100%; height: 128px; padding: 12px; overflow: hidden; background: #232823; }
+.coverTone0 { background: radial-gradient(circle at 20% 20%, #2f3a2a, #1d241d); }
+.coverTone1 { background: radial-gradient(circle at 80% 10%, #2a333b, #1b2024); }
+.coverTone2 { background: radial-gradient(circle at 30% 80%, #3a302a, #241d1b); }
+.coverTone3 { background: radial-gradient(circle at 70% 70%, #332c3a, #1f1b24); }
+.coverGrid { position: absolute; inset: 0; background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px); background-size: 22px 22px; }
+.coverBadge { position: relative; color: #ffffff70; font-size: 10px; letter-spacing: 1px; }
+.coverMark { position: relative; display: flex; flex-direction: column; color: #f2f6ef; font-size: 24px; font-weight: 700; letter-spacing: -1px; line-height: 0.9; }
+.coverMark span { color: var(--accent); font-size: 8px; letter-spacing: 3px; }
+.missingBadge { position: absolute; top: 10px; right: 10px; padding: 3px 7px; border: 1px solid #ff8d7a66; border-radius: 4px; background: #2a1b18cc; color: #ff9a8c; font-size: 10px; }
+.projectInfo { display: flex; flex-direction: column; gap: 5px; padding: 13px 14px 15px; }
+.projectInfo strong { overflow: hidden; color: #e9eee8; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.projectInfo span { color: #78827b; font-size: 10px; }
+.cardActions { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
+.projectCard:hover .cardActions, .projectCard:focus-within .cardActions { opacity: 1; }
+.cardActions button { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid #ffffff1f; border-radius: 50%; background: #12161380; color: #cfd6d0; font-size: 10px; cursor: pointer; }
+.cardActions button:hover { color: var(--accent); border-color: #b8ff4580; }
+.cardActions button.danger:hover { color: #ff8d7a; border-color: #ff8d7a80; }
+
+.newProjectCard, .firstProjectCard { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 200px; border: 1px dashed #39403a; border-radius: 12px; background: #1a1e1b; color: #9aa59c; cursor: pointer; }
+.newProjectCard:hover, .firstProjectCard:hover { border-color: var(--accent); color: #dff4d1; }
+.newProjectIcon { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #414941; border-radius: 10px; color: var(--accent); font-size: 16px; }
+.newProjectCard strong, .firstProjectCard strong { font-size: 13px; font-weight: 500; }
+.newProjectCard span, .firstProjectCard span { color: #707a73; font-size: 11px; }
+.firstProjectCard { min-height: 220px; }
+.firstProjectCard b { margin-top: 10px; padding: 7px 14px; border-radius: 6px; background: var(--accent); color: #182015; font-size: 11px; font-weight: 600; }
+
+.projectLoading { padding: 40px 0; color: #7f8982; font-size: 12px; }
+.emptyProjects { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 70px 0; text-align: center; }
+.emptyOrbit { display: grid; width: 48px; height: 48px; place-items: center; border: 1px dashed #414941; border-radius: 50%; color: var(--accent); }
+.emptyProjects strong { font-size: 16px; }
+.emptyProjects p { margin: 0 0 8px; color: #7f8982; font-size: 12px; }
+.homeFooter { display: flex; justify-content: space-between; gap: 16px; padding: 40px 34px 24px; color: #5f6862; font-size: 9px; letter-spacing: 1.6px; }
+
+@media (max-width: 1000px) {
+  .homeLayout { grid-template-columns: 205px minmax(0, 1fr); }
+  .studioPage, .projectsPage { padding-right: 5%; padding-left: 5%; }
+  .homeTopbar { padding: 0 5%; }
+  .projectGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .heroSection { margin-bottom: 52px; }
+}
+
+@media (max-width: 680px) {
+  .homeLayout { grid-template-columns: 62px minmax(0, 1fr); }
+  .homeSidebar { align-items: center; padding: 18px 7px 14px; }
+  .brandLockup { padding: 0 0 30px; }
+  .brandText, .navCount, .versionLabel, .workspaceName { display: none; }
+  .mainNav { width: 100%; }
+  .navItem { justify-content: center; padding: 0; }
+  .homeTopbar { height: auto; min-height: 49px; flex-basis: 49px; padding: 8px 18px; }
+  .localBadge { display: none; }
+  .workspaceChip { max-width: 130px; }
+  .studioPage, .projectsPage { padding: 45px 20px 28px; }
+  .heroSection h1 { font-size: 43px; letter-spacing: -1.8px; }
+  .projectGrid { grid-template-columns: 1fr; }
+  .homeFooter { padding: 15px 20px; font-size: 8px; }
+}
+</style>

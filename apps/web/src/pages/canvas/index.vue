@@ -1,0 +1,1011 @@
+<template>
+  <div class="canvasPage">
+    <header class="canvasTopbar">
+      <button class="backButton" type="button" @click="emit('back')">
+        <IconArrowLeft :size="16" />
+        <span>项目</span>
+      </button>
+      <span class="brandMark">H3</span>
+      <input
+        v-model="nameDraft"
+        class="canvasName"
+        aria-label="画布名称"
+        spellcheck="false"
+        @blur="commitName"
+        @keydown.enter.prevent="commitName"
+        @keydown.stop />
+      <span class="saveState" :class="saveStatus">{{ saveLabel }}</span>
+      <div class="topActions">
+        <el-button-group>
+          <el-button :icon="IconArrowBackUp" :disabled="!history.canUndo.value" @click="undo">撤销</el-button>
+          <el-button :icon="IconArrowForwardUp" :disabled="!history.canRedo.value" @click="redo">重做</el-button>
+        </el-button-group>
+        <el-button :icon="IconDeviceFloppy" :loading="saving" @click="save(true)">保存</el-button>
+        <el-button :icon="IconMessageChatbot" :type="agentVisible ? 'primary' : 'default'" @click="agentVisible = !agentVisible">助手</el-button>
+      </div>
+    </header>
+
+    <div
+      ref="workspace"
+      class="canvasWorkspace"
+      :class="{ edgesHidden: !showEdges, handMode: tool === 'hand' }"
+      @dblclick.capture="onCanvasDblClick"
+      @dragover.prevent
+      @drop="onDrop">
+      <VueFlow
+        :id="flowId"
+        v-model:nodes="nodes"
+        v-model:edges="edges"
+        :node-types="nodeTypes"
+        :default-edge-options="defaultEdgeOptions"
+        :snap-to-grid="snapEnabled"
+        :snap-grid="[16, 16]"
+        :min-zoom="0.1"
+        :max-zoom="4"
+        :pan-on-drag="panOnDrag"
+        :selection-on-drag="tool !== 'hand'"
+        :selection-key-code="selectionKeyCode"
+        :multi-selection-key-code="'Shift'"
+        :delete-key-code="null"
+        :zoom-on-scroll="true"
+        :pan-on-scroll="false"
+        :zoom-on-double-click="false"
+        :prevent-scrolling="true"
+        :connection-mode="ConnectionMode.Strict"
+        :selection-mode="SelectionMode.Partial"
+        :elevate-nodes-on-select="true"
+        :elevate-edges-on-select="false"
+        :select-nodes-on-drag="false"
+        :nodes-focusable="false"
+        :edges-focusable="false"
+        :edges-updatable="false"
+        :disable-keyboard-a11y="true"
+        @connect="onConnect">
+        <Background :gap="16" pattern-color="var(--el-border-color)" />
+        <canvasControls
+          v-model:tool="tool"
+          v-model:snap-enabled="snapEnabled"
+          v-model:show-edges="showEdges"
+          @arrange="arrangeCanvas"
+          @search="searchRef?.open()"
+          @upload="pickUpload" />
+        <canvasEmpty v-if="loaded && !nodes.length && !loading" @create="createAtCenter" />
+        <selectionToolbar
+          @duplicate="duplicateSelection"
+          @group="groupSelection"
+          @ungroup="ungroupSelection"
+          @delete="deleteSelection"
+          @arrange="(mode) => arrangeSelection(flow, mode)" />
+        <addNodeMenu
+          :visible="addMenu.visible"
+          :x="addMenu.x"
+          :y="addMenu.y"
+          :items="addMenu.items"
+          @select="createFromMenu"
+          @upload="pickUpload"
+          @close="closeAddMenu" />
+        <nodeSearch ref="searchRef" />
+      </VueFlow>
+
+      <div v-if="loading" class="canvasLoading">
+        <span class="spinner" aria-hidden="true" />
+        <span>正在打开画布…</span>
+      </div>
+      <div v-if="loadError" class="canvasError" role="alert">
+        <strong>画布打开失败</strong>
+        <span>{{ loadError }}</span>
+        <el-button size="small" @click="emit('back')">返回创作台</el-button>
+      </div>
+
+      <canvasContextMenu
+        :visible="ctxMenu.visible"
+        :x="ctxMenu.x"
+        :y="ctxMenu.y"
+        :items="ctxMenu.items"
+        @select="onContextSelect"
+        @close="closeContextMenu" />
+
+      <el-button
+        v-if="edgeMenu"
+        class="edgeDisconnect"
+        type="danger"
+        circle
+        :icon="IconUnlink"
+        :style="{ left: `${edgeMenu.x}px`, top: `${edgeMenu.y}px` }"
+        title="断开连接"
+        aria-label="断开连接"
+        @click="disconnectEdge" />
+
+      <agentPanel v-if="agentVisible" :canvas-id="canvasId" @close="agentVisible = false" />
+
+      <input ref="uploadInput" class="hiddenInput" type="file" multiple accept="image/*,video/*" @change="onUploadChange" />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
+import {
+  ConnectionMode,
+  SelectionMode,
+  VueFlow,
+  getRectOfNodes,
+  useVueFlow,
+  type Connection,
+  type EdgeMouseEvent,
+  type GraphEdge,
+  type GraphNode,
+} from "@vue-flow/core";
+import { Background } from "@vue-flow/background";
+import { ElMessage } from "element-plus";
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconArrowLeft,
+  IconDeviceFloppy,
+  IconMessageChatbot,
+  IconUnlink,
+} from "@tabler/icons-vue";
+import canvasControls from "./components/canvasControls.vue";
+import canvasEmpty from "./components/canvasEmpty.vue";
+import selectionToolbar from "./components/selectionToolbar.vue";
+import addNodeMenu from "./components/addNodeMenu.vue";
+import canvasContextMenu, { type ContextMenuItem } from "./components/contextMenu.vue";
+import nodeSearch from "./components/nodeSearch.vue";
+import agentPanel from "./components/agentPanel.vue";
+import { nodeTypes } from "./nodeTypes";
+import {
+  filterTargets,
+  findPort,
+  menuSpecs,
+  specOf,
+  type H3NodeData,
+  type MenuSpec,
+  type NodeType,
+} from "./nodeSpecs";
+import { createNode, documentSnapshot, normalizeCanvasNode, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
+import { arrangeSelection, layoutCanvas } from "./arrange";
+import { useCanvasHistory } from "./useCanvasHistory";
+import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
+import { canvasNodeActionsKey } from "./canvasContext";
+
+const props = defineProps<{ canvasId: string; canvasName: string; initialPrompt?: string }>();
+const emit = defineEmits<{ back: []; rename: [name: string] }>();
+
+const flowId = `h3-canvas-${props.canvasId}`;
+const flow = useVueFlow(flowId);
+const nodes = ref<CanvasNode[]>([]);
+const edges = ref<CanvasEdge[]>([]);
+const workspace = ref<HTMLElement>();
+const searchRef = ref<InstanceType<typeof nodeSearch>>();
+const uploadInput = ref<HTMLInputElement>();
+const loaded = ref(false);
+const loading = ref(true);
+const loadError = ref("");
+const saving = ref(false);
+const dirty = ref(false);
+const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
+const nameDraft = ref(props.canvasName);
+const tool = ref<"move" | "hand" | "select">("move");
+const snapEnabled = ref(false);
+const showEdges = ref(true);
+const agentVisible = ref(false);
+const edgeMenu = ref<{ id: string; x: number; y: number }>();
+let savedSnapshot = "";
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let commitTimer: ReturnType<typeof setTimeout> | undefined;
+let clipboard: { nodes: StoredNode[]; edges: StoredEdge[] } | undefined;
+
+const addMenu = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  items: menuSpecs as MenuSpec[],
+  position: { x: 0, y: 0 },
+  handle: undefined as undefined | { nodeId: string; handleId: string | null | undefined; type: "source" | "target" },
+});
+const ctxMenu = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  items: [] as ContextMenuItem[],
+  target: "",
+  position: { x: 0, y: 0 },
+  nodeId: "",
+});
+
+const panOnDrag = computed<boolean | number[]>(() => {
+  if (tool.value === "hand") return true;
+  return [1];
+});
+const selectionKeyCode = computed(() => (tool.value === "select" ? true : "Shift"));
+const saveLabel = computed(() => ({ saved: "已保存", saving: "保存中…", dirty: "未保存", error: "保存失败" })[saveStatus.value]);
+let connectionStart: { nodeId: string; handleId: string | null; type: "source" | "target" } | undefined;
+
+const defaultEdgeOptions = markRaw({
+  type: "simplebezier",
+  animated: false,
+  interactionWidth: 40,
+  selectable: false,
+  focusable: false,
+  updatable: false,
+  class: (edge: GraphEdge) => {
+    const source = (edge as unknown as { sourceNode?: GraphNode }).sourceNode;
+    const target = (edge as unknown as { targetNode?: GraphNode }).targetNode;
+    return source && target && (source.selected || source.dragging || target.selected || target.dragging) ? "edgeActive" : "";
+  },
+});
+
+function currentDocument() {
+  return { nodes: nodes.value.map(toStoredNode), edges: edges.value.map(toStoredEdge) };
+}
+const snapshot = () => documentSnapshot(currentDocument());
+
+const history = useCanvasHistory(snapshot, async (value) => {
+  const parsed = JSON.parse(value) as { nodes: StoredNode[]; edges: StoredEdge[] };
+  nodes.value = parsed.nodes.map(normalizeCanvasNode);
+  edges.value = parsed.edges as CanvasEdge[];
+  await nextTick();
+});
+
+provide(canvasNodeActionsKey, {
+  duplicateNode: (id: string) => void duplicateNode(id),
+  removeNode: (id: string) => removeNode(id),
+  openNodeMenu: (id: string, event: MouseEvent) => openNodeMenu(id, event),
+});
+
+onMounted(async () => {
+  window.addEventListener("keydown", onKeydown);
+  window.addEventListener("pointerdown", onGlobalPointerDown, true);
+  flow.onConnectEnd(onConnectEnd);
+  flow.onConnectStart((params) => {
+    if (!params.nodeId || !params.handleType) return;
+    connectionStart = { nodeId: params.nodeId, handleId: params.handleId ?? null, type: params.handleType };
+  });
+  flow.onPaneContextMenu(onPaneContextMenu);
+  flow.onSelectionContextMenu(onSelectionContextMenu);
+  flow.onEdgeClick(onEdgeClick);
+  flow.onMoveStart(closeAllMenus);
+  flow.onNodeDragStart(() => { edgeMenu.value = undefined; });
+  try {
+    const document = await loadCanvas(props.canvasId);
+    nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
+    edges.value = (document.edges ?? []) as CanvasEdge[];
+    await nextTick();
+    if (document.viewport) flow.setViewport(document.viewport);
+    if (!nodes.value.length && props.initialPrompt?.trim()) {
+      const node = createNode("text", { x: 120, y: 140 });
+      node.data.text = props.initialPrompt.trim();
+      nodes.value = [node];
+      await nextTick();
+      await flow.fitView({ padding: 0.4, maxZoom: 1.2 });
+    }
+    history.reset();
+    savedSnapshot = snapshot();
+    dirty.value = false;
+    saveStatus.value = "saved";
+    loaded.value = true;
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "未知错误";
+  } finally {
+    loading.value = false;
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  if (saveTimer) clearTimeout(saveTimer);
+  if (commitTimer) clearTimeout(commitTimer);
+  void flushSave();
+});
+
+watch(nameDraft, (value) => {
+  if (value.trim() !== props.canvasName) saveStatus.value = "dirty";
+});
+
+watch([nodes, edges], () => {
+  if (!loaded.value) return;
+  if (commitTimer) clearTimeout(commitTimer);
+  commitTimer = setTimeout(() => history.commit(), 420);
+  if (snapshot() === savedSnapshot) {
+    dirty.value = false;
+    if (saveStatus.value === "dirty") saveStatus.value = "saved";
+    return;
+  }
+  dirty.value = true;
+  saveStatus.value = "dirty";
+  scheduleSave();
+}, { deep: true });
+
+function scheduleSave() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => void save(), 1200);
+}
+
+async function save(force = false) {
+  if (saving.value || loadError.value) return;
+  if (!force && !dirty.value) return;
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined; }
+  saving.value = true;
+  saveStatus.value = "saving";
+  try {
+    await saveCanvas(props.canvasId, {
+      toonflowCanvas: true,
+      version: 2,
+      ...currentDocument(),
+      viewport: { ...flow.viewport.value },
+      meta: { name: nameDraft.value },
+    });
+    savedSnapshot = snapshot();
+    dirty.value = false;
+    saveStatus.value = "saved";
+  } catch (error) {
+    saveStatus.value = "error";
+    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function flushSave() {
+  if (!dirty.value || saving.value) return;
+  try {
+    await saveCanvas(props.canvasId, {
+      toonflowCanvas: true,
+      version: 2,
+      ...currentDocument(),
+      viewport: { ...flow.viewport.value },
+      meta: { name: nameDraft.value },
+    });
+  } catch {
+    /* 页面卸载时无法提示，保留未保存状态等下次打开重试 */
+  }
+}
+
+async function commitName() {
+  const name = nameDraft.value.trim() || "未命名画布";
+  nameDraft.value = name;
+  if (name === props.canvasName) return;
+  try {
+    await renameCanvas(props.canvasId, name);
+    emit("rename", name);
+    if (!dirty.value) saveStatus.value = "saved";
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "重命名失败");
+  }
+}
+
+// ---------- 菜单 ----------
+function openAddMenu(
+  clientX: number,
+  clientY: number,
+  items: MenuSpec[],
+  position = flow.screenToFlowCoordinate({ x: clientX, y: clientY }),
+  handle?: typeof addMenu.handle,
+) {
+  ctxMenu.visible = false;
+  edgeMenu.value = undefined;
+  addMenu.visible = true;
+  addMenu.x = clientX;
+  addMenu.y = clientY;
+  addMenu.items = items;
+  addMenu.position = position;
+  addMenu.handle = handle;
+}
+
+function closeAddMenu() {
+  addMenu.visible = false;
+  addMenu.handle = undefined;
+}
+
+function closeContextMenu() {
+  ctxMenu.visible = false;
+  ctxMenu.target = "";
+  ctxMenu.nodeId = "";
+}
+
+function closeAllMenus() {
+  closeAddMenu();
+  closeContextMenu();
+  edgeMenu.value = undefined;
+}
+
+function onGlobalPointerDown(event: PointerEvent) {
+  const target = event.target as HTMLElement | null;
+  if (!target) return;
+  if (addMenu.visible && !target.closest(".addNodeMenu")) closeAddMenu();
+  if (ctxMenu.visible && !target.closest(".canvasMenuPanel")) closeContextMenu();
+}
+
+function onCanvasDblClick(event: MouseEvent) {
+  const target = event.target as HTMLElement;
+  if (!target.closest(".vue-flow__pane")) return;
+  openAddMenu(event.clientX, event.clientY, menuSpecs);
+}
+
+function onPaneContextMenu(event: MouseEvent) {
+  event.preventDefault();
+  showContextMenu(event.clientX, event.clientY, [
+    { key: "add", label: "添加节点" },
+    { key: "upload", label: "上传文件" },
+    { key: "divider", label: "" },
+    { key: "undo", label: "撤销", disabled: !history.canUndo.value },
+    { key: "redo", label: "重做", disabled: !history.canRedo.value },
+    { key: "paste", label: "粘贴", disabled: !clipboard },
+    { key: "divider", label: "" },
+    { key: "arrange", label: "整理画布" },
+  ], "canvas", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
+}
+
+function onSelectionContextMenu({ event, nodes: selection }: { event: MouseEvent; nodes: GraphNode[] }) {
+  event.preventDefault();
+  showContextMenu(event.clientX, event.clientY, [
+    { key: "duplicate", label: "创建副本" },
+    { key: "horizontal", label: "水平排列", disabled: selection.length < 2 },
+    { key: "vertical", label: "垂直排列", disabled: selection.length < 2 },
+    { key: "grid", label: "宫格排列", disabled: selection.length < 2 },
+    { key: "divider", label: "" },
+    { key: "group", label: "打组", disabled: selection.filter((node) => node.type !== "canvasGroup").length < 2 },
+    { key: "ungroup", label: "解组", disabled: !selection.some((node) => node.type === "canvasGroup") },
+    { key: "delete", label: "删除选中节点", danger: true },
+  ], "selection", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
+}
+
+function openNodeMenu(id: string, event: MouseEvent) {
+  const node = nodes.value.find((item) => item.id === id);
+  showContextMenu(event.clientX, event.clientY, [
+    { key: "duplicate", label: "创建副本" },
+    { key: "copy", label: "复制节点" },
+    { key: "divider", label: "" },
+    { key: "delete", label: "删除节点", danger: true },
+  ], "node", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }), node?.type === "canvasGroup" ? id : id);
+}
+
+function showContextMenu(
+  clientX: number,
+  clientY: number,
+  items: ContextMenuItem[],
+  target: string,
+  position: { x: number; y: number },
+  nodeId = "",
+) {
+  addMenu.visible = false;
+  ctxMenu.visible = true;
+  ctxMenu.x = clientX;
+  ctxMenu.y = clientY;
+  ctxMenu.target = target;
+  ctxMenu.position = position;
+  ctxMenu.nodeId = nodeId;
+  ctxMenu.items = items
+    .filter((item, index, all) => !(item.key === "divider" && (index === 0 || index === all.length - 1 || all[index - 1]?.key === "divider")));
+}
+
+function onContextSelect(key: string) {
+  const { target, nodeId, position } = ctxMenu;
+  closeContextMenu();
+  if (key === "add") return openAddMenu(ctxMenu.x, ctxMenu.y, menuSpecs, position);
+  if (key === "upload") return pickUpload();
+  if (key === "undo") return void history.undo();
+  if (key === "redo") return void history.redo();
+  if (key === "paste") return void pasteNodes(position);
+  if (key === "arrange") return arrangeCanvas();
+  if (key === "duplicate") return target === "node" ? void duplicateNode(nodeId) : void duplicateSelection();
+  if (key === "copy") return void copyNode(nodeId);
+  if (key === "delete") return target === "node" ? removeNode(nodeId) : deleteSelection();
+  if (key === "group") return groupSelection();
+  if (key === "ungroup") return ungroupSelection();
+  if (key === "horizontal" || key === "vertical" || key === "grid") return arrangeSelection(flow, key);
+}
+
+// ---------- 节点创建与连线 ----------
+function onConnect(connection: Connection) {
+  if (!connection.source || !connection.target || connection.source === connection.target) return;
+  const exists = edges.value.some((edge) =>
+    edge.source === connection.source && edge.target === connection.target
+    && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
+  if (exists) return;
+  edges.value = [...edges.value, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
+}
+
+function onConnectEnd(event?: MouseEvent | TouchEvent) {
+  const start = connectionStart;
+  connectionStart = undefined;
+  const handle = flow.connectionStartHandle.value;
+  const point = event ? ("changedTouches" in event ? event.changedTouches[0] : event) : undefined;
+  const nodeId = handle?.nodeId ?? start?.nodeId;
+  const handleId = handle?.id ?? start?.handleId ?? null;
+  const handleType = (handle?.type ?? start?.type) as "source" | "target" | undefined;
+  if (!event || !nodeId || !handleType || flow.connectionStatus.value === "valid") return;
+  if (!point) return;
+  const target = point ? document.elementFromPoint(point.clientX, point.clientY) : undefined;
+  if (!target?.classList.contains("vue-flow__pane")) return;
+  const node = flow.findNode(nodeId);
+  if (!node || !specOf(node.type)) return;
+  const items = filterTargets({ type: handleType, nodeType: node.type, handleId: handleId ?? "" });
+  openAddMenu(
+    point.clientX,
+    point.clientY,
+    items,
+    flow.screenToFlowCoordinate({ x: point.clientX, y: point.clientY }),
+    { nodeId: node.id, handleId, type: handleType },
+  );
+}
+
+async function createFromMenu(type: NodeType) {
+  const { position, handle } = addMenu;
+  closeAddMenu();
+  const node = createNode(type, position);
+  node.selected = true;
+  deselectAll();
+  node.selected = true;
+  flow.addNodes(node);
+  await nextTick();
+  if (handle) connectNewNode(node.id, type, handle);
+}
+
+function connectNewNode(id: string, type: NodeType, handle: NonNullable<typeof addMenu.handle>) {
+  const startNode = flow.findNode(handle.nodeId);
+  const spec = specOf(type);
+  if (!startNode || !spec) return;
+  const startPort = findPort(startNode.type, handle.handleId ?? "", handle.type);
+  if (!startPort) return;
+  const connection: Connection = { source: "", target: "" };
+  if (handle.type === "source") {
+    const port = spec.inputs.find((item) => item.dataType === startPort.dataType);
+    if (!port) return void ElMessage.warning("该节点没有兼容的输入端口");
+    connection.source = startNode.id;
+    connection.sourceHandle = handle.handleId ?? undefined;
+    connection.target = id;
+    connection.targetHandle = port.id;
+  } else {
+    const port = spec.outputs.find((item) => item.dataType === startPort.dataType);
+    if (!port) return void ElMessage.warning("该节点没有兼容的输出端口");
+    connection.source = id;
+    connection.sourceHandle = port.id;
+    connection.target = startNode.id;
+    connection.targetHandle = handle.handleId ?? undefined;
+  }
+  onConnect(connection);
+}
+
+function createAtCenter(type: NodeType) {
+  const rect = workspace.value?.getBoundingClientRect();
+  const position = rect
+    ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+    : { x: 240, y: 240 };
+  const node = createNode(type, { x: position.x - 120, y: position.y - 80 });
+  deselectAll();
+  node.selected = true;
+  flow.addNodes(node);
+}
+
+function deselectAll() {
+  let changed = false;
+  const next = nodes.value.map((node) => {
+    if (!node.selected) return node;
+    changed = true;
+    return { ...node, selected: false };
+  });
+  if (changed) nodes.value = next;
+}
+
+// ---------- 选择与编辑 ----------
+function selectedIds() {
+  return flow.getSelectedNodes.value.map((node) => node.id);
+}
+
+function copyNodes(ids: Set<string>) {
+  if (!ids.size) return;
+  clipboard = {
+    nodes: nodes.value.filter((node) => ids.has(node.id)).map(toStoredNode),
+    edges: edges.value.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map(toStoredEdge),
+  };
+}
+
+function copySelection() {
+  copyNodes(new Set(selectedIds()));
+  if (clipboard) ElMessage.success(`已复制 ${clipboard.nodes.length} 个节点`);
+}
+
+function copyNode(id: string) {
+  copyNodes(new Set([id]));
+  if (clipboard) ElMessage.success("已复制节点");
+}
+
+async function pasteNodes(position?: { x: number; y: number }) {
+  if (!clipboard?.nodes.length) return;
+  const source = clipboard;
+  const map = new Map(source.nodes.map((node) => [node.id, crypto.randomUUID()]));
+  const roots = source.nodes.filter((node) => !node.parentNode);
+  const minX = roots.length ? Math.min(...roots.map((node) => node.position.x)) : 0;
+  const minY = roots.length ? Math.min(...roots.map((node) => node.position.y)) : 0;
+  const base = position ?? (() => {
+    const rect = workspace.value?.getBoundingClientRect();
+    const point = rect
+      ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+      : { x: 240, y: 240 };
+    return point;
+  })();
+  const pasted = source.nodes.map((node) => ({
+    ...structuredClone(node),
+    id: map.get(node.id)!,
+    parentNode: node.parentNode ? map.get(node.parentNode) : undefined,
+    position: node.parentNode
+      ? { ...node.position }
+      : { x: Math.round(base.x + (node.position.x - minX)), y: Math.round(base.y + (node.position.y - minY)) },
+    selected: true,
+  })) as CanvasNode[];
+  const pastedEdges = source.edges
+    .filter((edge) => map.has(edge.source) && map.has(edge.target))
+    .map((edge) => ({ ...structuredClone(edge), id: crypto.randomUUID(), source: map.get(edge.source)!, target: map.get(edge.target)! })) as CanvasEdge[];
+  deselectAll();
+  nodes.value = [...nodes.value, ...pasted];
+  edges.value = [...edges.value, ...pastedEdges];
+  await nextTick();
+}
+
+async function duplicateSelection() {
+  const ids = new Set(selectedIds());
+  if (!ids.size) return;
+  copyNodes(ids);
+  await pasteNodes();
+}
+
+async function duplicateNode(id: string) {
+  const node = nodes.value.find((item) => item.id === id);
+  if (!node) return;
+  const ids = new Set<string>([id]);
+  for (const child of nodes.value) if (child.parentNode === id) ids.add(child.id);
+  copyNodes(ids);
+  await pasteNodes({ x: node.position.x + 32, y: node.position.y + 32 });
+}
+
+function collectWithChildren(id: string) {
+  const ids = new Set<string>([id]);
+  for (const node of nodes.value) if (node.parentNode === id) ids.add(node.id);
+  return ids;
+}
+
+function removeNode(id: string) {
+  const ids = collectWithChildren(id);
+  flow.removeNodes([...ids], true);
+}
+
+function deleteSelection() {
+  const selected = flow.getSelectedNodes.value;
+  if (!selected.length) return;
+  const ids = new Set<string>();
+  for (const node of selected) for (const id of collectWithChildren(node.id)) ids.add(id);
+  flow.removeNodes([...ids], true);
+}
+
+function groupSelection() {
+  const selected = flow.getSelectedNodes.value.filter((node) => node.type !== "canvasGroup");
+  if (selected.length < 2) return;
+  const rect = getRectOfNodes(selected);
+  const padding = 32;
+  const header = 40;
+  const groupId = crypto.randomUUID();
+  const position = { x: rect.x - padding, y: rect.y - padding - header };
+  const group = {
+    id: groupId,
+    type: "canvasGroup",
+    position,
+    style: { width: `${rect.width + padding * 2}px`, height: `${rect.height + padding * 2 + header}px` },
+    data: { label: "分组", color: "#808080", opacity: 25 },
+  } as CanvasNode;
+  const origins = new Map(selected.map((node) => [node.id, { ...node.position }]));
+  nodes.value = [
+    group,
+    ...nodes.value.map((node) => {
+      if (!origins.has(node.id)) return node;
+      const origin = origins.get(node.id)!;
+      return {
+        ...node,
+        parentNode: groupId,
+        position: { x: origin.x - position.x, y: origin.y - position.y },
+        selected: false,
+      };
+    }),
+  ];
+  ElMessage.success("已打组");
+}
+
+function ungroupSelection() {
+  const groups = flow.getSelectedNodes.value.filter((node) => node.type === "canvasGroup");
+  if (!groups.length) return;
+  const ids = new Set(groups.map((node) => node.id));
+  const positions = new Map(groups.map((node) => [node.id, { ...node.position }]));
+  nodes.value = nodes.value
+    .filter((node) => !ids.has(node.id))
+    .map((node) => {
+      if (!node.parentNode || !ids.has(node.parentNode)) return node;
+      const origin = positions.get(node.parentNode)!;
+      return {
+        ...node,
+        parentNode: undefined,
+        position: { x: Math.round(node.position.x + origin.x), y: Math.round(node.position.y + origin.y) },
+      };
+    });
+  ElMessage.success("已解组");
+}
+
+// ---------- 画布操作 ----------
+function arrangeCanvas() {
+  layoutCanvas(flow);
+  void flow.fitView({ padding: 0.18, duration: 250 });
+}
+
+function undo() { void history.undo(); }
+function redo() { void history.redo(); }
+
+function onEdgeClick({ event, edge }: EdgeMouseEvent) {
+  const point = event as MouseEvent;
+  edgeMenu.value = { id: edge.id, x: point.clientX, y: point.clientY };
+}
+
+function disconnectEdge() {
+  if (!edgeMenu.value) return;
+  flow.removeEdges(edgeMenu.value.id);
+  edgeMenu.value = undefined;
+}
+
+// ---------- 上传 ----------
+function pickUpload() {
+  closeAllMenus();
+  uploadInput.value?.click();
+}
+
+async function onUploadChange(event: Event) {
+  const files = [...((event.target as HTMLInputElement).files ?? [])];
+  if (files.length) await createMediaNodes(files);
+  if (uploadInput.value) uploadInput.value.value = "";
+}
+
+async function onDrop(event: DragEvent) {
+  event.preventDefault();
+  const files = [...(event.dataTransfer?.files ?? [])];
+  if (!files.length) return;
+  await createMediaNodes(files, flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
+}
+
+async function createMediaNodes(files: File[], position?: { x: number; y: number }) {
+  const rect = workspace.value?.getBoundingClientRect();
+  const base = position ?? (rect
+    ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+    : { x: 240, y: 240 });
+  let offset = 0;
+  for (const file of files) {
+    const type: NodeType | undefined = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : undefined;
+    if (!type) {
+      ElMessage.warning(`已跳过 ${file.name}：仅支持图片或视频`);
+      continue;
+    }
+    try {
+      const uploaded = await uploadMedia(file);
+      const node = createNode(type, { x: base.x - 120, y: base.y + offset });
+      node.data.url = uploaded.url;
+      node.data.mediaName = uploaded.name;
+      node.data.status = "done";
+      deselectAll();
+      node.selected = true;
+      flow.addNodes(node);
+      offset += 60;
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : "上传失败");
+    }
+  }
+}
+
+// ---------- 键盘 ----------
+function onKeydown(event: KeyboardEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, [contenteditable='true'], .el-select")) return;
+  const command = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  if (command && key === "z") { event.preventDefault(); event.shiftKey ? void redo() : void undo(); }
+  else if (command && key === "y") { event.preventDefault(); void redo(); }
+  else if (command && key === "c") { event.preventDefault(); copySelection(); }
+  else if (command && key === "v") { event.preventDefault(); void pasteNodes(); }
+  else if (command && key === "d") { event.preventDefault(); void duplicateSelection(); }
+  else if (command && key === "a") { event.preventDefault(); nodes.value = nodes.value.map((node) => ({ ...node, selected: true })); }
+  else if (command && key === "f") { event.preventDefault(); searchRef.value?.open(); }
+  else if (command && key === "s") { event.preventDefault(); void save(true); }
+  else if (key === "delete" || key === "backspace") { event.preventDefault(); deleteSelection(); }
+  else if (key === "escape") { closeAllMenus(); deselectAll(); }
+}
+</script>
+
+<style scoped>
+.canvasPage {
+  display: flex;
+  width: 100%;
+  height: 100dvh;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--el-bg-color-page);
+}
+
+.canvasTopbar {
+  display: flex;
+  height: 52px;
+  flex: 0 0 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--el-border-color);
+  background: var(--el-bg-color);
+}
+
+.backButton {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--el-border-radius-base);
+  background: transparent;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.backButton:hover {
+  border-color: var(--el-border-color);
+  color: var(--el-text-color-primary);
+}
+
+.brandMark {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--el-color-primary);
+  color: var(--h3-accent-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.canvasName {
+  width: min(280px, 30vw);
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--el-border-radius-small);
+  outline: none;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.canvasName:hover,
+.canvasName:focus {
+  border-color: var(--el-border-color);
+  background: var(--el-fill-color-blank);
+}
+
+.saveState {
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+}
+
+.saveState.dirty {
+  color: var(--el-color-warning);
+}
+
+.saveState.error {
+  color: var(--el-color-danger);
+}
+
+.saveState.saving {
+  color: var(--el-color-primary);
+}
+
+.topActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.canvasWorkspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--el-bg-color);
+}
+
+.canvasWorkspace :deep(.vue-flow) {
+  width: 100%;
+  height: 100%;
+}
+
+.canvasWorkspace :deep(.vue-flow__pane) {
+  cursor: default;
+}
+
+.canvasWorkspace.handMode :deep(.vue-flow__pane) {
+  cursor: grab;
+}
+
+.canvasWorkspace :deep(.vue-flow__edge-path) {
+  stroke: var(--el-border-color-darker);
+  stroke-width: 1.5;
+}
+
+.canvasWorkspace :deep(.vue-flow__edge.edgeActive .vue-flow__edge-path) {
+  stroke: var(--el-color-primary);
+  stroke-width: 2;
+}
+
+.canvasWorkspace :deep(.vue-flow__connection-path) {
+  stroke: var(--el-color-primary);
+  stroke-width: 2;
+}
+
+.canvasWorkspace.edgesHidden :deep(.vue-flow__edge) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.canvasWorkspace.edgesHidden :deep(.nodeSkeleton .handleIcon) {
+  visibility: hidden;
+}
+
+.canvasWorkspace :deep(.vue-flow__nodesselection-rect) {
+  box-sizing: content-box;
+  padding: 8px;
+  margin: -8px;
+  border: 1px dashed var(--el-color-primary);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
+}
+
+.canvasLoading,
+.canvasError {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: color-mix(in srgb, var(--el-bg-color) 88%, transparent);
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.canvasError strong {
+  color: var(--el-color-danger);
+  font-size: 14px;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--el-border-color);
+  border-top-color: var(--el-color-primary);
+  border-radius: 50%;
+  animation: canvasSpin 0.8s linear infinite;
+}
+
+@keyframes canvasSpin {
+  to { transform: rotate(360deg); }
+}
+
+.edgeDisconnect {
+  position: fixed;
+  z-index: 2600;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+}
+
+.hiddenInput {
+  display: none;
+}
+</style>

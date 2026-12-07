@@ -1,0 +1,117 @@
+/* H3 Video：沿用创作台的荧光绿品牌色，画布组件使用 Element Plus 暗色变量。 */
+:root {
+  --h3-accent: #b8ff45;
+  --h3-accent-ink: #182015;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+}
+
+html.dark {
+  --el-color-primary: #b8ff45;
+  --el-color-primary-light-1: color-mix(in srgb, #b8ff45 90%, #141414);
+  --el-color-primary-light-2: color-mix(in srgb, #b8ff45 80%, #141414);
+  --el-color-primary-light-3: color-mix(in srgb, #b8ff45 70%, #141414);
+  --el-color-primary-light-4: color-mix(in srgb, #b8ff45 60%, #141414);
+  --el-color-primary-light-5: color-mix(in srgb, #b8ff45 50%, #141414);
+  --el-color-primary-light-6: color-mix(in srgb, #b8ff45 40%, #141414);
+  --el-color-primary-light-7: color-mix(in srgb, #b8ff45 30%, #141414);
+  --el-color-primary-light-8: color-mix(in srgb, #b8ff45 20%, #141414);
+  --el-color-primary-light-9: color-mix(in srgb, #b8ff45 10%, #141414);
+  --el-color-primary-dark-2: color-mix(in srgb, #b8ff45 80%, #fff);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: Inter, "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--el-bg-color-page);
+  color: var(--el-text-color-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+textarea,
+input {
+  font: inherit;
+}
+
+.el-button--primary {
+  --el-button-text-color: var(--h3-accent-ink);
+  --el-button-hover-text-color: var(--h3-accent-ink);
+  --el-button-active-text-color: var(--h3-accent-ink);
+}
+
+/* 画布内所有浮层的统一外观，贴近 Toonflow 的深色下拉菜单。 */
+.canvasMenuPanel {
+  position: fixed;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: 320px;
+  padding: 6px;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-light);
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+}
+
+.canvasMenuPanel .menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--el-border-radius-small);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvasMenuPanel .menuItem:hover:not(:disabled),
+.canvasMenuPanel .menuItem:focus-visible {
+  outline: none;
+  background: var(--el-fill-color-light);
+}
+
+.canvasMenuPanel .menuItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvasMenuPanel .menuItem .menuHint {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+}
+
+.canvasMenuPanel .menuDivider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--el-border-color-lighter);
+}
+
+.canvasMenuPanel .menuTitle {
+  padding: 6px 10px 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+}
+
+/* Element Plus 的输入类控件继承暗色变量即可，这里只修一下卡片观感。 */
+.el-card {
+  --el-card-bg-color: var(--el-bg-color-overlay);
+}

@@ -1,0 +1,1 @@
+{"name":"@h3-video/server","private":true,"type":"module","scripts":{"dev":"bun --watch src/index.ts","build":"bun build src/index.ts --target=bun --outdir dist","typecheck":"tsc --noEmit"},"dependencies":{"express":"^5.1.0","zod":"^4.0.0"},"devDependencies":{"@types/express":"^5.0.0","@types/node":"^22.0.0","bun-types":"^1.2.0","typescript":"^5.8.0"}}

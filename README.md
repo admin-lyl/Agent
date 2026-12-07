@@ -1,0 +1,193 @@
+# H3 Video Studio
+
+本地优先的 AI 视频创作工作台：选一个**工作目录**，在里面**新建项目**，每个项目用若干张节点画布把「文本 → 图片 → 视频」的创作流程搭出来。
+
+画布与「工作目录 / 新建项目」两部分都以 [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app) 的创作工作区为参照重做：项目是工作目录下的独立文件夹，画布是项目里的 JSON 文件；画布交互保留了 Toonflow 的核心手感——端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等。实现换成 H3-Video 自己的轻量节点体系与后端（Bun + Express），不依赖 Toonflow 的插件/素材库/Agent 运行时。
+
+![画布](docs/screenshots/canvas.png)
+
+## 功能
+
+### 工作目录与项目
+
+- **工作目录**：所有项目默认创建在这个根目录下；顶栏显示当前目录，点击打开目录浏览器。
+- **目录浏览器**：盘符 / 上一级 / 手动输入绝对路径 / 新建文件夹，选中的目录会持久化到数据库。
+- **新建项目**：填写项目名，实时预览 `<工作目录>/<项目名>`；服务端创建文件夹、写入 `project.json`，并预置一张画布。
+- **打开已有项目**：顶栏「打开项目」或新建对话框左下角「打开已有项目…」，选择一个已有文件夹即可登记为项目。没有 `project.json` 的文件夹会自动补一份；文件夹里已有的 `canvases/*.json`，以及 Toonflow 项目根目录下的 `画布1.json`，都会被导入成画布。
+- **项目列表**：工作目录中的 `project.json` 会自动补录进项目表；支持重命名（文件夹同步改名）、删除（可选连同文件删除）、目录缺失提示。
+- **按项目组织画布**：一个项目可以有多张画布，新建 / 打开 / 删除，全部落在项目文件夹里。
+
+| 工作目录 | 新建项目 / 打开已有项目 |
+| --- | --- |
+| ![工作目录](docs/screenshots/workspace-picker.png) | ![新建项目](docs/screenshots/new-project-dialog.png) |
+
+| 打开已有项目 | 导入的 Toonflow 画布 |
+| --- | --- |
+| ![打开项目](docs/screenshots/open-project-picker.png) | ![导入画布](docs/screenshots/imported-canvas.png) |
+
+项目内的画布列表：
+
+![项目页](docs/screenshots/project-page.png)
+
+### 画布
+
+- **节点菜单**：双击空白处打开可搜索的节点面板；从任意端口拖到空白处，只列出与该端口类型兼容的节点，选中后自动创建并连线。
+- **框选与批量操作**：`Shift` + 拖拽框选（或切到框选工具），浮动工具栏提供水平/垂直/宫格排列、创建副本、打组、解组、删除。
+- **打组**：把选中节点收进一个可命名、可拖拽缩放的分组，拖动分组时子节点一起移动。
+- **整理画布**：按连线方向用 dagre 自动排版。
+- **连线**：类型校验（text / image / video），点击连线出现「断开连接」按钮，选中节点时相连的连线高亮。
+- **撤销 / 重做**：基于规范化快照的历史栈（100 步）。
+- **剪贴板**：复制、粘贴、创建副本，`Ctrl+D` 快速副本。
+- **画布工具**：缩放菜单、适应视图、网格吸附、隐藏连线、小地图、移动/抓手/框选工具、节点搜索（`Ctrl+F`）。
+- **节点**：文本、图片、视频、图片生成、视频生成；图片/视频支持点击或拖入上传，生成节点带模型与画幅参数。
+- **自动保存**：改动后 1.2s 防抖保存成项目 JSON 文件，顶栏显示「已保存 / 未保存 / 保存中」。
+
+### 其它
+
+- **创作台**：一句话创建项目（描述作为项目名，并写进第一个文本节点）、最近项目、项目列表。
+- **深链接**：`/?project=<id>&canvas=<id>` 可直接打开项目或画布，刷新不丢状态。
+- **创作助手**：右侧浮动面板，走 `/api/agent/chat` 的 SSE 通道（当前是占位实现，未接规划模型）。
+
+## 截图
+
+| 创作台 | 节点菜单 |
+| --- | --- |
+| ![创作台](docs/screenshots/home.png) | ![节点菜单](docs/screenshots/node-menu.png) |
+
+| 框选工具栏 | 打组 |
+| --- | --- |
+| ![框选](docs/screenshots/selection.png) | ![打组](docs/screenshots/group.png) |
+
+## 快速开始
+
+需要 [Bun](https://bun.sh) 1.4+。
+
+```bash
+bun install
+bun run dev          # 前端 http://localhost:5174，API http://localhost:3100
+```
+
+生产模式（构建后由 API 直接托管前端）：
+
+```bash
+bun run build
+bun run start        # http://localhost:3100
+bun run typecheck    # tsc + vue-tsc
+```
+
+环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3100` | API 端口 |
+| `H3_DATA_DIR` | `data` | 数据库、上传文件与默认工作目录的父目录 |
+| `H3_BASE_URL` | 空 | 外部 H3 模型服务地址；未配置时 `/api/model/health` 返回 `configured: false` |
+| `H3_TIMEOUT_MS` | `30000` | H3 请求超时 |
+
+## 目录结构
+
+```
+H3-Video/
+├─ apps/server/
+│  └─ src/
+│     ├─ index.ts          # 建表、旧画布迁移、启动
+│     ├─ serverApp.ts      # 工作目录 / 项目 / 画布 / 上传 / 静态托管
+│     ├─ workspace.ts      # 目录浏览、项目元数据、画布文件读写
+│     └─ h3Client.ts       # H3 模型服务健康检查
+├─ apps/web/
+│  └─ src/
+│     ├─ pages/home/       # 创作台与项目列表
+│     ├─ pages/project/    # 项目内的画布列表
+│     ├─ pages/workspace/  # 工作目录选择器、新建项目对话框、API
+│     ├─ pages/canvas/
+│     │  ├─ index.vue      # 画布：Vue Flow、菜单、保存、历史
+│     │  ├─ nodeSpecs.ts   # 节点类型、端口、类型兼容
+│     │  ├─ nodeSkeleton.vue
+│     │  ├─ nodes/         # 文本/图片/视频/生成/分组节点
+│     │  ├─ components/    # 工具栏、节点菜单、右键菜单、搜索、助手
+│     │  ├─ canvasModel.ts # 序列化
+│     │  ├─ arrange.ts     # dagre 整理与选区排列
+│     │  └─ useCanvasHistory.ts
+│     └─ app.vue           # 首页 / 项目 / 画布切换与深链接
+└─ docs/screenshots/
+```
+
+## 数据存储
+
+工作目录默认在 `data/workspace`，可以在界面里改成任意绝对路径：
+
+```
+<工作目录>/
+└─ 雨夜短片/
+   ├─ project.json          # { id, name, createdAt }
+   └─ canvases/
+      ├─ <canvas-id>.json   # 画布文档（nodes / edges / viewport）
+      └─ ...
+```
+
+SQLite（`data/h3-video.sqlite`）只做索引与设置：
+
+- `settings(key, value)`：当前工作目录等。
+- `projects(id, name, directory, createdAt, updatedAt)`：项目索引，重命名时同步磁盘文件夹。
+- `canvases(id, projectId, name, file, createdAt, updatedAt)`：画布索引，`file` 指向项目内 JSON。
+
+打开已有项目时会做一次导入：`canvases/*.json` 与项目根目录下的 `*.json`（Toonflow 的 `画布1.json`）只要带 `toonflowCanvas: true` 就会被登记为画布，文件名作为画布名；保存时写回原来的文件位置。外部节点的类型（如 `remote-videoGenerationNode`）会显示成只读的「外部节点」卡片，保存时仍保留原类型，方便之后回到 Toonflow 打开。
+
+启动时会扫描工作目录，把带 `project.json` 的文件夹补录进项目表。旧版本把画布 JSON 存在 `canvases.canvas` 列里，升级时会：
+
+1. 把旧表整表改名保留为 `canvases_legacy_<时间戳>`；
+2. 每份画布另存到 `data/migration-backup/<id>.json`；
+3. 写入默认项目 `我的项目` 的 `canvases/` 目录，再重建索引表。
+
+## API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/workspace` | 当前工作目录 |
+| `PUT` | `/api/workspace` | 设置工作目录（绝对路径） |
+| `GET` | `/api/workspace/list?path=` | 浏览目录；空路径返回盘符 |
+| `POST` | `/api/workspace/mkdir` | 新建文件夹 |
+| `GET` | `/api/projects` | 项目列表（含画布数与目录是否存在） |
+| `POST` | `/api/projects` | 新建项目，返回首个画布 |
+| `POST` | `/api/projects/open` | 打开已有文件夹为项目，导入其中已有的画布 |
+| `GET` | `/api/projects/:id` | 项目详情与画布列表 |
+| `PATCH` | `/api/projects/:id` | 重命名项目（工作目录内的文件夹同步改名） |
+| `DELETE` | `/api/projects/:id?files=true` | 删除项目，可选删除文件夹 |
+| `GET` | `/api/projects/:id/canvases` | 项目画布列表 |
+| `POST` | `/api/projects/:id/canvases` | 新建画布 |
+| `GET` | `/api/canvases/:id` | 读取画布 JSON |
+| `PUT` | `/api/canvases/:id` | 保存画布 JSON |
+| `PATCH` | `/api/canvases/:id` | 重命名画布 |
+| `DELETE` | `/api/canvases/:id` | 删除画布文件与索引 |
+| `POST` | `/api/uploads?name=` | 上传图片/视频，返回 `/uploads/...` |
+| `POST` | `/api/agent/chat` | SSE 对话（占位） |
+| `GET` | `/api/model/health` | H3 服务健康检查 |
+
+## 快捷键
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Shift+Z`、`Ctrl+Y` |
+| 复制 / 粘贴 / 创建副本 | `Ctrl+C` / `Ctrl+V` / `Ctrl+D` |
+| 全选 | `Ctrl+A` |
+| 删除选中 | `Delete` / `Backspace` |
+| 节点搜索 | `Ctrl+F` |
+| 保存 | `Ctrl+S` |
+| 关闭菜单 / 取消选择 | `Esc` |
+| 框选 | `Shift` + 拖拽（或切到框选工具） |
+
+## 与 Toonflow 的关系
+
+对齐的部分：
+
+- **工作目录 / 项目**：先选工作目录，再在其中新建项目；项目 = 文件夹，项目列表来自工作目录扫描 + 记录，改名同步目录，删除可选删文件。
+- **新建或打开**：新建项目对话框同时提供「打开已有项目」，选中任意文件夹即可登记；项目里的画布以 JSON 文件保存，多画布并存。
+- **节点外观**：标题栏 + 悬浮操作按钮 + 卡片主体 + 端口图标（悬浮/连接时显示）+ 右下缩放手柄。
+- **交互模型**：双击打开节点菜单、端口拖出过滤菜单并自动连线、选区浮动工具栏、打组、整理画布、右键菜单、连线断开按钮。
+- **视觉语言**：Element Plus 暗色变量、16px 网格、`simplebezier` 连线、选中态高亮。
+
+未包含（后续可做）：
+
+- 素材库、插件市场、`dockview` 多面板工作区、文档节点。
+- Toonflow 的 `nodeScaffold` 节点运行时与远程插件节点。
+- 真实的图片/视频生成执行器与 Agent 规划；生成节点目前只校验 H3 服务健康度并提示未配置。

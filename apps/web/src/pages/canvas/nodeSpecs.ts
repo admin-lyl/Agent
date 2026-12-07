@@ -1,0 +1,201 @@
+import type { Component } from "vue";
+import { markRaw } from "vue";
+import {
+  IconBox,
+  IconFileUnknown,
+  IconMovie,
+  IconPhoto,
+  IconTextSize,
+  IconVideo,
+  IconWand,
+} from "@tabler/icons-vue";
+
+/** 画布里的节点种类。canvasGroup 只由「打组」创建，不出现在添加菜单里。 */
+export type NodeType = "text" | "image" | "video" | "imageGeneration" | "videoGeneration" | "unknown" | "canvasGroup";
+export type DataType = "text" | "image" | "video";
+export type NodeStatus = "idle" | "running" | "done" | "failed";
+
+export type H3NodeData = {
+  label: string;
+  status?: NodeStatus;
+  text?: string;
+  prompt?: string;
+  url?: string;
+  mediaName?: string;
+  model?: string;
+  params?: Record<string, string | number>;
+  message?: string;
+  color?: string;
+  opacity?: number;
+  width?: number;
+  height?: number;
+  originalType?: string;
+};
+
+export type PortSpec = { id: string; label: string; dataType: DataType };
+
+export type NodeSpec = {
+  label: string;
+  description: string;
+  category: "素材" | "生成";
+  icon: Component;
+  inputs: PortSpec[];
+  outputs: PortSpec[];
+  defaults: () => H3NodeData;
+  width: number;
+  resizable: boolean;
+  menu: boolean;
+};
+
+export const nodeSpecs: Record<NodeType, NodeSpec> = {
+  text: {
+    label: "文本",
+    description: "编写提示词、脚本或旁白",
+    category: "素材",
+    icon: markRaw(IconTextSize),
+    inputs: [],
+    outputs: [{ id: "text", label: "文本", dataType: "text" }],
+    defaults: () => ({ label: "文本", status: "idle", text: "" }),
+    width: 240,
+    resizable: true,
+    menu: true,
+  },
+  image: {
+    label: "图片",
+    description: "导入参考图或角色设定图",
+    category: "素材",
+    icon: markRaw(IconPhoto),
+    inputs: [],
+    outputs: [{ id: "image", label: "图片", dataType: "image" }],
+    defaults: () => ({ label: "图片", status: "idle" }),
+    width: 240,
+    resizable: true,
+    menu: true,
+  },
+  video: {
+    label: "视频",
+    description: "导入已有视频素材",
+    category: "素材",
+    icon: markRaw(IconVideo),
+    inputs: [],
+    outputs: [{ id: "video", label: "视频", dataType: "video" }],
+    defaults: () => ({ label: "视频", status: "idle" }),
+    width: 260,
+    resizable: true,
+    menu: true,
+  },
+  imageGeneration: {
+    label: "图片生成",
+    description: "用文本和参考图生成画面",
+    category: "生成",
+    icon: markRaw(IconWand),
+    inputs: [
+      { id: "prompt", label: "提示词", dataType: "text" },
+      { id: "reference", label: "参考图", dataType: "image" },
+    ],
+    outputs: [{ id: "image", label: "图片", dataType: "image" }],
+    defaults: () => ({
+      label: "图片生成",
+      status: "idle",
+      prompt: "",
+      model: "h3-image-pro",
+      params: { ratio: "16:9", count: 1 },
+    }),
+    width: 280,
+    resizable: false,
+    menu: true,
+  },
+  videoGeneration: {
+    label: "视频生成",
+    description: "把画面和提示词生成视频",
+    category: "生成",
+    icon: markRaw(IconMovie),
+    inputs: [
+      { id: "prompt", label: "提示词", dataType: "text" },
+      { id: "image", label: "首帧图", dataType: "image" },
+    ],
+    outputs: [{ id: "video", label: "视频", dataType: "video" }],
+    defaults: () => ({
+      label: "视频生成",
+      status: "idle",
+      prompt: "",
+      model: "h3-video-pro",
+      params: { ratio: "16:9", duration: 5, fps: 24 },
+    }),
+    width: 300,
+    resizable: false,
+    menu: true,
+  },
+  unknown: {
+    label: "外部节点",
+    description: "来自其他版本或插件的节点，暂不支持编辑",
+    category: "素材",
+    icon: markRaw(IconFileUnknown),
+    inputs: [],
+    outputs: [],
+    defaults: () => ({ label: "外部节点", status: "idle" }),
+    width: 240,
+    resizable: false,
+    menu: false,
+  },
+  canvasGroup: {
+    label: "分组",
+    description: "把相关节点收进一个分组",
+    category: "素材",
+    icon: markRaw(IconBox),
+    inputs: [],
+    outputs: [],
+    defaults: () => ({ label: "分组", color: "#808080", opacity: 25 }),
+    width: 320,
+    resizable: false,
+    menu: false,
+  },
+};
+
+export type MenuSpec = NodeSpec & { type: NodeType };
+
+export const menuSpecs: MenuSpec[] = (Object.keys(nodeSpecs) as NodeType[])
+  .filter((type) => nodeSpecs[type].menu)
+  .map((type) => ({ type, ...nodeSpecs[type] }));
+
+export const nodeMenuGroups = ["素材", "生成"] as const;
+
+export function specOf(type: string | undefined): NodeSpec | undefined {
+  return type ? nodeSpecs[type as NodeType] : undefined;
+}
+
+export function isTypeCompatible(source: DataType, target: DataType) {
+  return source === target;
+}
+
+/** 端口按所在节点与方向查找，用于连线校验与菜单过滤。 */
+export function findPort(type: string | undefined, handleId: string | undefined, kind: "source" | "target"): PortSpec | undefined {
+  const spec = specOf(type);
+  if (!spec) return undefined;
+  const ports = kind === "source" ? spec.outputs : spec.inputs;
+  return ports.find((port) => port.id === handleId) ?? ports[0];
+}
+
+export function acceptsSource(type: string | undefined, dataType: DataType) {
+  return specOf(type)?.inputs.some((port) => isTypeCompatible(dataType, port.dataType)) ?? false;
+}
+
+export function providesType(type: string | undefined, dataType: DataType) {
+  return specOf(type)?.outputs.some((port) => isTypeCompatible(port.dataType, dataType)) ?? false;
+}
+
+/** 从某个端口拖线时，只保留能接上的节点。 */
+export function filterTargets(handle: { type: "source" | "target"; nodeType: string; handleId: string }): MenuSpec[] {
+  const port = findPort(handle.nodeType, handle.handleId, handle.type);
+  if (!port) return [];
+  return menuSpecs.filter((item) =>
+    handle.type === "source" ? acceptsSource(item.type, port.dataType) : providesType(item.type, port.dataType),
+  );
+}
+
+export const statusText: Record<NodeStatus, string> = {
+  idle: "待运行",
+  running: "运行中",
+  done: "已完成",
+  failed: "失败",
+};

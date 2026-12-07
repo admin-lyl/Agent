@@ -1,0 +1,1 @@
+{"name":"h3-video","private":true,"type":"module","workspaces":["apps/*"],"scripts":{"dev":"bun run --filter '@h3-video/*' dev","build":"bun run --filter '@h3-video/*' build","start":"bun apps/server/src/index.ts","typecheck":"bun run --filter '@h3-video/*' typecheck"}}
