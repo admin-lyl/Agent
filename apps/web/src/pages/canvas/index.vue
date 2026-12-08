@@ -190,8 +190,9 @@ import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
 import { canvasNodeActionsKey } from "./canvasContext";
+import type { StoryboardPlan } from "../storyboard/storyboardApi";
 
-const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; initialPrompt?: string }>();
+const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan }>();
 const emit = defineEmits<{ back: []; rename: [name: string] }>();
 
 const flowId = `h3-canvas-${props.canvasId}`;
@@ -211,7 +212,7 @@ const nameDraft = ref(props.canvasName);
 const tool = ref<"move" | "hand" | "select">("move");
 const snapEnabled = ref(false);
 const showEdges = ref(true);
-const agentVisible = ref(false);
+const agentVisible = ref(!!props.initialStoryboard);
 const assetsVisible = ref(false);
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
@@ -295,17 +296,86 @@ onMounted(async () => {
   flow.onMoveStart(closeAllMenus);
   flow.onNodeDragStart(() => { edgeMenu.value = undefined; });
   try {
+    let seeded = false;
     const document = await loadCanvas(props.canvasId);
     nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
     edges.value = (document.edges ?? []) as CanvasEdge[];
     await nextTick();
     if (document.viewport) flow.setViewport(document.viewport);
-    if (!nodes.value.length && props.initialPrompt?.trim()) {
+    if (!nodes.value.length && props.initialStoryboard?.shots?.length) {
+      const createdNodes: CanvasNode[] = [];
+      const createdEdges: CanvasEdge[] = [];
+      let previousScriptId: string | undefined;
+      props.initialStoryboard.shots.forEach((shot, index) => {
+        const x = 100;
+        const y = 90 + index * 430;
+        const scriptNode = createNode("storyboardShot", { x, y });
+        scriptNode.data.label = shot.title || `镜头 ${index + 1}`;
+        const script = shot.script || shot.prompt;
+        const videoPrompt = shot.videoPrompt || shot.prompt;
+        scriptNode.data.text = [`脚本：${script}`, `时长：${shot.duration} 秒`, `运镜：${shot.camera}`, shot.narration ? `旁白：${shot.narration}` : ""].filter(Boolean).join("\n\n");
+        scriptNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
+        scriptNode.data.shotId = shot.id;
+        scriptNode.data.script = script;
+        scriptNode.data.videoPrompt = videoPrompt;
+        scriptNode.data.sourcePrompt = props.initialPrompt;
+        scriptNode.data.camera = shot.camera;
+        scriptNode.data.narration = shot.narration;
+        scriptNode.data.duration = shot.duration;
+        scriptNode.data.shotNumber = index + 1;
+        scriptNode.data.storyBeat = shot.storyBeat;
+        scriptNode.data.startState = shot.startState;
+        scriptNode.data.action = shot.action;
+        scriptNode.data.endState = shot.endState;
+        scriptNode.data.continuityFrom = shot.continuityFrom;
+        scriptNode.data.continuityNotes = shot.continuityNotes;
+        scriptNode.data.storyBible = props.initialStoryboard?.storyBible;
+        const videoNode = createNode("videoGeneration", { x: x + 310, y });
+        videoNode.data.label = `视频 ${index + 1}`;
+        videoNode.data.prompt = videoPrompt;
+        videoNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
+        videoNode.data.shotId = shot.id;
+        videoNode.data.script = script;
+        videoNode.data.videoPrompt = videoPrompt;
+        videoNode.data.effectiveVideoPrompt = shot.effectiveVideoPrompt || videoPrompt;
+        videoNode.data.storyBeat = shot.storyBeat;
+        videoNode.data.startState = shot.startState;
+        videoNode.data.action = shot.action;
+        videoNode.data.endState = shot.endState;
+        videoNode.data.continuityFrom = shot.continuityFrom;
+        videoNode.data.continuityNotes = shot.continuityNotes;
+        videoNode.data.storyBible = props.initialStoryboard?.storyBible;
+        videoNode.data.promptSyncStatus = "synced";
+        videoNode.data.visualContinuity = "text";
+        videoNode.data.sourcePrompt = props.initialPrompt;
+        videoNode.data.model = "minimax-h3-local";
+        videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: [5, 10, 15].reduce((best, value) => Math.abs(value - shot.duration) < Math.abs(best - shot.duration) ? value : best, 5), fps: 24 };
+        createdNodes.push(scriptNode, videoNode);
+        createdEdges.push({ id: crypto.randomUUID(), source: scriptNode.id, target: videoNode.id, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
+        if (previousScriptId) createdEdges.push({ id: crypto.randomUUID(), source: previousScriptId, target: scriptNode.id, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
+        previousScriptId = scriptNode.id;
+      });
+      nodes.value = createdNodes;
+      edges.value = createdEdges;
+      seeded = true;
+      await nextTick();
+      await flow.fitView({ padding: 0.16, maxZoom: 1.05 });
+    } else if (!nodes.value.length && props.initialPrompt?.trim() && !props.initialStoryboard) {
       const node = createNode("text", { x: 120, y: 140 });
       node.data.text = props.initialPrompt.trim();
       nodes.value = [node];
+      seeded = true;
       await nextTick();
       await flow.fitView({ padding: 0.4, maxZoom: 1.2 });
+    }
+    if (seeded) {
+      await saveCanvas(props.canvasId, {
+        toonflowCanvas: true,
+        version: 2,
+        ...currentDocument(),
+        viewport: { ...flow.viewport.value },
+        meta: { name: nameDraft.value, sourcePrompt: props.initialPrompt || "", storyboard: props.initialStoryboard ? { ...props.initialStoryboard, originalPrompt: props.initialPrompt } : undefined },
+      });
     }
     history.reset();
     savedSnapshot = snapshot();

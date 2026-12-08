@@ -24,7 +24,12 @@ export type ProjectCanvas = { id: string; name: string; updatedAt: number };
 export type ProjectDetail = Project & { canvases: ProjectCanvas[] };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new Error("无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。");
+  }
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
     | undefined;
@@ -59,8 +64,8 @@ export function listProjects() {
   return request<Project[]>("/api/projects");
 }
 
-export function createProject(name: string) {
-  return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name }));
+export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown }) {
+  return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name, ...initial }));
 }
 
 export function getProject(id: string) {

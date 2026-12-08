@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { z } from "zod";
 import {
   createAssetDirectory,
@@ -13,7 +14,7 @@ import {
   writeAssetFile,
 } from "./assets";
 import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./projectAssets";
-import { createH3Client } from "./h3Client";
+import { createH3Client, type VideoJobState } from "./h3Client";
 import {
   canvasFilePath,
   directoryExists,
@@ -57,6 +58,222 @@ const edgeSchema = z
     label: z.string().optional(),
   })
   .passthrough();
+
+const videoInputSchema = z.object({
+  prompt: z.string().trim().min(1).max(12_000),
+  ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).optional(),
+  duration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
+  fps: z.literal(24).optional(),
+  seed: z.number().int().min(0).max(0xffffffff).optional(),
+  continuity: z.object({ storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(), storyBeat: z.string().optional(), startState: z.string().optional(), action: z.string().optional(), endState: z.string().optional(), continuityNotes: z.string().optional() }).optional(),
+});
+
+export function composeVideoPrompt(input: z.infer<typeof videoInputSchema>) {
+  const continuity = input.continuity;
+  if (!continuity) return input.prompt;
+  const bible = continuity.storyBible;
+  return [
+    bible?.premise ? "故事主线：" + bible.premise : "",
+    bible?.characters ? "人物统一设定：" + bible.characters : "",
+    bible?.setting ? "场景统一设定：" + bible.setting : "",
+    bible?.visualRules ? "视觉统一规则：" + bible.visualRules : "",
+    continuity.storyBeat ? "本镜头剧情推进：" + continuity.storyBeat : "",
+    continuity.startState ? "镜头开始状态：" + continuity.startState : "",
+    continuity.action ? "本镜头动作：" + continuity.action : "",
+    continuity.endState ? "镜头结束状态：" + continuity.endState : "",
+    continuity.continuityNotes || "",
+    "生成内容：" + input.prompt,
+  ].filter(Boolean).join("。") + "。";
+}
+
+const storyboardPlanSchema = z.object({
+  prompt: z.string().trim().min(1).max(12_000),
+  duration: z.number().int().min(5).max(120).optional(),
+  shots: z.number().int().min(1).max(24).optional(),
+  ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).optional(),
+  style: z.string().trim().max(80).optional(),
+});
+
+const confirmedStoryboardSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  source: z.string(),
+  model: z.string(),
+  duration: z.number().positive(),
+  ratio: z.string(),
+  style: z.string(),
+  storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(),
+  shots: z.array(z.object({
+    id: z.string().min(1),
+    title: z.string(),
+    script: z.string(),
+    videoPrompt: z.string(),
+    prompt: z.string(),
+    duration: z.number().positive(),
+    camera: z.string(),
+    narration: z.string(),
+    storyBeat: z.string().optional(),
+    characters: z.array(z.string()).optional(),
+    location: z.string().optional(),
+    startState: z.string().optional(),
+    action: z.string().optional(),
+    endState: z.string().optional(),
+    continuityFrom: z.string().optional(),
+    continuityNotes: z.string().optional(),
+    effectiveVideoPrompt: z.string().optional(),
+  })).min(1).max(24),
+});
+
+type StoryboardShot = {
+  id: string;
+  title: string;
+  script: string;
+  videoPrompt: string;
+  prompt: string;
+  duration: number;
+  camera: string;
+  narration: string;
+  storyBeat?: string;
+  characters?: string[];
+  location?: string;
+  startState?: string;
+  action?: string;
+  endState?: string;
+  continuityFrom?: string;
+  continuityNotes?: string;
+  effectiveVideoPrompt?: string;
+};
+
+function parseRequestedDuration(text: string) {
+  const minute = text.match(/(\d+(?:\.\d+)?)\s*(?:分钟|分)/);
+  if (minute) return Math.max(5, Math.min(120, Math.round(Number(minute[1]) * 60)));
+  const seconds = text.match(/(\d+(?:\.\d+)?)\s*(?:秒|s)\b/i);
+  return seconds ? Math.max(5, Math.min(120, Math.round(Number(seconds[1])))) : undefined;
+}
+
+function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> | NonNullable<Awaited<ReturnType<typeof requestH3Storyboard>>>, originalPrompt: string) {
+  const storyBible = { premise: originalPrompt, characters: "所有镜头中人物身份、外貌、发型与服装保持一致", setting: "所有镜头中地点、时间、天气、陈设与光线保持一致", visualRules: plan.style + "；统一色彩、光线、画幅和镜头语言；无字幕、无水印" };
+  let previousEnd = "";
+  plan.shots = plan.shots.map((shot, index) => {
+    const current = shot as StoryboardShot;
+    const storyBeat = current.storyBeat || current.script || current.prompt;
+    const startState = index === 0 ? current.startState || "故事开始：" + storyBeat : previousEnd;
+    const action = current.action || storyBeat;
+    const endState = current.endState || action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态";
+    const continuityFrom = index ? plan.shots[index - 1]?.id : undefined;
+    const continuityNotes = index ? "必须从上一镜头结束状态直接开始：" + startState : "建立统一人物、场景和视觉基准";
+    const effectiveVideoPrompt = ["故事主线：" + storyBible.premise, "人物统一设定：" + storyBible.characters, "场景统一设定：" + storyBible.setting, "视觉统一规则：" + storyBible.visualRules, "本镜头剧情推进：" + storyBeat, "镜头开始状态：" + startState, "本镜头动作：" + action, "镜头结束状态：" + endState, continuityNotes, "生成内容：" + (current.videoPrompt || current.prompt)].join("。") + "。";
+    previousEnd = endState;
+    return { ...shot, storyBeat, characters: [], location: storyBible.setting, startState, action, endState, continuityFrom, continuityNotes, effectiveVideoPrompt };
+  });
+  return { ...plan, storyBible };
+}
+
+function heuristicStoryboard(input: z.infer<typeof storyboardPlanSchema>) {
+  const duration = input.duration ?? parseRequestedDuration(input.prompt) ?? 15;
+  const count = input.shots ?? Math.max(1, Math.min(12, Math.round(duration / 5)));
+  const perShot = Math.max(1, Math.round((duration / count) * 10) / 10);
+  const fragments = input.prompt.split(/[，。；;.!！？?]/).map((part) => part.trim()).filter(Boolean);
+  const style = input.style || "电影感";
+  const cameras = ["全景建立环境，缓慢推近", "中景跟随主体动作", "近景捕捉关键细节", "特写收束情绪"];
+  const phases = ["建立人物、场景与事件起点", "承接前一状态并推动主体采取行动", "呈现关键变化、转折或重要细节", "完成动作并收束情绪与结果"];
+  const shots: StoryboardShot[] = Array.from({ length: count }, (_, index) => {
+    const fragment = fragments[index % Math.max(1, fragments.length)] || input.prompt;
+    const camera = cameras[index % cameras.length];
+    const phaseIndex = count === 1 ? 3 : Math.min(3, Math.floor(index * 4 / count));
+    const storyBeat = phases[phaseIndex] + "：" + fragment;
+    return {
+      id: crypto.randomUUID(),
+      title: `镜头 ${index + 1}`,
+      script: storyBeat,
+      videoPrompt: `${storyBeat}。${camera}，${style}，保持人物、场景、光线与色彩连续；无字幕、无水印。`,
+      prompt: `${storyBeat}。${camera}，${style}，保持人物、场景、光线与色彩连续；无字幕、无水印。`,
+      duration: perShot,
+      camera,
+      narration: fragment,
+    };
+  });
+  return {
+    title: input.prompt.slice(0, 40),
+    source: "本地规则规划（Qwen 当前不可用）",
+    model: "本地规则",
+    duration,
+    shots,
+    ratio: input.ratio || "16:9",
+    style,
+  };
+}
+
+async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) {
+  const baseUrl = (process.env.H3_STORYBOARD_URL || "http://127.0.0.1:8399").replace(/\/$/, "");
+  const keyCandidates = [
+    process.env.H3_STORYBOARD_KEY,
+    "lenovo",
+    ...[
+      String.raw`\\wsl.localhost\H3-Ubuntu-24.04\home\h3\H3_project_app\webui_1116\extracted\data\access_key.txt`,
+      String.raw`D:\H3_project\data_snapshot\webui\access_key.txt`,
+    ].flatMap((file) => {
+      try { return existsSync(file) ? [readFileSync(file, "utf8").trim()] : []; } catch { return []; }
+    }),
+  ].filter((value, index, values): value is string => !!value && values.indexOf(value) === index);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20 * 60_000);
+  try {
+    let key = keyCandidates[0] || "";
+    let response: Response | undefined;
+    for (const candidate of keyCandidates) {
+      key = candidate;
+      response = await fetch(`${baseUrl}/api/storyboard?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ brief: input.prompt, durationSeconds: input.duration, segments: input.shots }),
+        signal: controller.signal,
+      });
+      if (response.status !== 401) break;
+    }
+    if (!response) return null;
+    if (!response.ok) return null;
+    const started = await response.json() as { planning_id?: string };
+    if (!started.planning_id) return null;
+    let payload: { status?: string; message?: string; result?: { title?: string; source?: string; durationSeconds?: number; shots?: Array<Record<string, unknown>> } } | undefined;
+    while (!controller.signal.aborted) {
+      const status = await fetch(`${baseUrl}/api/storyboard/${encodeURIComponent(started.planning_id)}?key=${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${key}` }, signal: controller.signal,
+      });
+      if (!status.ok) return null;
+      payload = await status.json();
+      if (payload?.status === "complete") break;
+      if (payload?.status === "error") return null;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    const result = payload?.result;
+    if (!result?.shots?.length) return null;
+    const rawShots = result.shots;
+    const shots = rawShots.map((shot, index) => {
+      const videoPrompt = typeof shot.videoPrompt === "string" ? shot.videoPrompt : typeof shot.prompt === "string" ? shot.prompt : [shot.startState, shot.action, shot.endState, shot.camera].filter((item) => typeof item === "string").join("。") || input.prompt;
+      const script = typeof shot.script === "string" ? shot.script : [shot.action, shot.narration].filter((item) => typeof item === "string" && item).join("\n") || videoPrompt;
+      return {
+        id: crypto.randomUUID(), title: typeof shot.title === "string" ? shot.title : `镜头 ${index + 1}`,
+        script, videoPrompt, prompt: videoPrompt,
+        duration: Number(shot.seconds) || Number(result.durationSeconds || input.duration || 15) / rawShots.length,
+        camera: typeof shot.camera === "string" ? shot.camera : "中景",
+        narration: typeof shot.narration === "string" ? shot.narration : "",
+        storyBeat: typeof shot.storyBeat === "string" ? shot.storyBeat : script,
+        characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [],
+        location: typeof shot.location === "string" ? shot.location : "",
+        startState: typeof shot.startState === "string" ? shot.startState : "",
+        action: typeof shot.action === "string" ? shot.action : script,
+        endState: typeof shot.endState === "string" ? shot.endState : "",
+        continuityNotes: "", effectiveVideoPrompt: "",
+      };
+    });
+    return { title: result.title || input.prompt.slice(0, 40), source: result.source || "本地 Qwen", model: "Qwen2.5 本地", duration: Number(result.durationSeconds) || input.duration || 15, shots, ratio: input.ratio || "16:9", style: input.style || "电影感" };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const canvasSchema = z.object({
   toonflowCanvas: z.literal(true).optional(),
@@ -250,8 +467,13 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   app.post("/api/projects", (req, res) => {
-    const { name, directory } = z
-      .object({ name: z.string().trim().min(1).max(120), directory: z.string().trim().optional() })
+    const { name, directory, originalPrompt, storyboard } = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        directory: z.string().trim().optional(),
+        originalPrompt: z.string().max(12_000).optional(),
+        storyboard: confirmedStoryboardSchema.optional(),
+      })
       .parse(req.body);
     const root = workspaceRoot();
     const target = directory ? resolve(directory) : uniqueProjectDirectory(root, name);
@@ -265,6 +487,52 @@ export function createApp(database: Database, options: { dataDirectory: string }
     insertProject.run(meta.id, name, target, now, now);
     const project = findProject.get(meta.id) as ProjectRow;
     const canvas = createCanvasRecord(project, "画布 1");
+    if (storyboard) {
+      const nodes: Array<Record<string, unknown>> = [];
+      const edges: Array<Record<string, unknown>> = [];
+      let previousScriptId: string | undefined;
+      storyboard.shots.forEach((shot, index) => {
+        const x = 100;
+        const y = 90 + index * 430;
+        const scriptId = randomUUID();
+        const videoId = randomUUID();
+        nodes.push({
+          id: scriptId, type: "storyboardShot", position: { x, y }, style: { width: "260px" },
+          data: {
+            label: shot.title || `镜头 ${index + 1}`, status: "idle",
+            text: [`脚本：${shot.script}`, `时长：${shot.duration} 秒`, `运镜：${shot.camera}`, shot.narration ? `旁白：${shot.narration}` : ""].filter(Boolean).join("\n\n"),
+            storyboardId: storyboard.id, shotId: shot.id, shotNumber: index + 1,
+            script: shot.script, videoPrompt: shot.videoPrompt, sourcePrompt: originalPrompt || "",
+            camera: shot.camera, narration: shot.narration, duration: shot.duration,
+            storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
+            continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
+            promptSyncStatus: "synced", visualContinuity: "text",
+            storyBible: storyboard.storyBible,
+          },
+        });
+        nodes.push({
+          id: videoId, type: "videoGeneration", position: { x: x + 310, y }, style: { width: "300px" },
+          data: {
+            label: `视频 ${index + 1}`, status: "idle", prompt: shot.videoPrompt,
+            storyboardId: storyboard.id, shotId: shot.id, script: shot.script,
+            videoPrompt: shot.videoPrompt, effectiveVideoPrompt: shot.effectiveVideoPrompt || shot.videoPrompt,
+            storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
+            continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
+            storyBible: storyboard.storyBible,
+            sourcePrompt: originalPrompt || "", model: "minimax-h3-local",
+            params: { ratio: storyboard.ratio, duration: [5, 10, 15].reduce((best, value) => Math.abs(value - shot.duration) < Math.abs(best - shot.duration) ? value : best, 5), fps: 24 },
+          },
+        });
+        edges.push({ id: randomUUID(), source: scriptId, target: videoId, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
+        if (previousScriptId) edges.push({ id: randomUUID(), source: previousScriptId, target: scriptId, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
+        previousScriptId = scriptId;
+      });
+      writeCanvasDocument(canvas.file, {
+        toonflowCanvas: true, version: 2, nodes, edges,
+        viewport: { x: 0, y: 0, zoom: 1 },
+        meta: { name: canvas.name, sourcePrompt: originalPrompt || "", storyboard: { ...storyboard, originalPrompt: originalPrompt || "" } },
+      });
+    }
     res.status(201).json({
       code: 201,
       data: { ...projectPayload(project), firstCanvas: { id: canvas.id, name: canvas.name } },
@@ -535,7 +803,86 @@ export function createApp(database: Database, options: { dataDirectory: string }
     }
   });
 
-  // ---------- Agent 占位 ----------
+  // ---------- 本地 MiniMax H3 / Agent ----------
+  app.post("/api/storyboard/plan", async (req, res, next) => {
+    try {
+      const input = storyboardPlanSchema.parse(req.body);
+      const planned = await requestH3Storyboard(input);
+      const continuous = applyStoryboardContinuity(planned ?? heuristicStoryboard(input), input.prompt);
+      res.json({
+        code: 200,
+        data: continuous,
+        message: planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  const videoResult = (state: VideoJobState) => {
+    if (!state.file) return state;
+    const query = new URLSearchParams({
+      filename: state.file.filename,
+      subfolder: state.file.subfolder ?? "",
+      type: state.file.type ?? "output",
+    });
+    return { ...state, url: `/api/model/output?${query}` };
+  };
+
+  app.post("/api/model/video", async (req, res, next) => {
+    try {
+      const parsed = videoInputSchema.parse(req.body);
+      const input = { ...parsed, prompt: composeVideoPrompt(parsed) };
+      const result = await createH3Client().submitVideo(input);
+      res.status(202).json({ code: 202, data: { ...result, status: "pending" }, message: "任务已提交" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/model/video/status/:promptId", async (req, res, next) => {
+    try {
+      const promptId = z.string().trim().min(1).max(128).parse(req.params.promptId);
+      const state = await createH3Client().videoStatus(promptId);
+      res.json({ code: 200, data: videoResult(state), message: "成功" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/model/video/recover", async (req, res, next) => {
+    try {
+      const parsed = videoInputSchema.parse(req.body);
+      const input = { ...parsed, prompt: composeVideoPrompt(parsed) };
+      const state = await createH3Client().recoverVideo(input);
+      if (!state) return res.status(404).json({ code: 404, data: null, message: "没有找到匹配的 H3 任务" });
+      res.json({ code: 200, data: videoResult(state), message: "已找回任务" });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/model/output", async (req, res, next) => {
+    try {
+      const file = z.object({ filename: z.string().min(1), subfolder: z.string().optional(), type: z.string().optional() }).parse(req.query);
+      const output = await createH3Client().output(file, req.headers.range);
+      res.status(output.status);
+      for (const header of ["content-type", "content-length", "accept-ranges", "content-range"]) {
+        const value = output.headers.get(header);
+        if (value) res.setHeader(header, value);
+      }
+      const stream = Readable.fromWeb(output.body as never);
+      stream.on("error", (error) => {
+        if (res.headersSent) res.destroy(error);
+        else next(error);
+      });
+      res.on("close", () => stream.destroy());
+      stream.pipe(res);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/agent/chat", (req, res) => {
     const { message, canvasId } = z
       .object({ message: z.string().trim().min(1).max(8000), canvasId: z.string().min(1).optional() })

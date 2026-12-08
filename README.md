@@ -89,6 +89,20 @@
 
 需要 [Bun](https://bun.sh) 1.4+。
 
+### Windows 一键启动
+
+双击项目根目录的 [`一键启动.cmd`](一键启动.cmd) 即可。启动器使用已安装的 Bun 运行项目；若检测到尚无 `node_modules`，会先自动安装依赖。默认情况下，它还会尝试启动 WSL 中的本地 MiniMax H3 服务，然后启动前端与 API，并在就绪后自动打开浏览器。再次双击时如果项目已运行，会直接打开现有页面。首次使用前请安装 Bun 1.4+；需要本地视频生成时还需配置好 WSL H3 环境。
+
+如果只需要创作界面、不需要启动本地模型服务，可在 PowerShell 中运行：
+
+```powershell
+.\一键启动.cmd -SkipModelService
+```
+
+关闭启动窗口或在窗口中按 `Ctrl+C` 即可停止前端与 API。
+
+### 手动启动
+
 ```bash
 bun install
 bun run dev          # 前端 http://localhost:5174，API http://localhost:3100
@@ -108,8 +122,12 @@ bun run typecheck    # tsc + vue-tsc
 | --- | --- | --- |
 | `PORT` | `3100` | API 端口 |
 | `H3_DATA_DIR` | `data` | 数据库、上传文件与默认工作目录的父目录 |
-| `H3_BASE_URL` | 空 | 外部 H3 模型服务地址；未配置时 `/api/model/health` 返回 `configured: false` |
-| `H3_TIMEOUT_MS` | `30000` | H3 请求超时 |
+| `H3_BASE_URL` | `http://127.0.0.1:8188` | 本地 ComfyUI 地址；项目通过 `/prompt`、`/history` 与 `/view` 调用 MiniMax H3 |
+| `H3_TIMEOUT_MS` | `1800000` | 服务端等待辅助方法的超时（毫秒）；画布每轮状态查询最长持续 30 分钟，可手动继续查询 |
+
+本地 MiniMax H3：先启动带有 MiniMax H3 FL2VA、Qwen3VL 文本编码器、音频/视频 VAE 及配套 H3 节点的 ComfyUI（默认 `http://127.0.0.1:8188`），再启动本项目。打开画布添加「视频生成」节点，可提交 5/10/15 秒、24 fps 文生音视频任务；结果会自动回到节点中。`GET /api/model/health` 会检查 ComfyUI、工作流节点、模型清单和系统内存。此 HiFi 工作流建议 32 GB 系统内存；默认低于 27 GB 时生成接口会拒绝派发任务，以免 WSL 因内存耗尽退出。服务在线不代表生成资源已就绪。
+
+32 GB Windows 主机可参考 [`docs/wslconfig.h3.ini`](docs/wslconfig.h3.ini)，为 WSL 分配 28 GB 内存上限和 32 GB 的 D 盘交换空间。复制到 `%UserProfile%\.wslconfig` 后需要运行 `wsl --shutdown` 才会生效；这是偏向推理性能的配置，生成期间应关闭其他高内存应用。默认生成前检查需要约 27 GB WSL RAM；较大的 swap 可以缓解内存提交失败，但速度会慢很多，也不保证这套 HiFi 工作流一定能完成。`H3_MIN_RAM_BYTES` 可用于调整检查下限。
 
 ## 目录结构
 
@@ -121,7 +139,7 @@ H3-Video/
 │     ├─ serverApp.ts      # 工作目录 / 项目 / 画布 / 上传 / 素材库 / 静态托管
 │     ├─ workspace.ts      # 目录浏览、项目元数据、画布文件读写
 │     ├─ assets.ts         # 素材库：路径校验、目录树、读写/新建/改名/删除
-│     └─ h3Client.ts       # H3 模型服务健康检查
+│     └─ h3Client.ts       # ComfyUI H3 工作流、健康检查与视频输出
 ├─ apps/web/
 │  └─ src/
 │     ├─ pages/home/       # 创作台与项目列表（含左侧导航）
@@ -216,7 +234,11 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 | `GET` | `/api/projects/:id/assets?path=` | 读取项目内节点素材（支持 `Range`、`download=true`） |
 | `PUT` | `/api/projects/:id/assets?canvas=&node=&name=` | 把素材复制到 `<项目>/assets/<画布>/<节点>/`，返回地址 |
 | `POST` | `/api/agent/chat` | SSE 对话（占位） |
-| `GET` | `/api/model/health` | H3 服务健康检查 |
+| `GET` | `/api/model/health` | H3 服务、节点、模型清单与资源健康检查 |
+| `POST` | `/api/model/video` | 提交本地 MiniMax H3 视频任务，立即返回 HTTP 202 和 promptId |
+| `GET` | `/api/model/video/status/:promptId` | 查询排队、运行、完成或失败状态，完成时返回视频地址 |
+| `POST` | `/api/model/video/recover` | 按提示词、画幅和时长找回旧任务；优先查队列，再查最近 50 条历史 |
+| `GET` | `/api/model/output?filename=&subfolder=&type=` | 代理读取生成视频（支持 `Range`） |
 
 ## 快捷键
 
@@ -247,4 +269,4 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 - 插件市场、`dockview` 多面板工作区、文档节点。
 - 素材库剩余差距：Agent 侧 `assetOperator` 工具与 MCP 素材操作、多选「引用」（H3 只有单引用节点，已实现为多选插入）、按角色隐藏素材库、i18n 文案、音频/视频转码预览与封面提取、`@提及素材` 的分页搜索。
 - Toonflow 的 `nodeScaffold` 节点运行时与远程插件节点。
-- 真实的图片/视频生成执行器与 Agent 规划；生成节点目前只校验 H3 服务健康度并提示未配置。
+- Agent 规划仍为占位；本地 MiniMax H3 视频生成通过 ComfyUI 执行。

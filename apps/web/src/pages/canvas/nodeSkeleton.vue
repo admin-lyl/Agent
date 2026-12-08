@@ -69,6 +69,14 @@
         @lostpointercapture="finishResize"
         @dblclick.stop />
     </div>
+    <div
+      v-if="nodeSelected && $slots.bottom"
+      class="nodeBottomPanel nodrag nopan nowheel"
+      @pointerdown.stop
+      @dblclick.stop
+      @wheel.stop>
+      <slot name="bottom" />
+    </div>
   </div>
 </template>
 
@@ -170,6 +178,20 @@ function finishResize() {
   color: var(--el-text-color-primary);
   text-align: left;
   font-size: 12px;
+}
+
+.nodeBottomPanel {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 0;
+  z-index: 1200;
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 64px));
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .nodeSkeleton .titleBar {

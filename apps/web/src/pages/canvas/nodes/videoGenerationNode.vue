@@ -4,20 +4,24 @@
     :data="data"
     :selected="selected"
     node-type="videoGeneration"
-    :detail="statusText[data.status ?? 'idle']">
+    :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']">
     <div class="generationBody">
+      <div v-if="data.script" class="scriptReference inlineEditor">
+        <strong>对应脚本</strong><button type="button" @click.stop="syncScript">同步到提示词</button>
+        <p>{{ data.script }}</p>
+      </div>
+      <div v-if="data.continuityNotes" class="continuityReference inlineEditor"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span></div>
       <textarea
         v-model="prompt"
-        class="genPrompt nodrag nowheel"
-        placeholder="描述主体动作、镜头运动与画面氛围…"
+        class="genPrompt inlineEditor nodrag nowheel"
+        :placeholder="data.script ? '编辑此处的视频生成提示词…' : '描述主体动作、镜头运动与画面氛围…'"
         aria-label="视频生成提示词"
         @pointerdown.stop
         @dblclick.stop
         @wheel.stop />
-      <div class="paramRow">
+      <div class="paramRow inlineEditor">
         <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型">
-          <el-option label="H3 Video Pro" value="h3-video-pro" />
-          <el-option label="H3 Video Lite" value="h3-video-lite" />
+          <el-option label="MiniMax H3（本地）" value="minimax-h3-local" />
         </el-select>
         <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例">
           <el-option label="16:9" value="16:9" />
@@ -25,7 +29,7 @@
           <el-option label="1:1" value="1:1" />
         </el-select>
       </div>
-      <div class="paramRow">
+      <div class="paramRow inlineEditor">
         <el-select v-model="duration" size="small" class="paramSelect" aria-label="视频时长">
           <el-option :value="5" label="5 秒" />
           <el-option :value="10" label="10 秒" />
@@ -33,8 +37,6 @@
         </el-select>
         <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率">
           <el-option :value="24" label="24 fps" />
-          <el-option :value="30" label="30 fps" />
-          <el-option :value="60" label="60 fps" />
         </el-select>
       </div>
       <div class="resultArea" :class="{ empty: !data.url }">
@@ -44,41 +46,114 @@
           <span>生成的视频会显示在这里</span>
         </template>
       </div>
+      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ continuityLabel }}</span></div>
+      <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
     </div>
     <div class="nodeFooter">
-      <span class="footerHint">{{ data.message || "尚未接入模型执行器" }}</span>
-      <el-button type="primary" size="small" :loading="data.status === 'running'" @click.stop="generate">生成</el-button>
+      <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
+      <el-button type="primary" size="small" :loading="running" :disabled="data.promptSyncStatus === 'stale'" @click.stop="generate">{{ data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
+    <template #bottom>
+      <section class="generationPanel">
+        <header class="panelHeader">
+          <div><strong>{{ data.label }}</strong><span>MiniMax H3 本地生成</span></div>
+          <span :class="['syncState', data.promptSyncStatus === 'stale' ? 'stale' : 'synced']">{{ data.promptSyncStatus === 'stale' ? '提示词待同步' : '脚本已同步' }}</span>
+        </header>
+        <div v-if="data.script" class="scriptReference">
+          <strong>对应脚本</strong>
+          <p>{{ data.script }}</p>
+          <div v-if="data.promptSyncStatus === 'stale'" class="syncActions">
+            <el-button size="small" type="primary" plain @click.stop="syncScript">按脚本同步</el-button>
+            <el-button size="small" @click.stop="keepPrompt">保留当前提示词</el-button>
+          </div>
+        </div>
+        <label class="promptLabel">基础视频提示词
+          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" @pointerdown.stop @dblclick.stop @wheel.stop />
+        </label>
+        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ continuityLabel }}</small></div>
+        <div class="paramRow">
+          <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option label="MiniMax H3（本地）" value="minimax-h3-local" /></el-select>
+          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
+          <el-select v-model="duration" size="small" class="paramSelect" aria-label="视频时长"><el-option :value="5" label="5 秒" /><el-option :value="10" label="10 秒" /><el-option :value="15" label="15 秒" /></el-select>
+          <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
+        </div>
+        <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
+        <footer class="panelFooter"><span>{{ data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.promptSyncStatus === 'stale' || !prompt.trim()" @click.stop="generate">{{ data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+      </section>
+    </template>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useVueFlow } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { IconMovie } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const flow = useVueFlow();
 const running = ref(false);
-const prompt = computed({
-  get: () => props.data.prompt ?? "",
-  set: (value: string) => { props.data.prompt = value; },
+const lifetime = new AbortController();
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+  lifetime.abort();
 });
+const connectionHint = ref("本地 ComfyUI · MiniMax H3");
+onMounted(() => {
+  void updateHealth();
+  if (props.data.status === "running") void resume();
+});
+async function updateHealth() {
+  try {
+    const response = await request("/api/model/health");
+    const payload = await response.json() as { data?: { ready?: boolean; error?: string } };
+    connectionHint.value = payload.data?.ready ? "MiniMax H3 已连接" : payload.data?.error || "本地 H3 尚未就绪";
+  } catch {
+    connectionHint.value = "无法连接项目后端";
+  }
+}
+const prompt = computed({
+  get: () => props.data.videoPrompt ?? props.data.prompt ?? "",
+  set: (value: string) => { props.data.videoPrompt = value; },
+});
+const continuityLabel = computed(() => props.data.visualContinuity === "tailFrame" ? "已引用上一镜头尾帧" : props.data.visualContinuity === "reference" ? "已使用视觉参考" : "仅文字连续性");
+const effectivePromptPreview = computed(() => buildEffectivePrompt(prompt.value.trim()));
+function syncScript() {
+  const shotNode = flow.getNodes.value.find((node) => node.type === "storyboardShot" && node.data?.shotId === props.data.shotId);
+  const latestScript = String(shotNode?.data?.script || props.data.script || "").trim();
+  if (!latestScript) return;
+  props.data.script = latestScript;
+  prompt.value = latestScript;
+  props.data.videoPrompt = prompt.value;
+  props.data.promptSyncStatus = "synced";
+  ElMessage.success("已将镜头脚本同步到视频提示词。");
+}
+function keepPrompt() {
+  const shotNode = flow.getNodes.value.find((node) => node.type === "storyboardShot" && node.data?.shotId === props.data.shotId);
+  props.data.script = String(shotNode?.data?.script || props.data.script || "");
+  props.data.storyBeat = String(shotNode?.data?.storyBeat || props.data.storyBeat || props.data.script || "");
+  props.data.action = String(shotNode?.data?.action || props.data.action || props.data.script || "");
+  props.data.endState = String(shotNode?.data?.endState || props.data.endState || "");
+  props.data.promptSyncStatus = "synced";
+  ElMessage.success("已保留当前视频提示词。");
+}
 const model = computed({
-  get: () => props.data.model ?? "h3-video-pro",
+  get: () => "minimax-h3-local",
   set: (value: string) => { props.data.model = value; },
 });
 const ratio = computed({
-  get: () => String(props.data.params?.ratio ?? "16:9"),
+  get: () => ["16:9", "9:16", "1:1"].includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
   set: (value: string) => setParam("ratio", value),
 });
 const duration = computed({
-  get: () => Number(props.data.params?.duration ?? 5),
+  get: () => [5, 10, 15].includes(Number(props.data.params?.duration)) ? Number(props.data.params?.duration) : 5,
   set: (value: number) => setParam("duration", value),
 });
 const fps = computed({
-  get: () => Number(props.data.params?.fps ?? 24),
+  get: () => 24,
   set: (value: number) => setParam("fps", value),
 });
 
@@ -86,26 +161,155 @@ function setParam(key: string, value: string | number) {
   props.data.params = { ...props.data.params, [key]: value };
 }
 
-async function generate() {
+type Job = {
+  promptId: string;
+  status: "pending" | "running" | "done" | "failed" | "unknown";
+  url?: string;
+  error?: string;
+};
+
+function buildEffectivePrompt(basePrompt: string) {
+  const bible = props.data.storyBible;
+  return bible ? [
+    "故事主线：" + bible.premise,
+    "人物统一设定：" + bible.characters,
+    "场景统一设定：" + bible.setting,
+    "视觉统一规则：" + bible.visualRules,
+    "本镜头剧情推进：" + (props.data.storyBeat || props.data.script || basePrompt),
+    "镜头开始状态：" + (props.data.startState || ""),
+    "本镜头动作：" + (props.data.action || props.data.script || basePrompt),
+    "镜头结束状态：" + (props.data.endState || ""),
+    props.data.continuityNotes || "",
+    "生成内容：" + basePrompt,
+  ].filter(Boolean).join("。") + "。" : basePrompt;
+}
+
+function input() {
+  const basePrompt = prompt.value.trim();
+  const effectivePrompt = buildEffectivePrompt(basePrompt);
+  props.data.prompt = effectivePrompt;
+  props.data.effectiveVideoPrompt = effectivePrompt;
+  return {
+    prompt: basePrompt,
+    ratio: ratio.value,
+    duration: duration.value,
+    fps: fps.value,
+    continuity: {
+      storyBible: props.data.storyBible,
+      storyBeat: props.data.storyBeat,
+      startState: props.data.startState,
+      action: props.data.action,
+      endState: props.data.endState,
+      continuityNotes: props.data.continuityNotes,
+    },
+  };
+}
+
+function request(url: string, init?: RequestInit) {
+  return fetch(url, { ...init, signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000)]) });
+}
+
+async function readJob(response: Response): Promise<Job> {
+  const payload = await response.json().catch(() => undefined) as { data?: Job; message?: string } | undefined;
+  if (!response.ok || !payload?.data?.promptId) {
+    throw new Error(payload?.message || "请求失败（HTTP " + response.status + "）");
+  }
+  return payload.data;
+}
+
+function applyJob(job: Job) {
+  props.data.promptId = job.promptId;
+  if (job.status === "done") {
+    if (!job.url) throw new Error("任务已完成，但没有返回视频地址");
+    props.data.url = job.url;
+    props.data.status = "done";
+    props.data.message = "MiniMax H3 本地生成完成";
+    ElMessage.success("视频生成完成。");
+    return true;
+  }
+  if (job.status === "failed") {
+    props.data.status = "failed";
+    props.data.message = job.error || "H3 任务执行失败";
+    return true;
+  }
+  props.data.status = "running";
+  props.data.message = job.status === "pending" ? "任务排队中…"
+    : job.status === "running" ? "H3 正在生成，完成后会自动显示视频…" : "正在核对任务结果…";
+  return false;
+}
+
+async function poll(job: Job) {
+  const started = Date.now();
+  let unknown = 0;
+  while (!disposed && !applyJob(job)) {
+    if (job.status !== "unknown") unknown = 0;
+    if (job.status === "unknown" && ++unknown >= 3) {
+      throw new Error("暂未找到此任务。点击「查询结果」重试；不会重新生成。");
+    }
+    if (Date.now() - started > 30 * 60_000) {
+      throw new Error("等待已超过 30 分钟。点击「查询结果」继续检查任务。");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (disposed) return;
+    job = await readJob(await request("/api/model/video/status/" + encodeURIComponent(job.promptId)));
+  }
+}
+
+function paused(error: unknown) {
+  if (disposed) return;
+  const raw = error instanceof Error ? error.message : "连接中断，请点击「查询结果」重试。";
+  props.data.message = /failed to fetch|networkerror|load failed/i.test(raw) ? "无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。" : raw;
+  ElMessage.warning(props.data.message);
+}
+
+async function resume() {
   if (running.value) return;
   running.value = true;
-  props.data.status = "running";
-  props.data.message = "";
   try {
-    const response = await fetch("/api/model/health").then((res) => res.json());
-    const health = response?.data as { configured?: boolean; reachable?: boolean } | undefined;
-    if (!health?.configured) {
-      props.data.status = "idle";
-      props.data.message = "尚未配置 H3 服务，参数已保存";
-      ElMessage.warning("尚未配置 H3 模型服务（H3_BASE_URL），节点参数已保存。");
+    const response = props.data.promptId
+      ? await request("/api/model/video/status/" + encodeURIComponent(props.data.promptId))
+      : await request("/api/model/video/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input()),
+      });
+    if (response.status === 404 && !props.data.promptId) {
+      props.data.status = "failed";
+      props.data.message = "未找到旧任务记录；可以重新生成。";
       return;
     }
-    props.data.status = "idle";
-    props.data.message = "本版本暂未实现生成执行器";
-    ElMessage.info("H3 服务已连接，但本版本暂未实现生成执行器。");
-  } catch {
-    props.data.status = "failed";
-    props.data.message = "无法连接 H3 服务";
+    await poll(await readJob(response));
+  } catch (error) {
+    paused(error);
+  } finally {
+    running.value = false;
+  }
+}
+
+async function generate() {
+  if (running.value) return;
+  if (props.data.status === "running") return resume();
+  if (!prompt.value.trim()) {
+    ElMessage.warning("请先填写视频提示词。");
+    return;
+  }
+  running.value = true;
+  props.data.status = "running";
+  props.data.model = "minimax-h3-local";
+  props.data.promptId = undefined;
+  try {
+    props.data.message = "正在提交 H3 任务…";
+    const response = await request("/api/model/video", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input()),
+    });
+    if (!response.ok) props.data.status = "failed";
+    const job = await readJob(response);
+    props.data.promptId = job.promptId;
+    await poll(job);
+  } catch (error) {
+    paused(error);
   } finally {
     running.value = false;
   }
@@ -118,6 +322,64 @@ async function generate() {
   flex-direction: column;
   gap: 8px;
 }
+
+.inlineEditor { display: none !important; }
+
+.summaryRow { display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--el-text-color-secondary);font-size:10px; }
+.summaryRow span:last-child { color:var(--el-color-warning); }
+.staleNotice { padding:6px 8px;border-radius:var(--el-border-radius-small);background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px; }
+.generationPanel { display:grid;gap:12px; }
+.panelHeader,.panelFooter { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.panelHeader>div { display:grid;gap:2px; }
+.panelHeader strong { font-size:14px; }
+.panelHeader div span,.panelFooter>span { color:var(--el-text-color-secondary);font-size:10px; }
+.syncState { padding:3px 7px;border-radius:999px;font-size:10px; }
+.syncState.synced { background:var(--el-color-success-light-9);color:var(--el-color-success); }
+.syncState.stale { background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2); }
+.syncActions { display:flex;gap:6px;margin-top:8px; }
+.promptLabel { display:grid;gap:6px;color:var(--el-text-color-secondary);font-size:10px; }
+.generationPanel .genPrompt { min-height:100px;max-height:260px; }
+.generationPanel .paramRow { display:grid;grid-template-columns:2fr 1fr 1fr 1fr; }
+.continuityReference small { color:var(--el-color-warning); }
+.effectivePrompt { border:1px solid var(--el-border-color-lighter);border-radius:var(--el-border-radius-small);background:var(--el-fill-color-lighter); }
+.effectivePrompt summary { padding:8px 10px;color:var(--el-text-color-secondary);font-size:11px;cursor:pointer; }
+.effectivePrompt pre { max-height:220px;margin:0;padding:10px;overflow:auto;border-top:1px solid var(--el-border-color-lighter);color:var(--el-text-color-regular);font:11px/1.65 system-ui;white-space:pre-wrap;word-break:break-word; }
+.panelFooter { padding-top:2px; }
+
+.scriptReference {
+  padding: 7px 8px;
+  border-left: 2px solid var(--el-color-primary);
+  border-radius: var(--el-border-radius-small);
+  background: var(--el-fill-color-light);
+}
+
+.scriptReference strong {
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+}
+
+.scriptReference button {
+  float: right;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.scriptReference p {
+  display: -webkit-box;
+  margin: 3px 0 0;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.continuityReference { display:grid;gap:2px;padding:6px 8px;border:1px solid var(--el-color-success-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-success-light-9);color:var(--el-text-color-secondary);font-size:10px;line-height:1.5 }
+.continuityReference strong { color: var(--el-color-success); }
 
 .genPrompt {
   box-sizing: border-box;
@@ -160,7 +422,7 @@ async function generate() {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 96px;
+  min-height: 148px;
   padding: 8px;
   border-radius: var(--el-border-radius-small);
   background: var(--el-fill-color-lighter);
@@ -187,8 +449,8 @@ async function generate() {
 }
 
 .footerHint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 </style>

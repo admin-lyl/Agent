@@ -11,9 +11,10 @@ import {
 } from "@tabler/icons-vue";
 
 /** 画布里的节点种类。canvasGroup 只由「打组」创建，不出现在添加菜单里。 */
-export type NodeType = "text" | "image" | "video" | "imageGeneration" | "videoGeneration" | "unknown" | "canvasGroup";
+export type NodeType = "text" | "storyboardShot" | "image" | "video" | "imageGeneration" | "videoGeneration" | "unknown" | "canvasGroup";
 export type DataType = "text" | "image" | "video";
 export type NodeStatus = "idle" | "running" | "done" | "failed";
+export type PromptSyncStatus = "synced" | "stale";
 
 export type H3NodeData = {
   label: string;
@@ -21,6 +22,7 @@ export type H3NodeData = {
   text?: string;
   prompt?: string;
   url?: string;
+  promptId?: string;
   mediaName?: string;
   model?: string;
   params?: Record<string, string | number>;
@@ -30,6 +32,25 @@ export type H3NodeData = {
   width?: number;
   height?: number;
   originalType?: string;
+  storyboardId?: string;
+  shotId?: string;
+  script?: string;
+  videoPrompt?: string;
+  sourcePrompt?: string;
+  camera?: string;
+  narration?: string;
+  duration?: number;
+  shotNumber?: number;
+  storyBeat?: string;
+  startState?: string;
+  action?: string;
+  endState?: string;
+  continuityFrom?: string;
+  continuityNotes?: string;
+  effectiveVideoPrompt?: string;
+  storyBible?: { premise: string; characters: string; setting: string; visualRules: string };
+  promptSyncStatus?: PromptSyncStatus;
+  visualContinuity?: "text" | "reference" | "tailFrame";
 };
 
 export type PortSpec = { id: string; label: string; dataType: DataType };
@@ -59,6 +80,18 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
     width: 240,
     resizable: true,
     menu: true,
+  },
+  storyboardShot: {
+    label: "分镜脚本",
+    description: "已确认的镜头脚本",
+    category: "素材",
+    icon: markRaw(IconTextSize),
+    inputs: [{ id: "continuity", label: "上一镜头", dataType: "text" }],
+    outputs: [{ id: "text", label: "镜头脚本", dataType: "text" }],
+    defaults: () => ({ label: "分镜脚本", status: "idle", script: "", camera: "", narration: "", duration: 5 }),
+    width: 260,
+    resizable: false,
+    menu: false,
   },
   image: {
     label: "图片",
@@ -119,7 +152,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
       label: "视频生成",
       status: "idle",
       prompt: "",
-      model: "h3-video-pro",
+      model: "minimax-h3-local",
       params: { ratio: "16:9", duration: 5, fps: 24 },
     }),
     width: 300,
