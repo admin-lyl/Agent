@@ -5,7 +5,7 @@
         <IconArrowLeft :size="16" />
         <span>创作台</span>
       </button>
-      <span class="brandMark">H3</span>
+      <img class="brandMark" src="/brand.svg" alt="H3 Video" />
       <div class="projectTitle">
         <strong :title="project?.name">{{ project?.name || "项目" }}</strong>
         <button class="renameButton" type="button" title="重命名项目" aria-label="重命名项目" @click="rename">✎</button>
@@ -213,15 +213,10 @@ onMounted(load);
 }
 
 .brandMark {
-  display: grid;
-  width: 26px;
+  display: block;
+  width: 38px;
   height: 26px;
-  place-items: center;
-  border-radius: 6px;
-  background: #b8ff45;
-  color: #182015;
-  font-size: 12px;
-  font-weight: 800;
+  object-fit: contain;
 }
 
 .projectTitle {

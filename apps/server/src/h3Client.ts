@@ -1,5 +1,8 @@
-type ComfyFile = { filename: string; subfolder?: string; type?: string };
-export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number };
+import { createHash } from "node:crypto";
+import { extname } from "node:path";
+
+export type ComfyFile = { filename: string; subfolder?: string; type?: string };
+export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile };
 export type VideoJobState = {
   promptId: string;
   status: "pending" | "running" | "done" | "failed" | "unknown";
@@ -46,7 +49,8 @@ function workflow(input: GenerateVideoInput) {
   const numFrames = Math.ceil((desiredFrames - 5) / 17) * 17 + 5;
   const seed = Number.isInteger(input.seed) ? input.seed! : Math.floor(Math.random() * 0xffffffff);
   const node = (classType: string, inputs: Record<string, unknown>) => ({ class_type: classType, inputs });
-  return {
+  const imageToVideoInputs: Record<string, unknown> = { clip: ["2", 0], vae: ["3", 0], prompt: input.prompt, width, height, length: numFrames };
+  const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
     "1": node("UNETLoader", { unet_name: "minimax_h3_fl2va_dit_16g.safetensors", weight_dtype: "default" }),
     "2": node("CLIPLoader", { clip_name: "qwen3vl_text_encoder.safetensors", type: "minimax", device: "default" }),
     "3": node("VAELoader", { vae_name: "minimax_h3_video_vae_fp16.safetensors" }),
@@ -55,7 +59,7 @@ function workflow(input: GenerateVideoInput) {
     "6": node("MiniMaxH3FusedModulation", { model: ["5", 0], enabled: true }),
     "7": node("MiniMaxH3ChunkFeedForward", { model: ["6", 0], enabled: true, chunks: 4, min_tokens: 8192 }),
     "8": node("EasyCache", { model: ["7", 0], reuse_threshold: 0.1, start_percent: 0.15, end_percent: 0.85, verbose: false }),
-    "9": node("MiniMaxH3ImageToVideo", { clip: ["2", 0], vae: ["3", 0], prompt: input.prompt, width, height, length: numFrames }),
+    "9": node("MiniMaxH3ImageToVideo", imageToVideoInputs),
     "10": node("RandomNoise", { noise_seed: seed }),
     "11": node("BasicGuider", { model: ["8", 0], conditioning: ["9", 0] }),
     "12": node("KSamplerSelect", { sampler_name: "res_multistep" }),
@@ -66,6 +70,12 @@ function workflow(input: GenerateVideoInput) {
     "17": node("CreateVideo", { images: ["15", 0], fps, audio: ["16", 0], bit_depth: "auto", color_space: "sRGB" }),
     "18": node("SaveVideo", { video: ["17", 0], filename_prefix: `H3-Video/minimax-h3-${Date.now()}`, format: "auto", codec: "auto" }),
   };
+  if (input.firstFrame) {
+    const image = [input.firstFrame.subfolder, input.firstFrame.filename].filter(Boolean).join("/");
+    graph["19"] = node("LoadImage", { image });
+    imageToVideoInputs.first_frame = ["19", 0];
+  }
+  return graph;
 }
 
 function executionError(job: Record<string, unknown>) {
@@ -138,12 +148,30 @@ export function createH3Client() {
         ? `ComfyUI 可用系统内存总量仅 ${(ramTotal / 1024 ** 3).toFixed(1)} GiB；当前 H3 HiFi 配置建议 32 GB 系统内存，启动任务至少需要约 ${(minimumRam / 1024 ** 3).toFixed(1)} GiB WSL 内存。已暂停提交任务。`
         : undefined;
       const error = missingNodes.length ? `缺少 ComfyUI 节点：${missingNodes.join(", ")}`
+        : inputMissingFirstFrame(nodes) ? "当前 MiniMax H3 节点不支持 first_frame，请更新 H3 ComfyUI 节点"
         : missingModels.length ? `缺少 H3 模型：${missingModels.join(", ")}` : resourceWarning;
       return { ...common, reachable, h3Available: missingNodes.length === 0, ready: !error,
         comfyuiVersion: system?.comfyui_version, ramTotal, missingNodes, missingModels, resourceWarning, error };
     } catch (error) {
       return { ...common, reachable, h3Available: false, ready: false, error: error instanceof Error ? error.message : "无法连接本地 H3 服务" };
     }
+  }
+
+  async function uploadImage(content: Uint8Array, originalName = "reference.png", signal?: AbortSignal): Promise<ComfyFile> {
+    if (!content.byteLength) throw new Error("参考图内容为空");
+    const extension = /^\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(extname(originalName)) ? extname(originalName).toLowerCase() : ".png";
+    const digest = createHash("sha256").update(content).digest("hex").slice(0, 24);
+    const filename = `h3-reference-${digest}${extension}`;
+    const form = new FormData();
+    form.append("image", new Blob([new Uint8Array(content)]), filename);
+    form.append("type", "input");
+    form.append("overwrite", "true");
+    const deadline = AbortSignal.timeout(120_000);
+    const response = await fetch(new URL("upload/image", `${baseUrl}/`), { method: "POST", body: form, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+    const result = await response.json().catch(() => undefined) as { name?: string; filename?: string; subfolder?: string; type?: string } | undefined;
+    const uploadedName = result?.name || result?.filename;
+    if (!response.ok || !uploadedName) throw new Error(`参考图上传到 ComfyUI 失败：HTTP ${response.status}`);
+    return { filename: uploadedName, subfolder: result?.subfolder ?? "", type: result?.type ?? "input" };
   }
 
   async function submitVideo(input: GenerateVideoInput, signal?: AbortSignal) {
@@ -166,13 +194,16 @@ export function createH3Client() {
   }
 
   async function recoverVideo(input: GenerateVideoInput, signal?: AbortSignal): Promise<VideoJobState | null> {
-    const expected = workflow(input)["9"].inputs;
+    const expectedGraph = workflow(input);
+    const expected = expectedGraph["9"].inputs;
+    const expectedImage = expectedGraph["19"]?.inputs.image;
     const matchesGraph = (graph: Record<string, { class_type?: string; inputs?: Record<string, unknown> }> | undefined) => {
       const actual = graph?.["9"]?.inputs;
       return graph?.["9"]?.class_type === "MiniMaxH3ImageToVideo"
         && graph?.["1"]?.inputs?.unet_name === "minimax_h3_fl2va_dit_16g.safetensors"
         && actual?.prompt === expected.prompt && actual?.width === expected.width
-        && actual?.height === expected.height && actual?.length === expected.length;
+        && actual?.height === expected.height && actual?.length === expected.length
+        && graph?.["19"]?.inputs?.image === expectedImage;
     };
     const queue = await json("queue", { signal }, 30_000);
     for (const [key, status] of [["queue_running", "running"], ["queue_pending", "pending"]] as const) {
@@ -220,5 +251,10 @@ export function createH3Client() {
     return response;
   }
 
-  return { health, submitVideo, videoStatus, recoverVideo, generateVideo, output };
+  return { health, uploadImage, submitVideo, videoStatus, recoverVideo, generateVideo, output };
+}
+
+function inputMissingFirstFrame(nodes: Record<string, unknown>) {
+  const node = nodes.MiniMaxH3ImageToVideo as { input?: { optional?: Record<string, unknown> } } | undefined;
+  return !node?.input?.optional?.first_frame || !nodes.LoadImage;
 }

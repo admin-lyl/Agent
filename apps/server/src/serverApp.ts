@@ -15,6 +15,9 @@ import {
 } from "./assets";
 import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./projectAssets";
 import { createH3Client, type VideoJobState } from "./h3Client";
+import { createProductionManager } from "./production";
+import { composeVideoPrompt } from "./videoPrompt";
+export { composeVideoPrompt } from "./videoPrompt";
 import {
   canvasFilePath,
   directoryExists,
@@ -61,30 +64,14 @@ const edgeSchema = z
 
 const videoInputSchema = z.object({
   prompt: z.string().trim().min(1).max(12_000),
+  projectId: z.string().trim().min(1).max(128).optional(),
   ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).optional(),
   duration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
   fps: z.literal(24).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
+  firstFrame: z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().min(1).max(255).optional() }).optional(),
   continuity: z.object({ storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(), storyBeat: z.string().optional(), startState: z.string().optional(), action: z.string().optional(), endState: z.string().optional(), continuityNotes: z.string().optional() }).optional(),
 });
-
-export function composeVideoPrompt(input: z.infer<typeof videoInputSchema>) {
-  const continuity = input.continuity;
-  if (!continuity) return input.prompt;
-  const bible = continuity.storyBible;
-  return [
-    bible?.premise ? "故事主线：" + bible.premise : "",
-    bible?.characters ? "人物统一设定：" + bible.characters : "",
-    bible?.setting ? "场景统一设定：" + bible.setting : "",
-    bible?.visualRules ? "视觉统一规则：" + bible.visualRules : "",
-    continuity.storyBeat ? "本镜头剧情推进：" + continuity.storyBeat : "",
-    continuity.startState ? "镜头开始状态：" + continuity.startState : "",
-    continuity.action ? "本镜头动作：" + continuity.action : "",
-    continuity.endState ? "镜头结束状态：" + continuity.endState : "",
-    continuity.continuityNotes || "",
-    "生成内容：" + input.prompt,
-  ].filter(Boolean).join("。") + "。";
-}
 
 const storyboardPlanSchema = z.object({
   prompt: z.string().trim().min(1).max(12_000),
@@ -326,6 +313,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   const deleteProjectCanvases = database.query("DELETE FROM canvases WHERE projectId = ?");
 
   const workspaceRoot = () => getWorkspaceRoot(database, options.dataDirectory);
+  let production: ReturnType<typeof createProductionManager>;
 
   function createCanvasRecord(project: ProjectRow, name: string): CanvasRow {
     const id = randomUUID();
@@ -400,6 +388,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
       ...project,
       exists: directoryExists(project.directory),
       canvasCount: canvases.length,
+      production: production.summary(project),
       canvases: canvases.map((canvas) => ({ id: canvas.id, name: canvas.name, updatedAt: canvas.updatedAt })),
     };
   }
@@ -407,6 +396,61 @@ export function createApp(database: Database, options: { dataDirectory: string }
   function requireProject(id: string) {
     return findProject.get(id) ?? null;
   }
+
+  async function resolveVideoReference(reference: { url: string; name?: string }, expectedProjectId?: string) {
+    if (!reference.url.startsWith("/")) throw Object.assign(new Error("首帧图必须来自当前画布或素材库"), { status: 400 });
+    const url = new URL(reference.url, "http://h3.local");
+    let absolute: string;
+    let name = reference.name || "reference.png";
+    if (url.pathname.startsWith("/uploads/")) {
+      const filename = decodeURIComponent(url.pathname.slice("/uploads/".length));
+      if (!filename || filename !== basename(filename)) throw Object.assign(new Error("首帧图片地址无效"), { status: 400 });
+      absolute = join(uploadsDirectory, filename);
+      name = reference.name || filename;
+    } else if (url.pathname.startsWith("/api/projects/") && url.pathname.endsWith("/assets")) {
+      const match = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets$/);
+      const project = match ? requireProject(decodeURIComponent(match[1]!)) : null;
+      const path = url.searchParams.get("path") || "";
+      if (!project || !path) throw Object.assign(new Error("首帧项目素材不存在"), { status: 404 });
+      if (expectedProjectId && project.id !== expectedProjectId) throw Object.assign(new Error("不能跨项目引用首帧素材"), { status: 403 });
+      const file = await readProjectAsset(project.directory, path);
+      absolute = file.absolute;
+      name = reference.name || basename(file.absolute);
+    } else if (url.pathname === "/api/assets/read") {
+      const file = await readAssetFile(options.dataDirectory, url.searchParams.get("path") || "");
+      absolute = file.absolute;
+      name = reference.name || basename(file.absolute);
+    } else {
+      throw Object.assign(new Error("该图片地址不能用作视频首帧，请先把图片上传到画布"), { status: 400 });
+    }
+    if (!existsSync(absolute)) throw Object.assign(new Error("首帧图片不存在"), { status: 404 });
+    if (!IMAGE_TYPES.has(extname(absolute).toLowerCase())) throw Object.assign(new Error("首帧图片格式不受支持"), { status: 415 });
+    const content = readFileSync(absolute);
+    if (!content.length || content.length > 100 * 1024 * 1024) throw Object.assign(new Error("首帧图片大小无效"), { status: 413 });
+    return { content, name };
+  }
+
+  async function prepareVideoInput(parsed: z.infer<typeof videoInputSchema>) {
+    const { firstFrame: reference, projectId, ...video } = parsed;
+    const input = { ...video, prompt: composeVideoPrompt(video) };
+    if (!reference) return input;
+    const image = await resolveVideoReference(reference, projectId);
+    return { ...input, firstFrame: await createH3Client().uploadImage(image.content, image.name) };
+  }
+
+  production = createProductionManager({
+    findProject: (id) => findProject.get(id) ?? null,
+    findCanvas: (id) => findCanvas.get(id) ?? null,
+    touch: (projectId, canvasId, now) => { touchProject.run(now, projectId); touchCanvas.run(now, canvasId); },
+    readReference: async (project, url, name) => resolveVideoReference({ url, name }, project.id),
+  });
+  // Restarting the API resumes saved jobs using their existing ComfyUI task IDs.
+  queueMicrotask(() => {
+    for (const project of listProjects.all()) {
+      const state = production.read(project);
+      if (state && ["queued", "generating", "merging"].includes(state.status)) production.ensure(project, state);
+    }
+  });
 
   app.use(express.json({ limit: "64mb" }));
   app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", immutable: true, fallthrough: false }));
@@ -460,6 +504,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           ...project,
           exists: directoryExists(project.directory),
           canvasCount: canvases.length,
+          production: production.summary(project),
         };
       }),
       message: "成功",
@@ -467,12 +512,13 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   app.post("/api/projects", (req, res) => {
-    const { name, directory, originalPrompt, storyboard } = z
+    const { name, directory, originalPrompt, storyboard, autoGenerate } = z
       .object({
         name: z.string().trim().min(1).max(120),
         directory: z.string().trim().optional(),
         originalPrompt: z.string().max(12_000).optional(),
         storyboard: confirmedStoryboardSchema.optional(),
+        autoGenerate: z.boolean().optional(),
       })
       .parse(req.body);
     const root = workspaceRoot();
@@ -491,11 +537,13 @@ export function createApp(database: Database, options: { dataDirectory: string }
       const nodes: Array<Record<string, unknown>> = [];
       const edges: Array<Record<string, unknown>> = [];
       let previousScriptId: string | undefined;
+      const videoIds: string[] = [];
       storyboard.shots.forEach((shot, index) => {
         const x = 100;
         const y = 90 + index * 430;
         const scriptId = randomUUID();
         const videoId = randomUUID();
+        videoIds.push(videoId);
         nodes.push({
           id: scriptId, type: "storyboardShot", position: { x, y }, style: { width: "260px" },
           data: {
@@ -514,7 +562,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           id: videoId, type: "videoGeneration", position: { x: x + 310, y }, style: { width: "300px" },
           data: {
             label: `视频 ${index + 1}`, status: "idle", prompt: shot.videoPrompt,
-            storyboardId: storyboard.id, shotId: shot.id, script: shot.script,
+            storyboardId: storyboard.id, shotId: shot.id, shotNumber: index + 1, script: shot.script,
             videoPrompt: shot.videoPrompt, effectiveVideoPrompt: shot.effectiveVideoPrompt || shot.videoPrompt,
             storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
             continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
@@ -527,11 +575,15 @@ export function createApp(database: Database, options: { dataDirectory: string }
         if (previousScriptId) edges.push({ id: randomUUID(), source: previousScriptId, target: scriptId, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
         previousScriptId = scriptId;
       });
+      const mergeId = randomUUID();
+      nodes.push({ id: mergeId, type: "videoMerge", position: { x: 410, y: 90 + storyboard.shots.length * 430 }, style: { width: "320px" }, data: { label: storyboard.shots.length === 1 ? "成片输出" : "合并成片", status: "idle", projectId: project.id, canvasId: canvas.id, totalShots: storyboard.shots.length } });
+      for (const videoId of videoIds) edges.push({ id: randomUUID(), source: videoId, target: mergeId, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
       writeCanvasDocument(canvas.file, {
         toonflowCanvas: true, version: 2, nodes, edges,
         viewport: { x: 0, y: 0, zoom: 1 },
         meta: { name: canvas.name, sourcePrompt: originalPrompt || "", storyboard: { ...storyboard, originalPrompt: originalPrompt || "" } },
       });
+      if (autoGenerate) production.start(project, canvas);
     }
     res.status(201).json({
       code: 201,
@@ -545,6 +597,39 @@ export function createApp(database: Database, options: { dataDirectory: string }
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
     importProjectCanvases(project);
     res.json({ code: 200, data: projectPayload(project), message: "成功" });
+  });
+
+  app.get("/api/projects/:id/production", (req, res) => {
+    const project = requireProject(req.params.id);
+    if (!project) return res.status(404).json({ message: "项目不存在" });
+    res.json({ code: 200, data: production.read(project), message: "成功" });
+  });
+
+  app.post("/api/projects/:id/production", (req, res) => {
+    const project = requireProject(req.params.id);
+    if (!project) return res.status(404).json({ message: "项目不存在" });
+    const { canvasId, action } = z.object({ canvasId: z.string().optional(), action: z.enum(["start", "pause", "resume", "retry", "merge"]) }).parse(req.body);
+    const state = production.read(project);
+    const canvas = findCanvas.get(canvasId || state?.canvasId || "");
+    if (!canvas || canvas.projectId !== project.id) return res.status(400).json({ message: "请选择此项目中的分镜画布" });
+    let result;
+    if (action === "pause" || action === "resume") result = production.pause(project, action === "pause");
+    else if (action === "retry") result = production.retry(project);
+    else if (action === "merge") {
+      if (!state || state.shots.some((shot) => shot.status !== "done")) return res.status(409).json({ message: "请先完成所有分镜视频" });
+      state.status = "queued";
+      state.error = undefined;
+      state.merge = { status: "pending" };
+      result = production.retry(project);
+    } else result = production.start(project, canvas);
+    res.status(202).json({ code: 202, data: result, message: "制作任务已更新" });
+  });
+
+  app.get("/api/projects/:id/production/output", (req, res) => {
+    const project = requireProject(req.params.id);
+    if (!project || !existsSync(production.outputFile(project))) return res.status(404).json({ message: "成片尚未生成" });
+    if (req.query.download === "true") res.attachment(`${project.name}.mp4`);
+    res.sendFile(resolve(production.outputFile(project)));
   });
 
   app.post("/api/projects/open", (req, res) => {
@@ -575,6 +660,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const { name } = z.object({ name: z.string().trim().min(1).max(120) }).parse(req.body);
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
+    if (production.isActive(project.id)) return res.status(409).json({ message: "项目正在制作，请等待当前任务结束后重命名" });
     let directory = project.directory;
     // 工作目录内的项目改名时同步改文件夹名，避免项目名和磁盘目录对不上。
     const parent = dirname(directory);
@@ -596,6 +682,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
     const removeFiles = req.query.files === "true";
+    if (production.isActive(project.id)) return res.status(409).json({ message: "项目正在制作，请等待当前任务结束后删除" });
     deleteProjectCanvases.run(project.id);
     deleteProjectRow.run(project.id);
     if (removeFiles && directoryExists(project.directory)) rmSync(project.directory, { recursive: true, force: true });
@@ -633,6 +720,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
     writeCanvasDocument(canvas.file, document);
+    const project = findProject.get(canvas.projectId);
+    const state = project ? production.read(project) : null;
+    if (state && state.canvasId === canvas.id) production.syncCanvas(canvas, state);
     const now = Date.now();
     touchCanvas.run(now, canvas.id);
     touchProject.run(now, canvas.projectId);
@@ -650,6 +740,14 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.delete("/api/canvases/:id", async (req, res, next) => {
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
+    const project = findProject.get(canvas.projectId);
+    if (project && listCanvasRows.all(project.id).length <= 1) {
+      return res.status(409).json({ message: "项目至少需要保留一张画布" });
+    }
+    const state = project ? production.read(project) : null;
+    if (project && state?.canvasId === canvas.id && production.isActive(project.id)) {
+      return res.status(409).json({ message: "此画布正在制作，请等待制作结束后再删除" });
+    }
     try {
       deleteCanvasRow.run(canvas.id);
       if (existsSync(canvas.file)) rmSync(canvas.file, { force: true });
@@ -832,7 +930,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.post("/api/model/video", async (req, res, next) => {
     try {
       const parsed = videoInputSchema.parse(req.body);
-      const input = { ...parsed, prompt: composeVideoPrompt(parsed) };
+      const input = await prepareVideoInput(parsed);
       const result = await createH3Client().submitVideo(input);
       res.status(202).json({ code: 202, data: { ...result, status: "pending" }, message: "任务已提交" });
     } catch (error) {
@@ -853,7 +951,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.post("/api/model/video/recover", async (req, res, next) => {
     try {
       const parsed = videoInputSchema.parse(req.body);
-      const input = { ...parsed, prompt: composeVideoPrompt(parsed) };
+      const input = await prepareVideoInput(parsed);
       const state = await createH3Client().recoverVideo(input);
       if (!state) return res.status(404).json({ code: 404, data: null, message: "没有找到匹配的 H3 任务" });
       res.json({ code: 200, data: videoResult(state), message: "已找回任务" });

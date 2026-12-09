@@ -11,7 +11,7 @@ import {
 } from "@tabler/icons-vue";
 
 /** 画布里的节点种类。canvasGroup 只由「打组」创建，不出现在添加菜单里。 */
-export type NodeType = "text" | "storyboardShot" | "image" | "video" | "imageGeneration" | "videoGeneration" | "unknown" | "canvasGroup";
+export type NodeType = "text" | "storyboardShot" | "image" | "video" | "videoMerge" | "imageGeneration" | "videoGeneration" | "unknown" | "canvasGroup";
 export type DataType = "text" | "image" | "video";
 export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
@@ -51,6 +51,13 @@ export type H3NodeData = {
   storyBible?: { premise: string; characters: string; setting: string; visualRules: string };
   promptSyncStatus?: PromptSyncStatus;
   visualContinuity?: "text" | "reference" | "tailFrame";
+  projectId?: string;
+  canvasId?: string;
+  totalShots?: number;
+  progress?: number;
+  productionManaged?: boolean;
+  referenceImageUrl?: string;
+  referenceImageName?: string;
 };
 
 export type PortSpec = { id: string; label: string; dataType: DataType };
@@ -69,6 +76,18 @@ export type NodeSpec = {
 };
 
 export const nodeSpecs: Record<NodeType, NodeSpec> = {
+  videoMerge: {
+    label: "成片输出",
+    description: "单镜头直接输出，多镜头按分镜顺序合并",
+    category: "生成",
+    icon: markRaw(IconMovie),
+    inputs: [{ id: "videos", label: "镜头视频", dataType: "video" }],
+    outputs: [{ id: "video", label: "成片视频", dataType: "video" }],
+    defaults: () => ({ label: "成片输出", status: "idle" }),
+    width: 320,
+    resizable: false,
+    menu: false,
+  },
   text: {
     label: "文本",
     description: "编写提示词、脚本或旁白",

@@ -46,12 +46,13 @@
           <span>生成的视频会显示在这里</span>
         </template>
       </div>
-      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ continuityLabel }}</span></div>
+      <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>首帧参考已接入</strong><small>{{ firstFrame.name }}</small></span></div>
+      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</span></div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
     </div>
     <div class="nodeFooter">
       <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
-      <el-button type="primary" size="small" :loading="running" :disabled="data.promptSyncStatus === 'stale'" @click.stop="generate">{{ data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
+      <el-button type="primary" size="small" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale'" @click.stop="generate">{{ data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
     <template #bottom>
       <section class="generationPanel">
@@ -70,7 +71,9 @@
         <label class="promptLabel">基础视频提示词
           <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" @pointerdown.stop @dblclick.stop @wheel.stop />
         </label>
-        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ continuityLabel }}</small></div>
+        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</small></div>
+        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>实际提交的首帧参考</strong><small>{{ firstFrame.name }}</small></span></div>
+        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，可将人物与场景参考实际提交给 MiniMax H3。</div>
         <div class="paramRow">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option label="MiniMax H3（本地）" value="minimax-h3-local" /></el-select>
           <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
@@ -78,7 +81,7 @@
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
-        <footer class="panelFooter"><span>{{ data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.promptSyncStatus === 'stale' || !prompt.trim()" @click.stop="generate">{{ data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+        <footer class="panelFooter"><span>{{ data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || !prompt.trim()" @click.stop="generate">{{ data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
       </section>
     </template>
   </nodeSkeleton>
@@ -104,7 +107,7 @@ onBeforeUnmount(() => {
 const connectionHint = ref("本地 ComfyUI · MiniMax H3");
 onMounted(() => {
   void updateHealth();
-  if (props.data.status === "running") void resume();
+  if (props.data.status === "running" && !props.data.productionManaged) void resume();
 });
 async function updateHealth() {
   try {
@@ -117,9 +120,18 @@ async function updateHealth() {
 }
 const prompt = computed({
   get: () => props.data.videoPrompt ?? props.data.prompt ?? "",
-  set: (value: string) => { props.data.videoPrompt = value; },
+  set: (value: string) => {
+    props.data.videoPrompt = value;
+    // 后台批量制作读取 effectiveVideoPrompt；编辑基础提示词时同步刷新它，避免提交旧文本。
+    props.data.effectiveVideoPrompt = buildEffectivePrompt(value.trim());
+  },
 });
-const continuityLabel = computed(() => props.data.visualContinuity === "tailFrame" ? "已引用上一镜头尾帧" : props.data.visualContinuity === "reference" ? "已使用视觉参考" : "仅文字连续性");
+const firstFrame = computed(() => {
+  const edge = flow.getEdges.value.find((item) => item.target === props.id && item.targetHandle === "image");
+  const source = edge ? flow.findNode(edge.source) : undefined;
+  if (source?.type !== "image" || typeof source.data?.url !== "string" || !source.data.url.trim()) return undefined;
+  return { url: source.data.url.trim(), name: String(source.data.mediaName || source.data.label || "参考图片") };
+});
 const effectivePromptPreview = computed(() => buildEffectivePrompt(prompt.value.trim()));
 function syncScript() {
   const shotNode = flow.getNodes.value.find((node) => node.type === "storyboardShot" && node.data?.shotId === props.data.shotId);
@@ -191,9 +203,11 @@ function input() {
   props.data.effectiveVideoPrompt = effectivePrompt;
   return {
     prompt: basePrompt,
+    projectId: props.data.projectId,
     ratio: ratio.value,
     duration: duration.value,
     fps: fps.value,
+    firstFrame: firstFrame.value,
     continuity: {
       storyBible: props.data.storyBible,
       storyBeat: props.data.storyBeat,
@@ -287,6 +301,10 @@ async function resume() {
 }
 
 async function generate() {
+  if (props.data.productionManaged) {
+    ElMessage.info("此镜头由项目制作队列控制，请使用合并成片节点管理整部视频。");
+    return;
+  }
   if (running.value) return;
   if (props.data.status === "running") return resume();
   if (!prompt.value.trim()) {
@@ -341,6 +359,14 @@ async function generate() {
 .generationPanel .genPrompt { min-height:100px;max-height:260px; }
 .generationPanel .paramRow { display:grid;grid-template-columns:2fr 1fr 1fr 1fr; }
 .continuityReference small { color:var(--el-color-warning); }
+.frameReference { display:flex;align-items:center;gap:9px;padding:8px;border:1px solid var(--el-color-primary-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-primary-light-9);color:var(--el-text-color-secondary);font-size:10px; }
+.frameReference img { width:72px;height:44px;flex:0 0 auto;border-radius:4px;background:#111;object-fit:cover; }
+.frameReference span { display:grid;min-width:0;gap:2px; }
+.frameReference strong { color:var(--el-color-primary);font-size:11px; }
+.frameReference small { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.frameReference.compact { padding:6px; }
+.frameReference.compact img { width:52px;height:32px; }
+.emptyReference { border-style:dashed;background:var(--el-fill-color-lighter);line-height:1.6; }
 .effectivePrompt { border:1px solid var(--el-border-color-lighter);border-radius:var(--el-border-radius-small);background:var(--el-fill-color-lighter); }
 .effectivePrompt summary { padding:8px 10px;color:var(--el-text-color-secondary);font-size:11px;cursor:pointer; }
 .effectivePrompt pre { max-height:220px;margin:0;padding:10px;overflow:auto;border-top:1px solid var(--el-border-color-lighter);color:var(--el-text-color-regular);font:11px/1.65 system-ui;white-space:pre-wrap;word-break:break-word; }

@@ -1,26 +1,22 @@
 <template>
-  <homePage v-if="page === 'home'" @create="createFromPrompt" @open="openProject" />
+  <homePage v-if="page === 'home'" @create="createFromPrompt" @open="openProject" @open-production="openProduction" />
   <storyboardPage
     v-else-if="page === 'storyboard'"
     :prompt="draftPrompt"
+    :submitting="storyboardSubmitting"
     @cancel="goHome"
     @confirm="createFromStoryboard" />
-  <projectPage
-    v-else-if="page === 'project' && project"
-    :key="project.id"
-    :project-id="project.id"
-    @back="goHome"
-    @open="openCanvas"
-    @rename="(name) => (project = project ? { ...project, name } : project)" />
   <canvasPage
     v-else-if="page === 'canvas' && canvas && project"
     :key="canvas.id"
     :canvas-id="canvas.id"
     :canvas-name="canvas.name"
     :project-id="project.id"
+    :project-name="project.name"
     :initial-prompt="initialPrompt"
     :initial-storyboard="initialStoryboard"
-    @back="backToProject"
+    @back="goHome"
+    @open-canvas="openCanvas"
     @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
 </template>
 
@@ -30,21 +26,23 @@ import { ElMessage } from "element-plus";
 import homePage from "./pages/home/index.vue";
 import storyboardPage from "./pages/storyboard/index.vue";
 import type { StoryboardPlan } from "./pages/storyboard/storyboardApi";
-import projectPage from "./pages/project/index.vue";
 import canvasPage from "./pages/canvas/index.vue";
 import {
+  createProjectCanvas,
   createProject,
   getProject,
   type Project,
   type ProjectCanvas,
+  type ProjectDetail,
 } from "./pages/workspace/workspaceApi";
 
-const page = ref<"home" | "storyboard" | "project" | "canvas">("home");
+const page = ref<"home" | "storyboard" | "canvas">("home");
 const project = ref<Pick<Project, "id" | "name"> | null>(null);
 const canvas = ref<ProjectCanvas | null>(null);
 const initialPrompt = ref("");
 const initialStoryboard = ref<StoryboardPlan>();
 const draftPrompt = ref("");
+const storyboardSubmitting = ref(false);
 
 function syncUrl(projectId?: string, canvasId?: string) {
   const url = new URL(window.location.href);
@@ -60,32 +58,74 @@ function createFromPrompt(payload: { name: string; prompt: string }) {
   page.value = "storyboard";
 }
 
-async function createFromStoryboard(plan: StoryboardPlan) {
+async function resolveProjectCanvas(detail: ProjectDetail, requestedId?: string): Promise<ProjectCanvas> {
+  const requested = requestedId ? detail.canvases.find((item) => item.id === requestedId) : undefined;
+  const productionCanvas = detail.production
+    ? detail.canvases.find((item) => item.id === detail.production?.canvasId)
+    : undefined;
+  const recentCanvas = [...detail.canvases].sort((left, right) => right.updatedAt - left.updatedAt)[0];
+  if (requested || productionCanvas || recentCanvas) return requested || productionCanvas || recentCanvas!;
+  const created = await createProjectCanvas(detail.id, "画布 1");
+  return { ...created, updatedAt: Date.now() };
+}
+
+async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenerate?: boolean }) {
+  if (storyboardSubmitting.value) return;
+  storyboardSubmitting.value = true;
   try {
-    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan });
+    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate });
     project.value = { id: detail.id, name: detail.name };
     if (detail.firstCanvas) {
       initialPrompt.value = draftPrompt.value;
       initialStoryboard.value = plan;
       canvas.value = detail.firstCanvas;
-      page.value = "canvas";
-      syncUrl(detail.id, detail.firstCanvas.id);
+      if (options?.autoGenerate) {
+        canvas.value = null;
+        page.value = "home";
+        syncUrl();
+        ElMessage.success("项目已创建，视频将在后台按顺序生成并自动合并。");
+      } else {
+        page.value = "canvas";
+        syncUrl(detail.id, detail.firstCanvas.id);
+      }
     } else {
-      page.value = "project";
-      syncUrl(detail.id);
+      goHome();
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "创建项目失败");
+  } finally {
+    storyboardSubmitting.value = false;
   }
 }
 
-function openProject(target: Pick<Project, "id" | "name">) {
-  project.value = { id: target.id, name: target.name };
-  canvas.value = null;
-  initialPrompt.value = "";
-  initialStoryboard.value = undefined;
-  page.value = "project";
-  syncUrl(target.id);
+async function openProduction(target: Pick<Project, "id" | "name">, canvasId: string) {
+  try {
+    const detail = await getProject(target.id);
+    const found = await resolveProjectCanvas(detail, canvasId);
+    project.value = { id: detail.id, name: detail.name };
+    canvas.value = found;
+    initialPrompt.value = "";
+    initialStoryboard.value = undefined;
+    page.value = "canvas";
+    syncUrl(detail.id, found.id);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "无法打开制作过程");
+  }
+}
+
+async function openProject(target: Pick<Project, "id" | "name">) {
+  try {
+    const detail = await getProject(target.id);
+    const targetCanvas = await resolveProjectCanvas(detail);
+    project.value = { id: detail.id, name: detail.name };
+    canvas.value = targetCanvas;
+    initialPrompt.value = "";
+    initialStoryboard.value = undefined;
+    page.value = "canvas";
+    syncUrl(detail.id, targetCanvas.id);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "打开项目失败");
+  }
 }
 
 function openCanvas(target: ProjectCanvas) {
@@ -95,15 +135,6 @@ function openCanvas(target: ProjectCanvas) {
   initialStoryboard.value = undefined;
   page.value = "canvas";
   syncUrl(project.value.id, target.id);
-}
-
-function backToProject() {
-  if (!project.value) return goHome();
-  page.value = "project";
-  canvas.value = null;
-  initialPrompt.value = "";
-  initialStoryboard.value = undefined;
-  syncUrl(project.value.id);
 }
 
 function goHome() {
@@ -124,15 +155,10 @@ onMounted(async () => {
   try {
     const detail = await getProject(projectId);
     project.value = { id: detail.id, name: detail.name };
-    const found = canvasId ? detail.canvases.find((item) => item.id === canvasId) : undefined;
-    if (found) {
-      canvas.value = found;
-      page.value = "canvas";
-      syncUrl(detail.id, found.id);
-    } else {
-      page.value = "project";
-      syncUrl(detail.id);
-    }
+    const found = await resolveProjectCanvas(detail, canvasId || undefined);
+    canvas.value = found;
+    page.value = "canvas";
+    syncUrl(detail.id, found.id);
   } catch {
     /* 深链接失效时回到创作台 */
   }

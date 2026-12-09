@@ -3,9 +3,11 @@
     <header class="canvasTopbar">
       <button class="backButton" type="button" @click="emit('back')">
         <IconArrowLeft :size="16" />
-        <span>项目</span>
+        <span>创作台</span>
       </button>
-      <span class="brandMark">H3</span>
+      <img class="brandMark" src="/brand.svg" alt="H3 Video" />
+      <span class="projectName" :title="projectName">{{ projectName }}</span>
+      <span class="projectSeparator">/</span>
       <input
         v-model="nameDraft"
         class="canvasName"
@@ -14,6 +16,25 @@
         @blur="commitName"
         @keydown.enter.prevent="commitName"
         @keydown.stop />
+      <el-dropdown trigger="click" @command="onCanvasCommand">
+        <el-button class="canvasSwitcher" :icon="IconLayoutGrid" :loading="loadingCanvases">
+          切换画布
+          <IconChevronDown :size="13" />
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu class="canvasDropdown">
+            <el-dropdown-item
+              v-for="item in projectCanvases"
+              :key="item.id"
+              :command="item.id"
+              :disabled="item.id === canvasId">
+              <span class="canvasDropdownItem"><span>{{ item.name }}</span><small v-if="production?.canvasId === item.id">制作中</small><small v-else-if="item.id === canvasId">当前</small></span>
+            </el-dropdown-item>
+            <el-dropdown-item divided command="__create__"><IconPlus :size="14" />新建画布</el-dropdown-item>
+            <el-dropdown-item v-if="projectCanvases.length > 1" command="__delete__" class="deleteCanvasCommand">删除当前画布</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <span class="saveState" :class="saveStatus">{{ saveLabel }}</span>
       <div class="topActions">
         <el-button-group>
@@ -148,14 +169,17 @@ import {
   type GraphNode,
 } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
   IconArrowLeft,
+  IconChevronDown,
   IconDeviceFloppy,
   IconFolders,
+  IconLayoutGrid,
   IconMessageChatbot,
+  IconPlus,
   IconUnlink,
 } from "@tabler/icons-vue";
 import canvasControls from "./components/canvasControls.vue";
@@ -190,10 +214,12 @@ import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
 import { canvasNodeActionsKey } from "./canvasContext";
+import { productionContextKey } from "./productionContext";
+import { createProjectCanvas, deleteCanvas, getProduction, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
 
-const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan }>();
-const emit = defineEmits<{ back: []; rename: [name: string] }>();
+const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan }>();
+const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas] }>();
 
 const flowId = `h3-canvas-${props.canvasId}`;
 const flow = useVueFlow(flowId);
@@ -214,6 +240,11 @@ const snapEnabled = ref(false);
 const showEdges = ref(true);
 const agentVisible = ref(!!props.initialStoryboard);
 const assetsVisible = ref(false);
+const production = ref<ProductionState | null>(null);
+const projectCanvases = ref<ProjectCanvas[]>([{ id: props.canvasId, name: props.canvasName, updatedAt: Date.now() }]);
+const loadingCanvases = ref(false);
+// 画布元数据中包含可恢复制作任务所需的 storyboard；保存时必须保留这些字段。
+const documentMeta = ref<Record<string, unknown>>({});
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
@@ -263,7 +294,24 @@ const defaultEdgeOptions = markRaw({
 });
 
 function currentDocument() {
-  return { nodes: nodes.value.map(toStoredNode), edges: edges.value.map(toStoredEdge) };
+  return {
+    nodes: nodes.value.map((node) => {
+      const stored = toStoredNode(node);
+      if (node.type !== "videoGeneration") return stored;
+      const edge = edges.value.find((item) => item.target === node.id && item.targetHandle === "image");
+      const source = edge ? nodes.value.find((item) => item.id === edge.source) : undefined;
+      const url = typeof source?.data?.url === "string" ? source.data.url.trim() : "";
+      if (url && source?.type === "image") {
+        stored.data.referenceImageUrl = url;
+        stored.data.referenceImageName = String(source.data.mediaName || source.data.label || "参考图片");
+      } else {
+        delete stored.data.referenceImageUrl;
+        delete stored.data.referenceImageName;
+      }
+      return stored;
+    }),
+    edges: edges.value.map(toStoredEdge),
+  };
 }
 const snapshot = () => documentSnapshot(currentDocument());
 
@@ -282,6 +330,111 @@ provide(canvasNodeActionsKey, {
   saveNodeToAssets: (id: string) => void saveNodesToAssets([id]),
 });
 
+async function refreshProduction() {
+  try {
+    production.value = await getProduction(props.projectId);
+    if (!production.value) return;
+    const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
+    if (mergeNode) {
+      mergeNode.data.status = production.value.merge.status === "pending" ? "idle" : production.value.merge.status === "running" ? "running" : production.value.merge.status === "done" ? "done" : "failed";
+      mergeNode.data.url = production.value.merge.output;
+      mergeNode.data.message = production.value.merge.error || production.value.stage;
+      mergeNode.data.progress = production.value.progress;
+    }
+    for (const node of nodes.value) {
+      if (node.type !== "videoGeneration" || !node.data.shotId) continue;
+      const shot = production.value.shots.find((item) => item.id === node.data.shotId);
+      if (!shot) continue;
+      node.data.productionManaged = true;
+      node.data.status = shot.status === "pending" ? "idle" : shot.status;
+      node.data.url = shot.url;
+      node.data.message = shot.error || (shot.status === "done" ? "后台生成完成" : production.value.stage);
+    }
+  } catch {}
+}
+
+async function refreshProjectCanvases() {
+  loadingCanvases.value = true;
+  try {
+    projectCanvases.value = (await getProject(props.projectId)).canvases;
+  } catch {
+    /* 画布列表失败不影响当前画布编辑 */
+  } finally {
+    loadingCanvases.value = false;
+  }
+}
+
+async function onCanvasCommand(command: string) {
+  if (command === props.canvasId) return;
+  if (command === "__delete__") {
+    const accepted = await ElMessageBox.confirm(
+      `删除画布「${nameDraft.value}」后无法恢复，确定继续吗？`,
+      "删除当前画布",
+      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" },
+    ).then(() => true).catch(() => false);
+    if (!accepted) return;
+    while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+    await save(true);
+    if (saveStatus.value === "error") return;
+    try {
+      await deleteCanvas(props.canvasId);
+      const target = projectCanvases.value
+        .filter((item) => item.id !== props.canvasId)
+        .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+      if (target) emit("open-canvas", target);
+      ElMessage.success("画布已删除");
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : "删除画布失败");
+    }
+    return;
+  }
+  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+  await save(true);
+  if (saveStatus.value === "error") return;
+  if (command !== "__create__") {
+    const target = projectCanvases.value.find((item) => item.id === command);
+    if (target) emit("open-canvas", target);
+    return;
+  }
+  loadingCanvases.value = true;
+  try {
+    const created = await createProjectCanvas(props.projectId);
+    emit("open-canvas", { ...created, updatedAt: Date.now() });
+    ElMessage.success("已创建「" + created.name + "」");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "新建画布失败");
+  } finally {
+    loadingCanvases.value = false;
+  }
+}
+
+async function startProductionAction(action: "start" | "resume" | "merge" | "retry") {
+  production.value = await updateProduction(props.projectId, { canvasId: props.canvasId, action });
+  await refreshProduction();
+}
+
+async function mergeOrStart() {
+  // “进入画布精修”后应以当前画布内容制作，先把刚编辑的提示词和参数落盘。
+  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+  const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
+  if (mergeNode) {
+    mergeNode.data.totalShots = nodes.value.filter((node) => node.type === "videoGeneration" && node.data.shotId).length;
+    mergeNode.data.label = mergeNode.data.totalShots === 1 ? "成片输出" : "合并成片";
+  }
+  await save(true);
+  if (saveStatus.value === "error") throw new Error("画布尚未保存，无法开始制作");
+  if (!production.value) return startProductionAction("start");
+  if (production.value.status === "failed") return startProductionAction("retry");
+  if (production.value.status === "paused") return startProductionAction("resume");
+  return startProductionAction("merge");
+}
+
+provide(productionContextKey, {
+  state: production,
+  merge: mergeOrStart,
+  retry: () => startProductionAction("retry"),
+});
+
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
@@ -298,8 +451,33 @@ onMounted(async () => {
   try {
     let seeded = false;
     const document = await loadCanvas(props.canvasId);
+    documentMeta.value = { ...(document.meta ?? {}) };
     nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
     edges.value = (document.edges ?? []) as CanvasEdge[];
+    if (document.meta?.storyboard && !nodes.value.some((node) => node.type === "videoMerge")) {
+      const videoNodes = nodes.value.filter((node) => node.type === "videoGeneration");
+      const mergeNode = createNode("videoMerge", { x: 410, y: 90 + Math.max(1, videoNodes.length) * 430 });
+      mergeNode.data.projectId = props.projectId;
+      mergeNode.data.canvasId = props.canvasId;
+      mergeNode.data.totalShots = videoNodes.length;
+      nodes.value.push(mergeNode);
+      for (const videoNode of videoNodes) edges.value.push({ id: crypto.randomUUID(), source: videoNode.id, target: mergeNode.id, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
+      seeded = true;
+    }
+    const shotCount = nodes.value.filter((node) => node.type === "videoGeneration" && node.data.shotId).length;
+    for (const node of nodes.value) {
+      if (node.type === "videoGeneration") {
+        node.data.projectId = props.projectId;
+        node.data.canvasId = props.canvasId;
+      }
+      if (node.type !== "videoMerge") continue;
+      const outputLabel = shotCount === 1 ? "成片输出" : "合并成片";
+      if (node.data.label !== outputLabel) {
+        node.data.label = outputLabel;
+        seeded = true;
+      }
+      node.data.totalShots = shotCount;
+    }
     await nextTick();
     if (document.viewport) flow.setViewport(document.viewport);
     if (!nodes.value.length && props.initialStoryboard?.shots?.length) {
@@ -331,6 +509,8 @@ onMounted(async () => {
         scriptNode.data.continuityNotes = shot.continuityNotes;
         scriptNode.data.storyBible = props.initialStoryboard?.storyBible;
         const videoNode = createNode("videoGeneration", { x: x + 310, y });
+        videoNode.data.projectId = props.projectId;
+        videoNode.data.canvasId = props.canvasId;
         videoNode.data.label = `视频 ${index + 1}`;
         videoNode.data.prompt = videoPrompt;
         videoNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
@@ -355,6 +535,15 @@ onMounted(async () => {
         if (previousScriptId) createdEdges.push({ id: crypto.randomUUID(), source: previousScriptId, target: scriptNode.id, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
         previousScriptId = scriptNode.id;
       });
+      const mergeNode = createNode("videoMerge", { x: 410, y: 90 + props.initialStoryboard.shots.length * 430 });
+      mergeNode.data.label = props.initialStoryboard.shots.length === 1 ? "成片输出" : "合并成片";
+      mergeNode.data.projectId = props.projectId;
+      mergeNode.data.canvasId = props.canvasId;
+      mergeNode.data.totalShots = props.initialStoryboard.shots.length;
+      createdNodes.push(mergeNode);
+      for (const videoNode of createdNodes.filter((node) => node.type === "videoGeneration")) {
+        createdEdges.push({ id: crypto.randomUUID(), source: videoNode.id, target: mergeNode.id, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
+      }
       nodes.value = createdNodes;
       edges.value = createdEdges;
       seeded = true;
@@ -369,12 +558,18 @@ onMounted(async () => {
       await flow.fitView({ padding: 0.4, maxZoom: 1.2 });
     }
     if (seeded) {
+      documentMeta.value = {
+        ...documentMeta.value,
+        name: nameDraft.value,
+        sourcePrompt: props.initialPrompt || documentMeta.value.sourcePrompt || "",
+        ...(props.initialStoryboard ? { storyboard: { ...props.initialStoryboard, originalPrompt: props.initialPrompt } } : {}),
+      };
       await saveCanvas(props.canvasId, {
         toonflowCanvas: true,
         version: 2,
         ...currentDocument(),
         viewport: { ...flow.viewport.value },
-        meta: { name: nameDraft.value, sourcePrompt: props.initialPrompt || "", storyboard: props.initialStoryboard ? { ...props.initialStoryboard, originalPrompt: props.initialPrompt } : undefined },
+        meta: { ...documentMeta.value, name: nameDraft.value },
       });
     }
     history.reset();
@@ -382,6 +577,7 @@ onMounted(async () => {
     dirty.value = false;
     saveStatus.value = "saved";
     loaded.value = true;
+    await refreshProduction();
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : "未知错误";
   } finally {
@@ -389,11 +585,16 @@ onMounted(async () => {
   }
 });
 
+let productionTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 3_000); });
+onMounted(() => { void refreshProjectCanvases(); });
+
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
+  if (productionTimer) clearInterval(productionTimer);
   void flushSave();
 });
 
@@ -432,7 +633,7 @@ async function save(force = false) {
       version: 2,
       ...currentDocument(),
       viewport: { ...flow.viewport.value },
-      meta: { name: nameDraft.value },
+      meta: { ...documentMeta.value, name: nameDraft.value },
     });
     savedSnapshot = snapshot();
     dirty.value = false;
@@ -453,7 +654,7 @@ async function flushSave() {
       version: 2,
       ...currentDocument(),
       viewport: { ...flow.viewport.value },
-      meta: { name: nameDraft.value },
+      meta: { ...documentMeta.value, name: nameDraft.value },
     });
   } catch {
     /* 页面卸载时无法提示，保留未保存状态等下次打开重试 */
@@ -466,6 +667,7 @@ async function commitName() {
   if (name === props.canvasName) return;
   try {
     await renameCanvas(props.canvasId, name);
+    projectCanvases.value = projectCanvases.value.map((item) => item.id === props.canvasId ? { ...item, name } : item);
     emit("rename", name);
     if (!dirty.value) saveStatus.value = "saved";
   } catch (error) {
@@ -612,7 +814,21 @@ function onConnect(connection: Connection) {
     edge.source === connection.source && edge.target === connection.target
     && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
   if (exists) return;
-  edges.value = [...edges.value, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
+  const target = flow.findNode(connection.target);
+  const allowsMultiple = target?.type === "videoMerge" && connection.targetHandle === "videos";
+  const remaining = allowsMultiple ? edges.value : edges.value.filter((edge) =>
+    edge.target !== connection.target || edge.targetHandle !== connection.targetHandle);
+  if (target?.type === "videoGeneration" && connection.targetHandle === "image") {
+    const source = flow.findNode(connection.source);
+    if (source?.type === "image") {
+      target.data.referenceImageUrl = typeof source.data.url === "string" ? source.data.url : undefined;
+      target.data.referenceImageName = String(source.data.mediaName || source.data.label || "参考图片");
+    } else {
+      target.data.referenceImageUrl = undefined;
+      target.data.referenceImageName = undefined;
+    }
+  }
+  edges.value = [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
 }
 
 function onConnectEnd(event?: MouseEvent | TouchEvent) {
@@ -643,6 +859,7 @@ async function createFromMenu(type: NodeType) {
   const { position, handle } = addMenu;
   closeAddMenu();
   const node = createNode(type, position);
+  if (type === "videoGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
   node.selected = true;
   deselectAll();
   node.selected = true;
@@ -682,6 +899,7 @@ function createAtCenter(type: NodeType) {
     ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
     : { x: 240, y: 240 };
   const node = createNode(type, { x: position.x - 120, y: position.y - 80 });
+  if (type === "videoGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
   deselectAll();
   node.selected = true;
   flow.addNodes(node);
@@ -854,6 +1072,14 @@ function onEdgeClick({ event, edge }: EdgeMouseEvent) {
 
 function disconnectEdge() {
   if (!edgeMenu.value) return;
+  const edge = edges.value.find((item) => item.id === edgeMenu.value?.id);
+  if (edge?.targetHandle === "image") {
+    const target = nodes.value.find((node) => node.id === edge.target);
+    if (target?.type === "videoGeneration") {
+      target.data.referenceImageUrl = undefined;
+      target.data.referenceImageName = undefined;
+    }
+  }
   flow.removeEdges(edgeMenu.value.id);
   edgeMenu.value = undefined;
 }
@@ -1085,16 +1311,26 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .brandMark {
-  display: grid;
-  width: 26px;
+  display: block;
+  width: 38px;
   height: 26px;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--el-color-primary);
-  color: var(--h3-accent-ink);
-  font-size: 12px;
-  font-weight: 800;
+  object-fit: contain;
 }
+
+.projectName {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectSeparator { color: var(--el-text-color-placeholder); }
+.canvasSwitcher { flex: 0 0 auto; }
+.canvasDropdownItem { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; }
+.canvasDropdownItem small { color: var(--el-color-primary); font-size: 10px; }
+.deleteCanvasCommand { color: var(--el-color-danger); }
 
 .canvasName {
   width: min(280px, 30vw);
@@ -1234,5 +1470,11 @@ function onKeydown(event: KeyboardEvent) {
 
 .hiddenInput {
   display: none;
+}
+
+@media (max-width: 900px) {
+  .projectName, .projectSeparator { display: none; }
+  .canvasName { width: min(190px, 22vw); }
+  .canvasTopbar { gap: 5px; padding: 0 8px; }
 }
 </style>

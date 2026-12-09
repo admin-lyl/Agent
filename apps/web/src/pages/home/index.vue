@@ -3,8 +3,8 @@
     <aside class="homeSidebar">
       <div>
         <div class="brandLockup">
-          <span class="brandIcon"><i /><i /><b /></span>
-          <span class="brandText"><strong>H3 Video</strong><small>AI 创作工作台</small></span>
+          <img class="brandIcon" src="/brand.svg" alt="H3 Video" />
+          <span class="brandText"><strong>H3 Video</strong><small>By Lenovo AI Edge</small></span>
         </div>
         <nav class="mainNav" aria-label="主导航">
           <button class="navItem" :class="{ active: section === 'studio' }" @click="section = 'studio'">
@@ -27,7 +27,7 @@
 
     <main class="homeMain">
       <header class="homeTopbar">
-        <span>{{ sectionLabel }}</span>
+        <span class="workspaceHeader">H3 工作空间</span>
         <div class="topbarActions">
           <template v-if="section !== 'assets'">
             <button class="workspaceChip" type="button" :title="workspace?.root || '选择工作目录'" @click="openPicker('workspace')">
@@ -69,6 +69,27 @@
           <p v-if="errorMessage" class="errorMessage" role="alert">{{ errorMessage }}</p>
         </section>
 
+        <section v-if="activeProductions.length" class="projectSection productionSection">
+          <div class="sectionHeading">
+            <div><span class="sectionKicker">ACTIVE WORK</span><h2>正在制作</h2></div>
+            <span class="backgroundHint"><i /> 离开页面后仍会继续</span>
+          </div>
+          <div class="activeProductionList">
+            <article v-for="(project, index) in activeProductions" :key="project.id" class="activeProductionCard">
+              <span class="projectCover" :class="`coverTone${index % 4}`">
+                <span class="coverGrid" /><span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span><span class="coverMark">H3<span>VIDEO</span></span>
+              </span>
+              <div class="activeProductionBody">
+                <div><strong>{{ project.name }}</strong><span>{{ productionStatusLabel(project.production!.status) }}</span></div>
+                <p>{{ project.production!.stage }}</p>
+                <span class="activeProgress"><i :style="{ width: `${project.production!.progress}%` }" /></span>
+                <small>{{ project.production!.completedShots }}/{{ project.production!.totalShots }} 个镜头 · {{ project.production!.progress }}%</small>
+              </div>
+              <button type="button" @click="emit('open-production', project, project.production!.canvasId)">{{ productionAction(project) }}</button>
+            </article>
+          </div>
+        </section>
+
         <section class="projectSection">
           <div class="sectionHeading">
             <div><span class="sectionKicker">WORKSPACE</span><h2>最近项目</h2></div>
@@ -77,18 +98,21 @@
           <div v-if="loading" class="projectLoading">正在读取工作目录…</div>
           <div v-else-if="projects.length" class="projectGrid">
             <article v-for="(project, index) in projects.slice(0, 5)" :key="project.id" class="projectCard">
-              <button class="projectEntry" type="button" :title="project.directory" @click="emit('open', project)">
+      <button class="projectEntry" type="button" :title="project.directory" @click="openProject(project)">
                 <span class="projectCover" :class="`coverTone${index % 4}`">
                   <span class="coverGrid" />
                   <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
                   <span class="coverMark">H3<span>VIDEO</span></span>
                   <span v-if="!project.exists" class="missingBadge">目录缺失</span>
                 </span>
-                <span class="projectInfo">
+                <span class="projectInfo" :class="{ hasProduction: project.production }">
                   <strong>{{ project.name }}</strong>
                   <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+                  <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
+                  <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
                 </span>
               </button>
+              <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
               <div class="cardActions">
                 <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
                 <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
@@ -117,18 +141,21 @@
         </div>
         <div v-if="projects.length" class="projectGrid">
           <article v-for="(project, index) in projects" :key="project.id" class="projectCard">
-            <button class="projectEntry" type="button" :title="project.directory" @click="emit('open', project)">
+            <button class="projectEntry" type="button" :title="project.directory" @click="openProject(project)">
               <span class="projectCover" :class="`coverTone${index % 4}`">
                 <span class="coverGrid" />
                 <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
                 <span class="coverMark">H3<span>VIDEO</span></span>
                 <span v-if="!project.exists" class="missingBadge">目录缺失</span>
               </span>
-              <span class="projectInfo">
+              <span class="projectInfo" :class="{ hasProduction: project.production }">
                 <strong>{{ project.name }}</strong>
                 <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+                <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
+                <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
               </span>
             </button>
+            <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
             <div class="cardActions">
               <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
               <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
@@ -166,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconChevronDown, IconFolder, IconFolderOpen, IconPlus } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
@@ -185,11 +212,13 @@ import {
   type ProjectCanvas,
   type ProjectDetail,
   type WorkspaceInfo,
+  type ProductionSummary,
 } from "../workspace/workspaceApi";
 
 const emit = defineEmits<{
   create: [payload: { name: string; prompt: string }];
-  open: [project: Project];
+  open: [project: Pick<Project, "id" | "name">];
+  "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
 }>();
 
 const section = ref<"studio" | "projects" | "assets">("studio");
@@ -207,9 +236,23 @@ const createNameHint = ref("");
 const pickerRef = ref<InstanceType<typeof workspacePicker>>();
 const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已有项目" : "选择工作目录"));
 const sectionLabel = computed(() => ({ studio: "创作台", projects: "项目", assets: "素材库" })[section.value]);
+const activeProductions = computed(() => projects.value.filter((project) => project.production && !["done"].includes(project.production.status)));
+const refreshTimer = ref<ReturnType<typeof setInterval>>();
 
-async function load() {
-  loading.value = true;
+function openProject(project: Project) {
+  emit("open", project);
+}
+
+function productionStatusLabel(status: ProductionSummary["status"]) {
+  return status === "merging" ? "正在合并成片" : status === "done" ? "制作完成" : status === "failed" ? "制作失败" : status === "paused" ? "已暂停" : "后台制作中";
+}
+
+function productionAction(project: Project) {
+  return project.production?.status === "done" ? "播放成片 / 查看画布 →" : "查看制作过程 →";
+}
+
+async function load(background = false) {
+  if (!background) loading.value = true;
   try {
     const [workspaceInfo, projectList] = await Promise.all([getWorkspace(), listProjects()]);
     workspace.value = workspaceInfo;
@@ -218,9 +261,9 @@ async function load() {
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : "读取工作目录失败";
   } finally {
-    loading.value = false;
+    if (!background) loading.value = false;
   }
-  void loadAssetCount();
+  if (!background) void loadAssetCount();
 }
 
 async function loadAssetCount() {
@@ -336,7 +379,11 @@ async function remove(project: Project) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  refreshTimer.value = setInterval(() => { if (section.value !== "assets") void load(true); }, 4_000);
+});
+onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value); });
 </script>
 
 <style scoped>
@@ -361,11 +408,7 @@ onMounted(load);
 }
 
 .brandLockup { display: flex; align-items: center; gap: 13px; padding: 0 10px 35px; }
-.brandIcon { position: relative; width: 31px; height: 31px; }
-.brandIcon i, .brandIcon b { position: absolute; left: 4px; width: 22px; height: 13px; border: 1.5px solid var(--accent); border-radius: 4px; transform: rotate(-11deg); }
-.brandIcon i:first-child { top: 2px; }
-.brandIcon i:nth-child(2) { top: 9px; left: 7px; }
-.brandIcon b { top: 17px; left: 10px; width: 17px; height: 9px; background: var(--accent); }
+.brandIcon { display: block; width: 38px; height: 29px; object-fit: contain; flex: 0 0 auto; }
 .brandText { display: flex; flex-direction: column; gap: 3px; }
 .brandText strong { font-size: 15px; }
 .brandText small { color: #818a83; font-size: 9px; letter-spacing: 1.4px; }
@@ -435,8 +478,29 @@ onMounted(load);
 .coverMark span { color: var(--accent); font-size: 8px; letter-spacing: 3px; }
 .missingBadge { position: absolute; top: 10px; right: 10px; padding: 3px 7px; border: 1px solid #ff8d7a66; border-radius: 4px; background: #2a1b18cc; color: #ff9a8c; font-size: 10px; }
 .projectInfo { display: flex; flex-direction: column; gap: 5px; padding: 13px 14px 15px; }
+.projectInfo.hasProduction { padding-bottom: 36px; }
 .projectInfo strong { overflow: hidden; color: #e9eee8; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .projectInfo span { color: #78827b; font-size: 10px; }
+.productionMeta { color: var(--accent) !important; }
+.productionBar { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 4px; background: #343d35; }
+.productionBar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }
+.productionAction { position: absolute; right: 10px; bottom: 12px; z-index: 2; border: 0; background: transparent; color: #b8d0ae; font-size: 10px; cursor: pointer; }
+.productionAction:hover { color: var(--accent); }
+.productionSection { margin-top: 34px; }
+.backgroundHint { display:flex;align-items:center;gap:6px;color:#7d8980;font-size:10px; }
+.backgroundHint i { width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 9px #b8ff4566; }
+.activeProductionList { display:grid;gap:10px; }
+.activeProductionCard { display:grid;grid-template-columns:190px minmax(0,1fr) auto;gap:18px;align-items:center;padding:11px;border:1px solid #3b4739;border-radius:12px;background:#1d231e; }
+.activeProductionCard>.projectCover { height:106px;border-radius:8px; }
+.activeProductionBody { display:grid;gap:8px;min-width:0; }
+.activeProductionBody>div { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.activeProductionBody strong { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px; }
+.activeProductionBody>div span,.activeProductionBody p,.activeProductionBody small { margin:0;color:#8b988e;font-size:10px; }
+.activeProductionBody>div span { color:var(--accent);white-space:nowrap; }
+.activeProgress { height:5px;overflow:hidden;border-radius:5px;background:#343d35; }
+.activeProgress i { display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s ease; }
+.activeProductionCard>button { align-self:end;padding:7px 0;border:0;background:transparent;color:#b8d0ae;font-size:10px;white-space:nowrap;cursor:pointer; }
+.activeProductionCard>button:hover { color:var(--accent); }
 .cardActions { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
 .projectCard:hover .cardActions, .projectCard:focus-within .cardActions { opacity: 1; }
 .cardActions button { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid #ffffff1f; border-radius: 50%; background: #12161380; color: #cfd6d0; font-size: 10px; cursor: pointer; }
@@ -463,6 +527,8 @@ onMounted(load);
   .studioPage, .projectsPage { padding-right: 5%; padding-left: 5%; }
   .homeTopbar { padding: 0 5%; }
   .projectGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activeProductionCard { grid-template-columns:150px minmax(0,1fr); }
+  .activeProductionCard>button { grid-column:2;justify-self:end; }
   .heroSection { margin-bottom: 52px; }
 }
 
@@ -479,6 +545,8 @@ onMounted(load);
   .studioPage, .projectsPage { padding: 45px 20px 28px; }
   .heroSection h1 { font-size: 43px; letter-spacing: -1.8px; }
   .projectGrid { grid-template-columns: 1fr; }
+  .activeProductionCard { grid-template-columns:1fr; }
+  .activeProductionCard>button { grid-column:auto;justify-self:start; }
   .homeFooter { padding: 15px 20px; font-size: 8px; }
 }
 </style>

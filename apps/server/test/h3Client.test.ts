@@ -13,13 +13,14 @@ const classes = [
   "UNETLoader", "CLIPLoader", "VAELoader", "MiniMaxH3MemoryEfficientSolAttentionPatch",
   "MiniMaxH3FusedModulation", "MiniMaxH3ChunkFeedForward", "EasyCache", "MiniMaxH3ImageToVideo",
   "RandomNoise", "BasicGuider", "KSamplerSelect", "BasicScheduler", "SamplerCustomAdvanced",
-  "VAEDecode", "VAEDecodeAudio", "CreateVideo", "SaveVideo",
+  "VAEDecode", "VAEDecodeAudio", "CreateVideo", "SaveVideo", "LoadImage",
 ];
 const nodes = Object.fromEntries(classes.map((name) => [name, {}]));
 Object.assign(nodes, {
   UNETLoader: { input: { required: { unet_name: [["minimax_h3_fl2va_dit_16g.safetensors"]] } } },
   CLIPLoader: { input: { required: { clip_name: [["qwen3vl_text_encoder.safetensors"]] } } },
   VAELoader: { input: { required: { vae_name: [["minimax_h3_video_vae_fp16.safetensors", "minimax_h3_audio_vae_fp32.safetensors"]] } } },
+  MiniMaxH3ImageToVideo: { input: { optional: { first_frame: ["IMAGE", {}] } } },
 });
 
 function mockComfy(options: { ram?: number; history?: object; info?: object; queue?: object } = {}) {
@@ -34,6 +35,12 @@ function mockComfy(options: { ram?: number; history?: object; info?: object; que
       if (path === "/prompt") {
         submitted.push(await request.json() as Record<string, any>);
         return Response.json({ prompt_id: "test-job" });
+      }
+      if (path === "/upload/image") {
+        const form = await request.formData();
+        const image = form.get("image");
+        expect(image).toBeInstanceOf(File);
+        return Response.json({ name: (image as File).name, subfolder: "", type: "input" });
       }
       if (path.startsWith("/history/") || path === "/history") return Response.json(options.history ?? {
         "other-job": { outputs: { "18": { images: [{ filename: "wrong.mp4" }] } } },
@@ -75,6 +82,14 @@ describe("local H3 integration", () => {
     expect(state.error).toContain("qwen3vl_text_encoder");
   });
 
+  test("requires the H3 first-frame input and ComfyUI image loader for visual references", async () => {
+    const { client } = mockComfy({ info: { ...nodes, MiniMaxH3ImageToVideo: { input: { optional: {} } } } });
+    const state = await client.health();
+    expect(state.reachable).toBe(true);
+    expect(state.ready).toBe(false);
+    expect(state.error).toContain("不支持 first_frame");
+  });
+
   test("accepts the configured 28 GB WSL profile while retaining a configurable safety floor", async () => {
     const { client } = mockComfy({ ram: 29_426_135_040 });
     const state = await client.health();
@@ -93,6 +108,31 @@ describe("local H3 integration", () => {
     const output = await client.output(result.file, "bytes=0-3");
     expect(output.status).toBe(206);
     expect(await output.text()).toBe("test");
+  });
+
+  test("uploads a stable reference image and passes it to MiniMax H3 as the first frame", async () => {
+    const { client, submitted } = mockComfy();
+    const firstFrame = await client.uploadImage(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), "人物参考.png");
+    expect(firstFrame).toMatchObject({ filename: "h3-reference-4c4b6a3be1314ab86138bef4.png", type: "input" });
+    await client.submitVideo({ prompt: "同一个人物起身", firstFrame, seed: 7 });
+    const graph = submitted[0]!.prompt;
+    expect(graph["19"]).toEqual({ class_type: "LoadImage", inputs: { image: firstFrame.filename } });
+    expect(graph["9"].inputs.first_frame).toEqual(["19", 0]);
+  });
+
+  test("recovers a queued image-to-video job only when its reference image also matches", async () => {
+    const firstFrame = { filename: "character.png", subfolder: "", type: "input" };
+    const input = { prompt: "same prompt", firstFrame };
+    const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
+      "1": { class_type: "UNETLoader", inputs: { unet_name: "minimax_h3_fl2va_dit_16g.safetensors" } },
+      "9": { class_type: "MiniMaxH3ImageToVideo", inputs: { prompt: "same prompt", width: 832, height: 480, length: 124, first_frame: ["19", 0] } },
+      "19": { class_type: "LoadImage", inputs: { image: "character.png" } },
+    };
+    const queue = { queue_running: [], queue_pending: [[1, "reference-job", graph]], };
+    const { client } = mockComfy({ queue, history: {} });
+    expect(await client.recoverVideo(input)).toMatchObject({ promptId: "reference-job", status: "pending" });
+    graph["19"]!.inputs.image = "different.png";
+    expect(await client.recoverVideo(input)).toBeNull();
   });
 
   test("recovers an active task before older results, then finds its latest matching completed output", async () => {

@@ -17,6 +17,27 @@ export type Project = {
   updatedAt: number;
   exists: boolean;
   canvasCount: number;
+  production?: ProductionSummary;
+};
+
+export type ProductionStatus = "queued" | "generating" | "paused" | "merging" | "done" | "failed";
+export type ProductionSummary = {
+  status: ProductionStatus;
+  progress: number;
+  stage: string;
+  canvasId: string;
+  currentShot?: number;
+  completedShots: number;
+  totalShots: number;
+  outputUrl?: string;
+  updatedAt: number;
+  error?: string;
+};
+export type ProductionState = ProductionSummary & {
+  projectId: string;
+  title: string;
+  shots: Array<{ id: string; number: number; title: string; status: "pending" | "running" | "done" | "failed"; url?: string; error?: string; visualContinuity?: "text" | "reference" | "tailFrame" }>;
+  merge: { status: "pending" | "running" | "done" | "failed"; output?: string; error?: string };
 };
 
 export type ProjectCanvas = { id: string; name: string; updatedAt: number };
@@ -64,8 +85,16 @@ export function listProjects() {
   return request<Project[]>("/api/projects");
 }
 
-export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown }) {
+export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown; autoGenerate?: boolean }) {
   return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name, ...initial }));
+}
+
+export function getProduction(projectId: string) {
+  return request<ProductionState | null>(`/api/projects/${encodeURIComponent(projectId)}/production`);
+}
+
+export function updateProduction(projectId: string, input: { canvasId?: string; action: "start" | "pause" | "resume" | "retry" | "merge" }) {
+  return request<ProductionState>(`/api/projects/${encodeURIComponent(projectId)}/production`, json(input));
 }
 
 export function getProject(id: string) {
