@@ -109,8 +109,8 @@ function isTransientStatusError(error: unknown) {
   return /database is locked|SQLITE_BUSY|time(?:d\s+out|out)|abort(?:ed)?|fetch failed|ECONNRESET|ECONNREFUSED|EAI_AGAIN|HTTP 5\d\d/i.test(message);
 }
 
-export function createH3Client() {
-  const baseUrl = (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/$/, "");
+export function createH3Client(options: { baseUrl?: string } = {}) {
+  const baseUrl = (options.baseUrl ?? process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/+$/, "");
   const timeout = Number(process.env.H3_TIMEOUT_MS ?? 1_800_000);
   const clientId = crypto.randomUUID();
 

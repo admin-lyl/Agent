@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -17,6 +18,17 @@ export type ProductionShot = {
   targetDuration?: number;
   referenceImageUrl?: string;
   referenceImageName?: string;
+  referenceSourceType?: "imageNode" | "tailFrame" | "legacy";
+  referenceImageSourceNodeId?: string;
+  referenceImageSourceShotId?: string;
+  referenceImageSourceUrl?: string;
+  referenceImageSourceName?: string;
+  referenceImageLockedAt?: number;
+  visualContinuity?: "text" | "reference" | "tailFrame";
+  tailFrameUrl?: string;
+  tailFrameCreatedAt?: number;
+  tailFrameSourceUrl?: string;
+  tailFrameError?: string;
   status: "pending" | "running" | "done" | "failed";
   promptId?: string;
   /** Persisted before submission; an ambiguous HTTP response must never allow duplicate submission. */
@@ -43,6 +55,12 @@ export type ProductionState = {
 type ProjectRef = { id: string; name: string; directory: string };
 type CanvasRef = { id: string; file: string };
 type CanvasDocument = { nodes?: Array<{ type?: string; data?: Record<string, unknown> }>; meta?: Record<string, unknown>; [key: string]: unknown };
+type StoryboardMetadata = {
+  title?: string;
+  ratio?: string;
+  storyBible?: Record<string, unknown>;
+  shots?: Array<Record<string, unknown>>;
+};
 type VideoOutputClient = Pick<ReturnType<typeof createH3Client>, "output">;
 class StopRequested extends Error { constructor() { super("制作已停止"); this.name = "StopRequested"; } }
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolveDelay, rejectDelay) => {
@@ -53,6 +71,12 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolveDe
 });
 const productionFile = (project: ProjectRef) => join(project.directory, "production.json");
 const finalOutputFile = (project: ProjectRef) => join(project.directory, "production", "final.mp4");
+function tailFrameFile(project: ProjectRef, shotId: string) {
+  const safeId = /^[a-zA-Z0-9_-]{1,128}$/.test(shotId)
+    ? shotId
+    : createHash("sha256").update(shotId).digest("hex").slice(0, 32);
+  return join(project.directory, "production", "tail-frames", `${safeId}.png`);
+}
 
 function isSqliteBusyError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
@@ -151,13 +175,32 @@ export async function copySingleShotOutput(client: VideoOutputClient, shot: Prod
   await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target), signal ? { signal } : {});
 }
 
+async function extractLastFrame(source: string, target: string, signal?: AbortSignal) {
+  const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+  await executeFfmpeg([
+    "-y", "-sseof", "-1", "-i", useWsl ? wslPath(source) : source,
+    "-map", "0:v:0", "-vf", "reverse", "-frames:v", "1", "-update", "1",
+    useWsl ? wslPath(target) : target,
+  ], "提取镜头尾帧", signal);
+  const png = readFileSync(target);
+  if (png.length < 8 || !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    throw new Error("FFmpeg 未能生成有效的 PNG 尾帧");
+  }
+}
+
+function publicTailFrameUrl(projectId: string, shotId: string, createdAt: number) {
+  return `/api/projects/${encodeURIComponent(projectId)}/production/shots/${encodeURIComponent(shotId)}/tail-frame?v=${createdAt}`;
+}
+
 export function createProductionManager(options: {
   findProject: (id: string) => ProjectRef | null;
   findCanvas: (id: string) => CanvasRef | null;
   touch: (projectId: string, canvasId: string, time: number) => void;
   readReference?: (project: ProjectRef, url: string, name?: string) => Promise<{ content: Uint8Array; name: string }>;
+  extractTailFrame?: (source: string, target: string, signal?: AbortSignal) => Promise<void>;
+  createClient?: () => ReturnType<typeof createH3Client>;
 }) {
-  type Runtime = { controller: AbortController; started: boolean; finished: boolean; submitting: boolean };
+  type Runtime = { controller: AbortController; client: ReturnType<typeof createH3Client>; started: boolean; finished: boolean; submitting: boolean };
   const active = new Map<string, Promise<void>>();
   const runtimes = new Map<string, Runtime>();
   const stopping = new Map<string, Promise<void>>();
@@ -175,6 +218,16 @@ export function createProductionManager(options: {
   function syncCanvas(canvas: CanvasRef, state: ProductionState) {
     const document = safeReadJson<CanvasDocument>(canvas.file);
     if (!document?.nodes) return;
+    const videoNodes = document.nodes.filter((node) => node.type === "videoGeneration" && typeof node.data?.shotId === "string");
+    for (const node of videoNodes) {
+      const data = node.data ?? {};
+      data.tailFrameCandidateUrl = undefined;
+      data.tailFrameCandidateName = undefined;
+      data.tailFrameCandidateFromShotId = undefined;
+      data.tailFrameCandidateFromShotNumber = undefined;
+      data.tailFrameCandidateCreatedAt = undefined;
+      data.tailFrameCandidateError = undefined;
+    }
     for (const node of document.nodes) {
       const data = node.data ?? {};
       if (node.type === "videoGeneration" && typeof data.shotId === "string") {
@@ -184,16 +237,34 @@ export function createProductionManager(options: {
         data.status = shot.status === "pending" ? "idle" : shot.status;
         data.promptId = shot.promptId;
         data.url = shot.url;
+        data.tailFrameUrl = shot.tailFrameUrl;
+        data.tailFrameCreatedAt = shot.tailFrameCreatedAt;
+        data.tailFrameError = shot.tailFrameError;
         data.message = shot.error || (shot.status === "done" ? "后台生成完成" : shot.status === "running" ? "后台正在生成此镜头…" : "等待前序镜头完成");
       }
       if (node.type === "videoMerge") {
         data.label = state.shots.length === 1 ? "成片输出" : "合并成片";
         data.totalShots = state.shots.length;
+        data.shotOrder = state.shots.map((shot) => shot.id);
         data.status = state.merge.status === "pending" ? "idle" : state.merge.status;
         data.url = state.merge.output;
         data.message = state.merge.error || state.stage;
         data.progress = state.progress;
       }
+    }
+    const orderedShots = [...state.shots].sort((left, right) => left.number - right.number);
+    for (let index = 1; index < orderedShots.length; index++) {
+      const previous = orderedShots[index - 1]!;
+      const current = orderedShots[index]!;
+      const nextNode = videoNodes.find((node) => node.data?.shotId === current.id);
+      if (!nextNode) continue;
+      nextNode.data ??= {};
+      nextNode.data.tailFrameCandidateUrl = previous.tailFrameUrl;
+      nextNode.data.tailFrameCandidateName = previous.tailFrameUrl ? `镜头 ${previous.number} 尾帧候选` : undefined;
+      nextNode.data.tailFrameCandidateFromShotId = previous.tailFrameUrl ? previous.id : undefined;
+      nextNode.data.tailFrameCandidateFromShotNumber = previous.tailFrameUrl ? previous.number : undefined;
+      nextNode.data.tailFrameCandidateCreatedAt = previous.tailFrameCreatedAt;
+      nextNode.data.tailFrameCandidateError = previous.tailFrameError;
     }
     writeCanvasDocument(canvas.file, document);
   }
@@ -246,15 +317,73 @@ export function createProductionManager(options: {
 
   function create(project: ProjectRef, canvas: CanvasRef) {
     const document = safeReadJson<CanvasDocument>(canvas.file);
-    const storyboard = document?.meta?.storyboard as { title?: string; ratio?: string; shots?: Array<Record<string, unknown>> } | undefined;
+    const storyboard = document?.meta?.storyboard as StoryboardMetadata | undefined;
     const canvasShots = (document?.nodes ?? [])
       .filter((node) => node.type === "videoGeneration" && node.data && typeof node.data.shotId === "string")
-      .map((node) => node.data!)
-      .sort((left, right) => Number(left.shotNumber || 0) - Number(right.shotNumber || 0));
-    const sourceShots = canvasShots.length ? canvasShots : storyboard?.shots ?? [];
+      .map((node, index) => ({ data: node.data!, index }));
+    const mergeOrder = (document?.nodes ?? [])
+      .find((node) => node.type === "videoMerge")?.data?.shotOrder;
+    const orderRank = new Map(
+      (Array.isArray(mergeOrder) ? mergeOrder : [])
+        .filter((id): id is string => typeof id === "string" && !!id.trim())
+        .map((id, index) => [id, index]),
+    );
+    canvasShots.sort((left, right) => {
+      const leftId = String(left.data.shotId || "");
+      const rightId = String(right.data.shotId || "");
+      const leftRank = orderRank.get(leftId);
+      const rightRank = orderRank.get(rightId);
+      if (leftRank !== undefined || rightRank !== undefined) {
+        if (leftRank === undefined) return 1;
+        if (rightRank === undefined) return -1;
+        if (leftRank !== rightRank) return leftRank - rightRank;
+      }
+      return Number(left.data.shotNumber || 0) - Number(right.data.shotNumber || 0) || left.index - right.index;
+    });
+    const orderedCanvasShots = canvasShots.map(({ data }) => data);
+    const canvasByShotId = new Map<string, Record<string, unknown>>();
+    for (const shot of orderedCanvasShots) {
+      const shotId = String(shot.shotId || "").trim();
+      if (shotId && !canvasByShotId.has(shotId)) canvasByShotId.set(shotId, shot);
+    }
+    const formalShots = Array.isArray(storyboard?.shots) ? storyboard.shots : [];
+    const executionFields = [
+      "script", "videoPrompt", "prompt", "effectiveVideoPrompt", "params", "model", "duration", "targetDuration", "modelDuration",
+      "storyBeat", "startState", "action", "endState", "continuityNotes", "screenText", "overlayText", "audioCue", "transition",
+      "referenceImageUrl", "referenceImageName", "promptSyncStatus", "status", "url", "promptId",
+      "referenceSourceType", "referenceImageSourceNodeId", "referenceImageSourceShotId", "referenceImageSourceUrl",
+      "referenceImageSourceName", "referenceImageLockedAt", "visualContinuity",
+      "referenceLockPending",
+      "tailFrameUrl", "tailFrameCreatedAt", "tailFrameSourceUrl", "tailFrameError",
+    ] as const;
+    const sourceShots = formalShots.length
+      ? formalShots.map((formalShot, index) => {
+        const shotId = String(formalShot.id || formalShot.shotId || `shot-${index + 1}`);
+        const canvasShot = canvasByShotId.get(shotId);
+        const merged: Record<string, unknown> = { ...formalShot, shotId, shotNumber: index + 1 };
+        // 项目级故事设定是正式来源；节点副本只是创建时快照，之后可能已经过期。
+        if (storyboard?.storyBible) merged.storyBible = storyboard.storyBible;
+        if (canvasShot) {
+          for (const field of executionFields) {
+            if (canvasShot[field] !== undefined) merged[field] = canvasShot[field];
+          }
+          const canvasBasePrompt = canvasShot.videoPrompt ?? canvasShot.prompt;
+          const formalBasePrompt = formalShot.videoPrompt ?? formalShot.prompt;
+          if (canvasBasePrompt !== undefined
+            && canvasBasePrompt !== formalBasePrompt
+            && (canvasShot.effectiveVideoPrompt === undefined || !String(canvasShot.effectiveVideoPrompt).includes(String(canvasBasePrompt)))) {
+            delete merged.effectiveVideoPrompt;
+          }
+        }
+        return merged;
+      })
+      : orderedCanvasShots;
     if (!sourceShots.length) throw Object.assign(new Error("画布中没有可生成的分镜脚本"), { status: 400 });
     if (sourceShots.some((shot) => shot.promptSyncStatus === "stale")) {
       throw Object.assign(new Error("脚本已更新，请先同步视频节点的提示词，再开始制作"), { status: 400 });
+    }
+    if (sourceShots.some((shot) => shot.referenceLockPending === true)) {
+      throw Object.assign(new Error("部分镜头的首帧参考仍在锁定，请等待锁定完成后再开始制作"), { status: 409 });
     }
     const shots: ProductionShot[] = sourceShots.map((shot, index) => {
       const params = shot.params && typeof shot.params === "object" ? shot.params as Record<string, unknown> : {};
@@ -262,20 +391,38 @@ export function createProductionManager(options: {
       const prompt = String(shot.videoPrompt ?? shot.prompt ?? shot.script ?? "").trim();
       const referenceImageUrl = typeof shot.referenceImageUrl === "string" ? shot.referenceImageUrl : undefined;
       const referenceImageName = typeof shot.referenceImageName === "string" ? shot.referenceImageName : undefined;
-      const hasContinuity = !!(shot.storyBible || shot.startState || shot.endState || shot.continuityNotes);
-      const effectivePrompt = String(shot.effectiveVideoPrompt || "").trim();
+      const referenceSourceType = referenceImageUrl
+        ? (shot.referenceSourceType === "imageNode" || shot.referenceSourceType === "tailFrame" || shot.referenceSourceType === "legacy" ? shot.referenceSourceType : "legacy")
+        : undefined;
+      const hasContinuity = !!(shot.storyBible || shot.startState || shot.endState || shot.continuityNotes || shot.screenText || shot.overlayText || shot.audioCue || shot.transition);
+      const tailFrameUrl = typeof shot.tailFrameUrl === "string" ? shot.tailFrameUrl : undefined;
+      // effectiveVideoPrompt 仅是界面预览和旧版快照。提交任务时始终使用最新基础提示词
+      // 与当前连续性字段重新组装，避免人物或场景设定修改后仍提交旧文本。
+      const cachedEffectivePrompt = String(shot.effectiveVideoPrompt || "").trim();
+      const submittedPrompt = prompt
+        ? composeVideoPrompt({ prompt, continuity: hasContinuity ? shot as VideoContinuity : undefined })
+        : cachedEffectivePrompt;
       return {
         id: String(shot.shotId || shot.id || `shot-${index + 1}`),
         number: index + 1,
         targetDuration: Math.max(0.1, Number(shot.targetDuration || shot.duration || params.duration || 5)),
         title: String(shot.label || shot.title || `镜头 ${index + 1}`),
         input: {
-          prompt: effectivePrompt || (prompt ? composeVideoPrompt({ prompt, continuity: hasContinuity ? shot as VideoContinuity : undefined }) : ""),
+          prompt: submittedPrompt,
           ratio: String(params.ratio || storyboard?.ratio || "16:9"),
           duration: [5, 10, 15].reduce((best, value) => Math.abs(value - Number(params.duration || shot.duration || 5)) < Math.abs(best - Number(params.duration || shot.duration || 5)) ? value : best, 5),
           fps: 24,
         },
-        ...(referenceImageUrl ? { referenceImageUrl, referenceImageName } : {}),
+        ...(referenceImageUrl ? {
+          referenceImageUrl, referenceImageName, referenceSourceType,
+          referenceImageSourceNodeId: typeof shot.referenceImageSourceNodeId === "string" ? shot.referenceImageSourceNodeId : undefined,
+          referenceImageSourceShotId: typeof shot.referenceImageSourceShotId === "string" ? shot.referenceImageSourceShotId : undefined,
+          referenceImageSourceUrl: typeof shot.referenceImageSourceUrl === "string" ? shot.referenceImageSourceUrl : undefined,
+          referenceImageSourceName: typeof shot.referenceImageSourceName === "string" ? shot.referenceImageSourceName : undefined,
+          referenceImageLockedAt: typeof shot.referenceImageLockedAt === "number" ? shot.referenceImageLockedAt : undefined,
+          visualContinuity: shot.visualContinuity === "tailFrame" ? "tailFrame" : "reference",
+        } : { visualContinuity: "text" as const }),
+        ...(tailFrameUrl ? { tailFrameUrl, tailFrameCreatedAt: typeof shot.tailFrameCreatedAt === "number" ? shot.tailFrameCreatedAt : undefined, tailFrameSourceUrl: typeof shot.tailFrameSourceUrl === "string" ? shot.tailFrameSourceUrl : undefined, tailFrameError: typeof shot.tailFrameError === "string" ? shot.tailFrameError : undefined } : {}),
         ...(existingFile ? { status: "done" as const, file: existingFile, url: String(shot.url) } : { status: "pending" as const }),
         ...(shot.status === "running" && typeof shot.promptId === "string" ? { promptId: shot.promptId } : {}),
       };
@@ -364,6 +511,46 @@ export function createProductionManager(options: {
     save(project, state);
   }
 
+  async function ensureTailFrame(client: ReturnType<typeof createH3Client>, project: ProjectRef, state: ProductionState, shot: ProductionShot, runtime: Runtime) {
+    if (!shot.file || !shot.url) return;
+    const target = tailFrameFile(project, shot.id);
+    if (shot.tailFrameUrl && shot.tailFrameSourceUrl === shot.url && existsSync(target)) return;
+    shot.tailFrameError = undefined;
+    await mkdir(dirname(target), { recursive: true });
+    const source = target.replace(/\.png$/i, ".source.mp4");
+    const staged = target.replace(/\.png$/i, ".partial.png");
+    const previous = target.replace(/\.png$/i, ".previous.png");
+    try {
+      const response = await client.output(shot.file, undefined, runtime.controller.signal);
+      if (!response.body) throw new Error(`无法读取镜头 ${shot.number} 的视频，暂时不能生成尾帧候选`);
+      await pipeline(Readable.fromWeb(response.body as never), createWriteStream(source), { signal: runtime.controller.signal });
+      assertNotStopping(state, runtime.controller.signal);
+      const extract = options.extractTailFrame ?? extractLastFrame;
+      await extract(source, staged, runtime.controller.signal);
+      assertNotStopping(state, runtime.controller.signal);
+      await rm(previous, { force: true });
+      if (existsSync(target)) renameSync(target, previous);
+      try {
+        renameSync(staged, target);
+      } catch (error) {
+        if (existsSync(previous) && !existsSync(target)) renameSync(previous, target);
+        throw error;
+      }
+      await rm(previous, { force: true });
+      shot.tailFrameSourceUrl = shot.url;
+      shot.tailFrameCreatedAt = Date.now();
+      shot.tailFrameUrl = publicTailFrameUrl(project.id, shot.id, shot.tailFrameCreatedAt);
+      shot.tailFrameError = undefined;
+    } catch (error) {
+      if (error instanceof StopRequested || runtime.controller.signal.aborted) throw error;
+      shot.tailFrameError = error instanceof Error ? error.message : "提取尾帧失败";
+      shot.tailFrameUrl = undefined;
+    } finally {
+      await Promise.all([rm(source, { force: true }), rm(staged, { force: true }), rm(previous, { force: true })]);
+    }
+    save(project, state);
+  }
+
   async function downloadShot(client: ReturnType<typeof createH3Client>, shot: ProductionShot, target: string, signal: AbortSignal) {
     if (!shot.file) throw new Error(`镜头 ${shot.number} 没有可合并的视频文件`);
     const response = await client.output(shot.file, undefined, signal);
@@ -435,12 +622,17 @@ export function createProductionManager(options: {
   }
 
   async function run(project: ProjectRef, state: ProductionState, runtime: Runtime) {
-    const client = createH3Client();
+    const client = runtime.client;
     try {
       for (const shot of state.shots) {
         if (state.status === "paused") return;
         assertNotStopping(state, runtime.controller.signal);
-        if (shot.status === "done") continue;
+        if (shot.status === "done") {
+          if (!shot.tailFrameUrl || shot.tailFrameSourceUrl !== shot.url || !existsSync(tailFrameFile(project, shot.id))) {
+            await ensureTailFrame(client, project, state, shot, runtime);
+          }
+          continue;
+        }
         try { await waitForVideo(client, project, state, shot, runtime); }
         catch (error) {
           if (error instanceof StopRequested || runtime.controller.signal.aborted || state.status === "stopping") throw new StopRequested();
@@ -448,6 +640,7 @@ export function createProductionManager(options: {
           shot.error = error instanceof Error ? error.message : "镜头生成失败";
           throw error;
         }
+        await ensureTailFrame(client, project, state, shot, runtime);
       }
       if (state.status === "paused") return;
       assertNotStopping(state, runtime.controller.signal);
@@ -475,7 +668,13 @@ export function createProductionManager(options: {
       });
       return;
     }
-    const runtime: Runtime = { controller: new AbortController(), started: false, finished: false, submitting: false };
+    const runtime: Runtime = {
+      controller: new AbortController(),
+      client: options.createClient?.() ?? createH3Client(),
+      started: false,
+      finished: false,
+      submitting: false,
+    };
     runtimes.set(project.id, runtime);
     live.set(project.id, state);
     const promise = queue.then(async () => {
@@ -574,7 +773,7 @@ export function createProductionManager(options: {
     while (runtime?.submitting && Date.now() < submissionDeadline) await sleep(100);
     if (runtime?.submitting) throw new Error("任务提交尚未结束，暂时无法确认取消");
 
-    const client = createH3Client();
+    const client = runtime?.client ?? options.createClient?.() ?? createH3Client();
     for (const shot of state.shots.filter((item) => item.status !== "done" && item.promptId)) {
       await cancelShot(client, project, state, shot);
       save(project, state);
@@ -627,5 +826,6 @@ export function createProductionManager(options: {
       return (!!runtimes.get(id)?.started && active.has(id)) || stopping.has(id) || !!(project && read(project)?.status === "stopping");
     },
     outputFile: finalOutputFile,
+    tailFrameFile,
   };
 }

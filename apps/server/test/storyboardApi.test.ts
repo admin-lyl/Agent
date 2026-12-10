@@ -14,17 +14,20 @@ let dataDirectory = "";
 let baseUrl = "";
 let plannerResult: Record<string, unknown> | undefined;
 let receivedPlanningBrief = "";
+let receivedPlannerStyle = "";
 
 beforeEach(async () => {
   plannerResult = undefined;
   receivedPlanningBrief = "";
+  receivedPlannerStyle = "";
   plannerServer = Bun.serve({
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
       if (request.method === "POST" && url.pathname === "/api/storyboard" && plannerResult) {
-        const body = await request.json() as { brief?: string };
+        const body = await request.json() as { brief?: string; style?: string };
         receivedPlanningBrief = body.brief || "";
+        receivedPlannerStyle = body.style || "";
         return Response.json({ planning_id: "test-plan" });
       }
       if (request.method === "GET" && url.pathname === "/api/storyboard/test-plan" && plannerResult) {
@@ -63,6 +66,7 @@ afterEach(async () => {
   baseUrl = "";
   plannerResult = undefined;
   receivedPlanningBrief = "";
+  receivedPlannerStyle = "";
   if (originalStoryboardUrl === undefined) delete process.env.H3_STORYBOARD_URL;
   else process.env.H3_STORYBOARD_URL = originalStoryboardUrl;
 });
@@ -107,6 +111,61 @@ describe("storyboard analyze and plan APIs", () => {
     expect(payload.data.explicitShots[3]).toMatchObject({ voiceType: "台词", narrationRole: "A", narration: "怎么了？别破坏气氛。" });
     expect(payload.data.explicitShots[4]?.screenText).toBe("今日步数：328 步\n未达标");
     expect(payload.data.explicitShots[7]?.subtitle).toBe("海边散步，别忘了步数。\n本视频由 AI 脚本生成。");
+  });
+
+  test("analyzes and plans a poster ad without collapsing its five authored shots", async () => {
+    const prompt = [
+      "总时长：15秒", "画幅：9:16竖屏", "节奏：快切+卡点，前3秒抓眼球，中段信息密集，结尾落版",
+      "分镜\t时间\t画面描述（供视频生成）\t字幕/文案\t音效/配音\t转场",
+      "1\t0:00–0:03\t黑底中一束光打下，海报主视觉从模糊到清晰快速推近，主体居中，高对比色彩\t【主标题：一句话钩子】 例：这一次，不一样\t重低音“咚”+ 快速whoosh\t硬切/闪白",
+      "2\t0:03–0:06\t海报局部特写快速横移：产品、人物、关键元素依次划过，背景轻微动态粒子\t【核心卖点1】 例：全新升级\t卡点“咔”声×3\t滑动转场",
+      "3\t0:06–0:09\t海报全貌和动态文字浮层，关键信息高亮\t【核心卖点2/行动信息】 例：限时开启\t节奏鼓点加强\t缩放转场",
+      "4\t0:09–0:12\t人物/产品使用场景短镜头，与海报色调统一\t【信任背书/场景词】 例：就在此刻\t配音短句（可选）\t快切",
+      "5\t0:12–0:15\t海报完整落版居中，LOGO/二维码/CTA出现，背景光效收束\t【CTA】 例：立即扫码 / 点击了解\t收尾“叮”+ 品牌音\t淡出定格",
+      "示例配音全文（约5–6秒有效语音）：",
+      "“这一次，不一样。全新升级，限时开启。立即扫码，马上了解。”",
+    ].join("\n");
+    const response = await fetch(baseUrl + "/api/storyboard/plan", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, duration: 15, shots: 5, ratio: "9:16", style: "动态海报广告", pace: "快节奏" }),
+    });
+    const payload = await response.json() as { data: { duration: number; shots: Array<{ duration: number; targetDuration: number; overlayText?: string; audioCue?: string; transition?: string; effectiveVideoPrompt?: string; startState?: string; endState?: string }>; storyBible?: { setting: string; visualRules: string }; audioPlan?: { voice: string; ambience: string }; detected?: { shotCount: number; contentType: string } } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.duration).toBe(15);
+    expect(payload.data.detected).toMatchObject({ shotCount: 5, contentType: "advertisement" });
+    expect(payload.data.shots.map((shot) => shot.targetDuration)).toEqual([3, 3, 3, 3, 3]);
+    expect(payload.data.shots[0]).toMatchObject({ overlayText: "这一次，不一样", transition: "硬切/闪白" });
+    expect(payload.data.shots[0]?.audioCue).toContain("重低音");
+    expect(payload.data.shots[4]?.overlayText).toBe("立即扫码 / 点击了解");
+    expect(payload.data.shots[0]?.effectiveVideoPrompt).toContain("不要直接生成文案文字");
+    expect(payload.data.storyBible?.setting).toContain("允许主视觉、局部特写");
+    expect(payload.data.audioPlan?.voice).toContain("这一次，不一样");
+    expect(payload.data.audioPlan?.ambience).toContain("品牌音");
+  });
+
+  test("uses edited ratio, style and pace in continuity rules", async () => {
+    const prompt = [
+      "总时长：6秒",
+      "画幅：9:16竖屏",
+      "节奏：舒缓",
+      "分镜\t时间\t画面描述\t字幕/文案\t音效/配音\t转场",
+      "1\t0:00–0:03\t海报主视觉推近\t【主标题：全新升级】\t鼓点\t硬切",
+      "2\t0:03–0:06\t产品完整落版\t【CTA：立即了解】\t品牌音\t淡出",
+    ].join("\n");
+    const response = await fetch(baseUrl + "/api/storyboard/plan", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, duration: 6, shots: 2, ratio: "16:9", style: "高对比科技广告", pace: "快节奏" }),
+    });
+    const payload = await response.json() as { data: { ratio: string; style: string; storyBible: { visualRules: string } } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data).toMatchObject({ ratio: "16:9", style: "高对比科技广告" });
+    expect(payload.data.storyBible.visualRules).toContain("高对比科技广告");
+    expect(payload.data.storyBible.visualRules).toContain("16:9");
+    expect(payload.data.storyBible.visualRules).toContain("快节奏");
+    expect(payload.data.storyBible.visualRules).not.toContain("9:16");
+    expect(payload.data.storyBible.visualRules).not.toContain("舒缓");
   });
 
   test("keeps authored shot durations if declared total differs", async () => {
@@ -167,6 +226,7 @@ describe("storyboard analyze and plan APIs", () => {
     expect(receivedPlanningBrief).toContain("用户字幕：气氛终结者");
     expect(receivedPlanningBrief).toContain("用户台词（A）：怎么了？别破坏气氛。");
     expect(receivedPlanningBrief).toContain("画面内必须准确保留的文字：今日步数：328 步 / 未达标");
+    expect(receivedPlannerStyle).toBe("auto");
     expect(payload.data.shots.slice(1).every((shot, index) => shot.startState === payload.data.shots[index]?.endState)).toBe(true);
   });
 });

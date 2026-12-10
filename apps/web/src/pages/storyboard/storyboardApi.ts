@@ -1,3 +1,5 @@
+import { backendUnavailableMessage } from "../../lib/apiErrors";
+
 export type StoryboardShot = {
   id: string;
   title: string;
@@ -12,6 +14,9 @@ export type StoryboardShot = {
   modelDuration?: 5 | 10 | 15;
   durationSource?: "user" | "ai";
   subtitle?: string;
+  overlayText?: string;
+  audioCue?: string;
+  transition?: string;
   camera: string;
   narration: string;
   narrationRole?: string;
@@ -38,7 +43,7 @@ export type StoryBible = {
   visualRules: string;
 };
 
-export type StoryboardContinuityFields = Pick<StoryboardShot, "storyBeat" | "startState" | "action" | "endState" | "continuityNotes" | "screenText">;
+export type StoryboardContinuityFields = Pick<StoryboardShot, "storyBeat" | "startState" | "action" | "endState" | "continuityNotes" | "screenText" | "overlayText" | "audioCue" | "transition">;
 
 export function buildEffectiveStoryboardPrompt(shot: StoryboardContinuityFields, storyBible: StoryBible | undefined, basePrompt: string) {
   if (!storyBible) return basePrompt;
@@ -53,6 +58,8 @@ export function buildEffectiveStoryboardPrompt(shot: StoryboardContinuityFields,
     "镜头结束状态：" + (shot.endState || ""),
     shot.continuityNotes || "",
     shot.screenText ? "画面内必须准确显示的文字：" + shot.screenText.replace(/\n/g, " / ") : "",
+    shot.overlayText ? "请为后期叠加文案预留安全区域，不要在视频画面中生成这些文字：" + shot.overlayText.replace(/\n/g, " / ") : "",
+    shot.transition ? "剪辑转场交接点：" + shot.transition : "",
     "生成内容：" + basePrompt,
   ].filter(Boolean).join("。") + "。";
 }
@@ -77,6 +84,10 @@ export type StoryboardPlan = {
     characters: string;
     bgm: string;
     ambience: string;
+    voice?: string;
+    subtitleStyle?: string;
+    paceDetail?: string;
+    contentType?: "advertisement" | "narrative";
     visualInstructions: string[];
     explicitShotDurations: boolean;
   };
@@ -85,7 +96,7 @@ export type StoryboardPlan = {
 
 export type StoryboardAnalysis = {
   detected: NonNullable<StoryboardPlan["detected"]>;
-  explicitShots: Array<{ title: string; startTime: number; endTime: number; duration: number; scene: string; subtitle: string; screenText: string; narration: string; narrationRole: string; voiceType: "旁白" | "台词" | "" }>;
+  explicitShots: Array<{ title: string; startTime: number; endTime: number; duration: number; scene: string; subtitle: string; screenText: string; overlayText: string; narration: string; narrationRole: string; voiceType: "旁白" | "台词" | ""; audioCue: string; transition: string }>;
   audioPlan: NonNullable<StoryboardPlan["audioPlan"]>;
   storyBible: StoryBible;
 };
@@ -110,7 +121,7 @@ export function normalizeStoryboardContinuity(plan: StoryboardPlan, originalProm
     const endState = clean(shot.endState, action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态");
     const continuityFrom = index > 0 ? sourceShots[index - 1]?.id : undefined;
     const continuityNotes = index > 0 ? "必须从上一镜头结束状态直接开始：" + startState : "建立统一人物、场景和视觉基准";
-    const continuityContext = buildEffectiveStoryboardPrompt({ storyBeat, startState, action, endState, continuityNotes, screenText: shot.screenText }, storyBible, basePrompt);
+    const continuityContext = buildEffectiveStoryboardPrompt({ storyBeat, startState, action, endState, continuityNotes, screenText: shot.screenText, overlayText: shot.overlayText, audioCue: shot.audioCue, transition: shot.transition }, storyBible, basePrompt);
     previousEnd = endState;
     return { ...shot, script: clean(shot.script, storyBeat), videoPrompt: basePrompt, prompt: basePrompt, storyBeat, characters: shot.characters?.length ? shot.characters : [], location: clean(shot.location, storyBible.setting), startState, action, endState, continuityFrom, continuityNotes, effectiveVideoPrompt: continuityContext };
   });
@@ -133,7 +144,7 @@ export async function planStoryboard(input: {
       body: JSON.stringify(input),
     });
   } catch {
-    throw new Error("无法连接 XiaoF 后端，请确认一键启动窗口仍在运行。");
+    throw new Error(backendUnavailableMessage);
   }
   const payload = await response.json().catch(() => undefined) as
     | { data?: StoryboardPlan; message?: string }
@@ -151,7 +162,7 @@ export async function analyzeStoryboard(prompt: string) {
       body: JSON.stringify({ prompt }),
     });
   } catch {
-    throw new Error("无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。");
+    throw new Error(backendUnavailableMessage);
   }
   const payload = await response.json().catch(() => undefined) as { data?: StoryboardAnalysis; message?: string } | undefined;
   if (!response.ok || !payload?.data) throw new Error(payload?.message || "创作要求识别失败");

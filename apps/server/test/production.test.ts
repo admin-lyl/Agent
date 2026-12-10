@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/production";
@@ -26,23 +26,36 @@ describe("project production", () => {
         {
           type: "videoGeneration",
           data: {
-            label: "视频 2", shotId: "shot-2", shotNumber: 2, status: "done",
+            label: "视频 2", shotId: "shot-2", shotNumber: 1, status: "done",
             videoPrompt: "第二镜头的最新画布提示词", params: { ratio: "9:16", duration: 10, fps: 24 },
             url: "/api/model/output?filename=second.mp4&subfolder=H3-Video&type=output",
+            referenceImageUrl: "/uploads/second-locked.png", referenceImageName: "第二镜锁定参考.png",
+            referenceSourceType: "imageNode", referenceImageSourceNodeId: "image-second",
+            referenceImageSourceUrl: "/uploads/second-source.png", referenceImageLockedAt: 123,
           },
         },
         {
           type: "videoGeneration",
           data: {
-            label: "视频 1", shotId: "shot-1", shotNumber: 1, status: "idle",
-            videoPrompt: "第一镜头的最新画布提示词", params: { ratio: "9:16", duration: 5, fps: 24 },
+            label: "视频 1", shotId: "shot-1", shotNumber: 2, status: "idle",
+            videoPrompt: "第一镜头的最新画布提示词", effectiveVideoPrompt: "包含旧人物设定的缓存完整提示词",
+            storyBeat: "最新剧情推进", startState: "最新开始状态", action: "最新动作", endState: "最新结束状态",
+            overlayText: "后期标题", audioCue: "清脆提示音", transition: "闪白",
+            params: { ratio: "9:16", duration: 5, fps: 24 },
             targetDuration: 3,
             referenceImageUrl: "/uploads/character.png", referenceImageName: "角色定妆.png",
           },
         },
-        { type: "videoMerge", data: { label: "合并成片", status: "idle" } },
+        { type: "videoMerge", data: { label: "合并成片", status: "idle", shotOrder: ["shot-2", "shot-1"] } },
       ],
-      meta: { storyboard: { title: "测试分镜", ratio: "16:9", shots: [] } },
+      meta: { storyboard: {
+        title: "测试分镜", ratio: "16:9",
+        storyBible: { premise: "当前故事主线", characters: "当前人物设定", setting: "当前场景设定", visualRules: "当前视觉规则" },
+        shots: [
+          { id: "shot-1", title: "正式镜头 1", videoPrompt: "第一镜头的旧元数据提示词", effectiveVideoPrompt: "第一镜头的旧完整提示词", duration: 3, targetDuration: 3 },
+          { id: "shot-2", title: "正式镜头 2", videoPrompt: "第二镜头的旧元数据提示词", effectiveVideoPrompt: "第二镜头的旧完整提示词", duration: 10, targetDuration: 10 },
+        ],
+      } },
     }), "utf8");
 
     const manager = createProductionManager({
@@ -53,9 +66,18 @@ describe("project production", () => {
     const state = manager.create(project, canvas);
 
     expect(state.shots.map((shot) => shot.id)).toEqual(["shot-1", "shot-2"]);
-    expect(state.shots[0]?.input).toMatchObject({ prompt: "第一镜头的最新画布提示词", ratio: "9:16", duration: 5, fps: 24 });
+    expect(state.shots[0]?.input).toMatchObject({ ratio: "9:16", duration: 5, fps: 24 });
+    expect(state.shots[0]?.input.prompt).toContain("人物统一设定：当前人物设定");
+    expect(state.shots[0]?.input.prompt).toContain("本镜头动作：最新动作");
+    expect(state.shots[0]?.input.prompt).toContain("生成内容：第一镜头的最新画布提示词");
+    expect(state.shots[0]?.input.prompt).toContain("声音设计提示（后期音轨）：清脆提示音");
+    expect(state.shots[0]?.input.prompt).not.toContain("旧人物设定");
     expect(state.shots[0]?.targetDuration).toBe(3);
     expect(state.shots[0]).toMatchObject({ referenceImageUrl: "/uploads/character.png", referenceImageName: "角色定妆.png" });
+    expect(state.shots[1]).toMatchObject({
+      referenceImageUrl: "/uploads/second-locked.png", referenceSourceType: "imageNode",
+      referenceImageSourceNodeId: "image-second", referenceImageSourceUrl: "/uploads/second-source.png", referenceImageLockedAt: 123,
+    });
     expect(state.shots[1]).toMatchObject({ status: "done", file: { filename: "second.mp4", subfolder: "H3-Video" } });
     expect(state.progress).toBe(43);
     expect(manager.summary(project)).toMatchObject({ completedShots: 1, totalShots: 2, progress: 43 });
@@ -63,7 +85,23 @@ describe("project production", () => {
     const saved = JSON.parse(readFileSync(canvas.file, "utf8")) as { nodes: Array<{ type: string; data: Record<string, unknown> }> };
     const videoNodes = saved.nodes.filter((node) => node.type === "videoGeneration");
     expect(videoNodes.every((node) => node.data.productionManaged === true)).toBe(true);
-    expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ status: "idle", progress: 43 });
+    expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ status: "idle", progress: 43, shotOrder: ["shot-1", "shot-2"] });
+
+    state.shots[0]!.tailFrameUrl = "/api/projects/project-1/production/shots/shot-1/tail-frame?v=456";
+    state.shots[0]!.tailFrameCreatedAt = 456;
+    manager.syncCanvas(canvas, state);
+    const withCandidate = JSON.parse(readFileSync(canvas.file, "utf8")) as { nodes: Array<{ type: string; data: Record<string, unknown> }> };
+    const second = withCandidate.nodes.find((node) => node.data.shotId === "shot-2")?.data;
+    expect(second).toMatchObject({
+      referenceImageUrl: "/uploads/second-locked.png",
+      tailFrameCandidateUrl: "/api/projects/project-1/production/shots/shot-1/tail-frame?v=456",
+      tailFrameCandidateFromShotId: "shot-1",
+    });
+
+    const recovered = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined }).read(project);
+    expect(recovered?.shots[1]).toMatchObject({
+      referenceImageUrl: "/uploads/second-locked.png", referenceImageSourceNodeId: "image-second",
+    });
   });
 
   test("copies a single completed shot straight to the final MP4 without invoking FFmpeg", async () => {
@@ -168,6 +206,9 @@ describe("project production", () => {
         return id === canvas.id ? canvas : null;
       },
       touch: () => { throw new Error("database is locked"); },
+      extractTailFrame: async (_source, target) => {
+        writeFileSync(target, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]));
+      },
     });
     manager.create(project, canvas);
     busyCanvasLookup = true;
@@ -178,7 +219,13 @@ describe("project production", () => {
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
     }
 
-    expect(manager.read(project)).toMatchObject({ status: "done", shots: [{ status: "done", promptId: "test-job" }] });
+    expect(manager.read(project)).toMatchObject({
+      status: "done",
+      shots: [{ status: "done", promptId: "test-job", tailFrameUrl: expect.stringContaining("/shots/shot-1/tail-frame?v=") }],
+    });
+    expect(existsSync(manager.tailFrameFile(project, "shot-1"))).toBe(true);
+    const recovered = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined }).read(project);
+    expect(recovered?.shots[0]?.tailFrameUrl).toContain("/shots/shot-1/tail-frame?v=");
     expect(historyCalls).toBeGreaterThanOrEqual(2);
     expect(submitCalls).toBe(0);
   });

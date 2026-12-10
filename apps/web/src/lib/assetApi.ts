@@ -1,3 +1,5 @@
+import { backendUnavailableMessage } from "./apiErrors";
+
 /**
  * 全局素材库的客户端 API 与类型判断。
  * 与画布上传（/api/uploads，单次会话的临时文件）不同，素材库是跨项目复用的持久文件树。
@@ -74,7 +76,12 @@ export function formatAssetSize(size?: number) {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new Error(backendUnavailableMessage);
+  }
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
     | undefined;
@@ -117,7 +124,12 @@ export function removeAsset(path: string) {
 }
 
 export async function fetchAssetBlob(path: string) {
-  const response = await fetch(assetReadUrl(path));
+  let response: Response;
+  try {
+    response = await fetch(assetReadUrl(path));
+  } catch {
+    throw new Error(backendUnavailableMessage);
+  }
   if (!response.ok) throw new Error(`读取素材失败（HTTP ${response.status}）`);
   return response.blob();
 }
@@ -179,12 +191,18 @@ export async function uploadProjectBlob(
   signal?: AbortSignal,
 ) {
   const query = new URLSearchParams({ canvas: canvasId, node: nodeId, name });
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets?${query}`, {
-    method: "PUT",
-    headers: { "Content-Type": blob.type || "application/octet-stream" },
-    body: blob,
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets?${query}`, {
+      method: "PUT",
+      headers: { "Content-Type": blob.type || "application/octet-stream" },
+      body: blob,
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error(backendUnavailableMessage);
+  }
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: { path: string; url: string }; message: string }
     | undefined;

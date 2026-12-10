@@ -33,6 +33,58 @@ describe("structured storyboard brief", () => {
     expect(distributeShotDurations(17, 3)).toEqual([5.6, 5.6, 5.8]);
   });
 
+  test("extracts explicit copy placed inside square-bracketed CTA labels", () => {
+    const brief = parseStoryboardBrief([
+      "总时长：3秒",
+      "分镜\t时间\t画面描述\t字幕/文案\t音效/配音\t转场",
+      "1\t0:00–0:03\t产品落版\t【CTA：立即扫码】\t品牌音\t淡出",
+      "2\t0:03–0:06\t海报推近\t【主标题：限时开启】\t鼓点\t硬切",
+    ].join("\n"));
+
+    expect(brief.explicitShots.map((shot) => shot.overlayText)).toEqual(["立即扫码", "限时开启"]);
+  });
+
+  test("recognizes numbered poster-ad timeline with clock timecodes, copy, sound and transitions", () => {
+    const prompt = [
+      "总时长：15秒",
+      "画幅：9:16竖屏（海报/短视频通用，可改16:9）",
+      "节奏：快切+卡点，前3秒抓眼球，中段信息密集，结尾落版",
+      "",
+      "分镜\t时间\t画面描述（供视频生成）\t字幕/文案\t音效/配音\t转场",
+      "1\t0:00–0:03\t黑底中一束光打下，海报主视觉从模糊到清晰快速推近，主体居中，高对比色彩\t【主标题：一句话钩子】 例：这一次，不一样\t重低音“咚”+ 快速whoosh\t硬切/闪白",
+      "2\t0:03–0:06\t海报局部特写快速横移：产品/人物/关键元素依次划过，背景轻微动态粒子\t【核心卖点1】 例：全新升级\t卡点“咔”声×3\t滑动转场",
+      "3\t0:06–0:09\t海报全貌+动态文字浮层，关键信息高亮（价格/时间/地点/口号）\t【核心卖点2/行动信息】 例：限时开启\t节奏鼓点加强\t缩放转场",
+      "4\t0:09–0:12\t人物/产品使用场景短镜头（1–2个快切），与海报色调统一\t【信任背书/场景词】 例：就在此刻\t配音短句（可选）\t快切",
+      "5\t0:12–0:15\t海报完整落版居中，LOGO/二维码/CTA出现，背景光效收束\t【CTA】 例：立即扫码 / 点击了解\t收尾“叮”+ 品牌音\t淡出定格",
+      "",
+      "配音/字幕节奏建议",
+      "0–3s： 不配音，只靠音效+大字幕抓注意力",
+      "3–9s： 字幕逐条弹出，每条不超过6字，配音语速快而清晰",
+      "12–15s： CTA字幕停留至少2秒，配音念出行动指令",
+      "",
+      "示例配音全文（约5–6秒有效语音）：",
+      "“这一次，不一样。全新升级，限时开启。立即扫码，马上了解。”",
+      "",
+      "拍摄/生成提示：",
+      "- 竖屏9:16，动态海报广告",
+    ].join("\n");
+    const brief = parseStoryboardBrief(prompt);
+
+    expect(brief.settings).toMatchObject({
+      targetDuration: 15, shotCount: 5, ratio: "9:16", pace: "快节奏",
+      contentType: "advertisement", style: "动态海报广告",
+    });
+    expect(brief.explicitShots.map((shot) => shot.duration)).toEqual([3, 3, 3, 3, 3]);
+    expect(brief.explicitShots.map((shot) => shot.transition)).toEqual(["硬切/闪白", "滑动转场", "缩放转场", "快切", "淡出定格"]);
+    expect(brief.explicitShots[0]?.overlayText).toBe("这一次，不一样");
+    expect(brief.explicitShots[1]?.overlayText).toBe("全新升级");
+    expect(brief.explicitShots[4]?.overlayText).toBe("立即扫码 / 点击了解");
+    expect(brief.explicitShots[0]?.audioCue).toBe("重低音“咚”+ 快速whoosh");
+    expect(brief.settings.voice).toBe("这一次，不一样。全新升级，限时开启。立即扫码，马上了解。");
+    expect(brief.settings.subtitleStyle).toContain("CTA字幕停留至少2秒");
+    expect(brief.settings.ambience).toContain("品牌音");
+  });
+
   test("recognizes a pasted tab-separated screenplay with role-labelled narration", () => {
     const brief = parseStoryboardBrief([
       "视频主题：《海边散步的正确打开方式》",

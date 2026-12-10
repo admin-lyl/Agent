@@ -1,4 +1,20 @@
+import { backendUnavailableMessage } from "../../lib/apiErrors";
+
 export type WorkspaceInfo = { root: string; name: string; exists: boolean };
+export type ModelSettings = { baseUrl: string; defaultBaseUrl: string; configured: boolean };
+export type ModelHealth = {
+  configured: boolean;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  reachable: boolean;
+  h3Available: boolean;
+  ready: boolean;
+  error?: string;
+  missingNodes?: string[];
+  missingModels?: string[];
+  resourceWarning?: string;
+};
 
 export type WorkspaceEntry = { name: string; path: string; type: "directory" };
 
@@ -36,7 +52,26 @@ export type ProductionSummary = {
 export type ProductionState = ProductionSummary & {
   projectId: string;
   title: string;
-  shots: Array<{ id: string; number: number; title: string; status: "pending" | "running" | "done" | "failed"; url?: string; error?: string; visualContinuity?: "text" | "reference" | "tailFrame" }>;
+  shots: Array<{
+    id: string;
+    number: number;
+    title: string;
+    status: "pending" | "running" | "done" | "failed";
+    url?: string;
+    error?: string;
+    visualContinuity?: "text" | "reference" | "tailFrame";
+    referenceImageUrl?: string;
+    referenceImageName?: string;
+    referenceSourceType?: "imageNode" | "tailFrame" | "legacy";
+    referenceImageSourceNodeId?: string;
+    referenceImageSourceShotId?: string;
+    referenceImageSourceUrl?: string;
+    referenceImageSourceName?: string;
+    referenceImageLockedAt?: number;
+    tailFrameUrl?: string;
+    tailFrameCreatedAt?: number;
+    tailFrameError?: string;
+  }>;
   merge: { status: "pending" | "running" | "done" | "failed"; output?: string; error?: string };
 };
 
@@ -49,7 +84,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(url, init);
   } catch {
-    throw new Error("无法连接 XiaoF 后端，请确认一键启动窗口仍在运行。");
+    throw new Error(backendUnavailableMessage);
   }
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
@@ -66,6 +101,18 @@ const json = (body: unknown, method = "POST"): RequestInit => ({
 
 export function getWorkspace() {
   return request<WorkspaceInfo>("/api/workspace");
+}
+
+export function getModelSettings() {
+  return request<ModelSettings>("/api/settings/model");
+}
+
+export function saveModelSettings(baseUrl: string) {
+  return request<Pick<ModelSettings, "baseUrl" | "configured">>("/api/settings/model", json({ baseUrl }, "PUT"));
+}
+
+export function testModelConnection(baseUrl: string) {
+  return request<ModelHealth>("/api/settings/model/test", json({ baseUrl }));
 }
 
 export function setWorkspace(root: string) {

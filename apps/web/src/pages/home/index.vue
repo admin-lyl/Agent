@@ -19,9 +19,19 @@
         </nav>
       </div>
       <div class="sidebarBottom">
-        <span class="connectionDot" />
-        <span class="workspaceName" :title="workspace?.root">{{ workspace?.name || "本地工作区" }}</span>
-        <span class="versionLabel">H3</span>
+        <div class="workspaceStatus">
+          <span class="connectionDot" />
+          <span class="workspaceName" :title="workspace?.root">{{ workspace?.name || "本地工作区" }}</span>
+          <span class="versionLabel">H3</span>
+        </div>
+        <div ref="moreMenuRef" class="moreMenuContainer">
+          <div v-if="moreOpen" class="moreMenu" role="menu">
+            <button type="button" role="menuitem" @click="openSettings('text')"><IconSettings :size="15" />设置</button>
+          </div>
+          <button class="moreButton" type="button" :aria-expanded="moreOpen" @click.stop="moreOpen = !moreOpen">
+            <IconDots :size="16" />更多
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -201,7 +211,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconChevronDown, IconFolder, IconFolderOpen, IconPlus } from "@tabler/icons-vue";
+import { IconChevronDown, IconDevices, IconDots, IconFolder, IconFolderOpen, IconPlus, IconSettings } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
@@ -226,6 +236,7 @@ const emit = defineEmits<{
   create: [payload: { name: string; prompt: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
+  "open-settings": [category: "text" | "image" | "media"];
 }>();
 
 const section = ref<"studio" | "projects" | "assets">("studio");
@@ -241,6 +252,8 @@ const pickerMode = ref<"workspace" | "project">("workspace");
 const createVisible = ref(false);
 const createNameHint = ref("");
 const pickerRef = ref<InstanceType<typeof workspacePicker>>();
+const moreMenuRef = ref<HTMLElement>();
+const moreOpen = ref(false);
 const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已有项目" : "选择工作目录"));
 const sectionLabel = computed(() => ({ studio: "创作台", projects: "项目", assets: "素材库" })[section.value]);
 const activeProductions = computed(() => projects.value.filter((project) => project.production && !["done"].includes(project.production.status)));
@@ -250,6 +263,15 @@ let loadVersion = 0;
 
 function openProject(project: Project) {
   emit("open", project);
+}
+
+function openSettings(category: "text" | "image" | "media") {
+  moreOpen.value = false;
+  emit("open-settings", category);
+}
+
+function closeMoreMenuOnOutside(event: PointerEvent) {
+  if (!moreMenuRef.value?.contains(event.target as Node)) moreOpen.value = false;
 }
 
 function productionStatusLabel(status: ProductionSummary["status"]) {
@@ -429,10 +451,14 @@ async function remove(project: Project) {
 }
 
 onMounted(() => {
+  document.addEventListener("pointerdown", closeMoreMenuOnOutside);
   void load();
   refreshTimer.value = setInterval(() => { if (section.value !== "assets") void load(true); }, 4_000);
 });
-onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value); });
+onBeforeUnmount(() => {
+  if (refreshTimer.value) clearInterval(refreshTimer.value);
+  document.removeEventListener("pointerdown", closeMoreMenuOnOutside);
+});
 </script>
 
 <style scoped>
@@ -468,10 +494,19 @@ onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value
 .navGlyph { width: 19px; color: #aab3ac; font-size: 17px; text-align: center; }
 .navItem.active .navGlyph { color: var(--accent); }
 .navCount { margin-left: auto; color: #7e8880; font-size: 11px; }
-.sidebarBottom { display: flex; align-items: center; gap: 9px; padding: 13px 10px 3px; color: #89928c; font-size: 11px; }
+.sidebarBottom { display: grid; gap: 9px; padding: 13px 0 0; color: #89928c; font-size: 11px; }
+.workspaceStatus { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 0 10px 4px; }
 .connectionDot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #8dd85a; box-shadow: 0 0 10px #8dd85a55; }
 .workspaceName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .versionLabel { margin-left: auto; color: #687169; font-size: 10px; letter-spacing: 1px; }
+.moreMenuContainer { position: relative; }
+.moreButton { display: flex; width: 100%; height: 42px; align-items: center; gap: 10px; padding: 0 11px; border: 0; border-radius: 7px; background: #252a26; color: #d9dfd9; font-size: 12px; text-align: left; cursor: pointer; }
+.moreButton:hover, .moreButton[aria-expanded="true"] { background: #2c322d; color: #fff; }
+.moreButton :deep(svg) { color: #98a29a; }
+.moreMenu { position: absolute; z-index: 20; right: 0; bottom: calc(100% + 8px); left: 0; display: grid; gap: 3px; padding: 7px; border: 1px solid #3a403c; border-radius: 9px; background: #202321; box-shadow: 0 12px 32px #0008; }
+.moreMenu button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 9px; border: 0; border-radius: 5px; background: transparent; color: #d9dfd9; font-size: 12px; text-align: left; cursor: pointer; }
+.moreMenu button:hover { background: #2d332f; color: var(--accent); }
+.moreMenu button :deep(svg) { color: #9aa49b; }
 
 .homeMain { display: flex; min-width: 0; flex-direction: column; overflow: auto; background: radial-gradient(ellipse at 63% 10%, #242b2540 0, transparent 43%), #181b19; }
 .homeTopbar { position: sticky; top: 0; z-index: 2; display: flex; min-height: 58px; flex: 0 0 58px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 34px; border-bottom: 1px solid #2b302c; background: #181b19cc; backdrop-filter: blur(10px); color: #98a29b; font-size: 12px; }
@@ -593,6 +628,10 @@ onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value
   .brandText, .navCount, .versionLabel, .workspaceName { display: none; }
   .mainNav { width: 100%; }
   .navItem { justify-content: center; padding: 0; }
+  .workspaceStatus { justify-content: center; padding: 0 0 4px; }
+  .moreButton { justify-content: center; gap: 0; padding: 0; font-size: 0; }
+  .moreButton :deep(svg) { width: 18px; height: 18px; }
+  .moreMenu { right: auto; left: 52px; bottom: 0; width: 150px; }
   .homeTopbar { height: auto; min-height: 49px; flex-basis: 49px; padding: 8px 18px; }
   .localBadge { display: none; }
   .workspaceChip { max-width: 130px; }

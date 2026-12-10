@@ -23,6 +23,7 @@ import {
   canvasFilePath,
   directoryExists,
   emptyCanvas,
+  getSetting,
   getWorkspaceRoot,
   listDirectory,
   makeDirectory,
@@ -71,7 +72,7 @@ const videoInputSchema = z.object({
   fps: z.literal(24).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
   firstFrame: z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().min(1).max(255).optional() }).optional(),
-  continuity: z.object({ storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(), storyBeat: z.string().optional(), startState: z.string().optional(), action: z.string().optional(), endState: z.string().optional(), continuityNotes: z.string().optional() }).optional(),
+  continuity: z.object({ storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(), storyBeat: z.string().optional(), startState: z.string().optional(), action: z.string().optional(), endState: z.string().optional(), continuityNotes: z.string().optional(), screenText: z.string().optional(), overlayText: z.string().optional(), audioCue: z.string().optional(), transition: z.string().optional() }).optional(),
 });
 
 const storyboardPlanSchema = z.object({
@@ -101,6 +102,10 @@ const confirmedStoryboardSchema = z.object({
     characters: z.string(),
     bgm: z.string(),
     ambience: z.string(),
+    voice: z.string().optional(),
+    subtitleStyle: z.string().optional(),
+    paceDetail: z.string().optional(),
+    contentType: z.enum(["advertisement", "narrative"]).optional(),
     visualInstructions: z.array(z.string()),
     explicitShotDurations: z.boolean(),
   }).optional(),
@@ -135,6 +140,9 @@ const confirmedStoryboardSchema = z.object({
     effectiveVideoPrompt: z.string().optional(),
     subtitle: z.string().optional(),
     screenText: z.string().optional(),
+    overlayText: z.string().optional(),
+    audioCue: z.string().optional(),
+    transition: z.string().optional(),
     targetDuration: z.number().positive().optional(),
     modelDuration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
     durationSource: z.enum(["user", "ai"]).optional(),
@@ -165,6 +173,9 @@ type StoryboardShot = {
   effectiveVideoPrompt?: string;
   subtitle?: string;
   screenText?: string;
+  overlayText?: string;
+  audioCue?: string;
+  transition?: string;
   targetDuration?: number;
   modelDuration?: number;
   durationSource?: "user" | "ai";
@@ -177,15 +188,41 @@ function parseRequestedDuration(text: string) {
   return seconds ? Math.max(5, Math.min(120, Math.round(Number(seconds[1])))) : undefined;
 }
 
-function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> | NonNullable<Awaited<ReturnType<typeof requestH3Storyboard>>>, originalPrompt: string) {
-  const brief = parseStoryboardBrief(originalPrompt);
+const H3_STORYBOARD_STYLE_IDS = new Set([
+  "auto", "courseware", "whiteboard", "blackboard", "infographic", "technical", "cinematic", "documentary",
+  "commercial", "product", "architectural", "food", "vintage", "animation", "cartoon", "anime", "illustration",
+  "storybook", "ink", "clay", "pixel", "lowpoly", "scifi", "fantasy", "cyberpunk", "minimal", "custom",
+]);
+
+function normalizeH3StoryboardStyle(style?: string) {
+  if (!style) return "auto";
+  if (H3_STORYBOARD_STYLE_IDS.has(style)) return style;
+  const hints: Array<[RegExp, string]> = [
+    [/赛博|霓虹/, "cyberpunk"], [/科幻|未来科技/, "scifi"], [/奇幻|梦境/, "fantasy"], [/绘本|水彩/, "storybook"],
+    [/水墨|国风/, "ink"], [/白板/, "whiteboard"], [/黑板|板书/, "blackboard"], [/教学|课件/, "courseware"],
+    [/信息图|扁平/, "infographic"], [/剖面|结构演示|技术演示/, "technical"], [/产品|棚拍|微距/, "product"],
+    [/建筑|空间可视化/, "architectural"], [/美食|烹饪/, "food"], [/复古|胶片/, "vintage"], [/日系动画|动漫/, "anime"],
+    [/卡通/, "cartoon"], [/动画|定格/, "animation"], [/插画/, "illustration"], [/像素/, "pixel"], [/低多边形/, "lowpoly"],
+    [/广告|商业/, "commercial"], [/纪实|纪录|生活随拍/, "documentary"], [/电影|写实/, "cinematic"],
+  ];
+  return hints.find(([pattern]) => pattern.test(style))?.[1] ?? "auto";
+}
+
+function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> | NonNullable<Awaited<ReturnType<typeof requestH3Storyboard>>>, originalPrompt: string, brief = parseStoryboardBrief(originalPrompt)) {
+  const advertisement = brief.settings.contentType === "advertisement";
   const storyBible = {
     premise: brief.settings.title || originalPrompt,
-    characters: brief.settings.characters
+    characters: advertisement
+      ? "保持产品主体、海报主视觉、LOGO、品牌标识和关键元素造型一致；没有明确人物时不要虚构固定角色"
+      : brief.settings.characters
       ? brief.settings.characters + "；所有镜头中人物身份、外貌、发型与服装保持一致"
       : "所有镜头中人物身份、外貌、发型与服装保持一致",
-    setting: "所有镜头中地点、时间、天气、陈设与光线保持一致",
-    visualRules: [plan.style, brief.settings.pace, brief.settings.ratio, ...brief.settings.visualInstructions, "统一色彩、光线、画幅和镜头语言；无字幕、无水印"].filter(Boolean).join("；"),
+    setting: advertisement
+      ? "允许主视觉、局部特写、信息版式和使用场景切换；品牌色、产品比例、材质、光效和设计语言保持一致"
+      : "所有镜头中地点、时间、天气、陈设与光线保持一致",
+    visualRules: [plan.style, brief.settings.paceDetail, brief.settings.ratio, ...brief.settings.visualInstructions,
+      advertisement ? "按快切和卡点建立剪辑交接点；标题、卖点、价格、LOGO 和 CTA 由后期叠加，画面预留安全区，不直接生成这些文字" : "统一色彩、光线、画幅和镜头语言；无字幕、无水印",
+    ].filter(Boolean).join("；"),
   };
   let previousEnd = "";
   const sourceShots = plan.shots.map((shot) => ({ ...shot }));
@@ -195,10 +232,10 @@ function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> 
     // 后续镜头必须从上一镜头的真实结束状态开始，避免 Qwen 的占位文本破坏连续性。
     const startState = index === 0 ? current.startState || "故事开始：" + storyBeat : previousEnd;
     const action = current.action || storyBeat;
-    const endState = current.endState || action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态";
+    const endState = current.endState || action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态" + (current.transition ? `；已建立“${current.transition}”剪辑交接点` : "");
     const continuityFrom = index ? sourceShots[index - 1]?.id : undefined;
     const continuityNotes = index ? "必须从上一镜头结束状态直接开始：" + startState : "建立统一人物、场景和视觉基准";
-    const effectiveVideoPrompt = ["故事主线：" + storyBible.premise, "人物统一设定：" + storyBible.characters, "场景统一设定：" + storyBible.setting, "视觉统一规则：" + storyBible.visualRules, "本镜头剧情推进：" + storyBeat, "镜头开始状态：" + startState, "本镜头动作：" + action, "镜头结束状态：" + endState, continuityNotes, current.screenText ? "画面内必须准确显示的文字：" + current.screenText.replace(/\n/g, " / ") : "", "生成内容：" + (current.videoPrompt || current.prompt)].filter(Boolean).join("。") + "。";
+    const effectiveVideoPrompt = ["故事主线：" + storyBible.premise, "人物统一设定：" + storyBible.characters, "场景统一设定：" + storyBible.setting, "视觉统一规则：" + storyBible.visualRules, "本镜头剧情推进：" + storyBeat, "镜头开始状态：" + startState, "本镜头动作：" + action, "镜头结束状态：" + endState, continuityNotes, current.screenText ? "画面内必须准确显示的文字：" + current.screenText.replace(/\n/g, " / ") : "", current.overlayText ? "为后期叠加文案预留清晰安全区，不要直接生成文案文字" : "", current.transition ? "镜头结尾为后期“" + current.transition + "”预留清晰剪辑点" : "", "生成内容：" + (current.videoPrompt || current.prompt)].filter(Boolean).join("。") + "。";
     previousEnd = endState;
     return { ...shot, storyBeat, characters: [], location: storyBible.setting, startState, action, endState, continuityFrom, continuityNotes, effectiveVideoPrompt };
   });
@@ -241,6 +278,10 @@ function heuristicStoryboard(input: z.infer<typeof storyboardPlanSchema>) {
       narration: authored?.narration || "",
       narrationRole: authored?.narrationRole || "",
       subtitle: authored?.subtitle || "",
+      screenText: authored?.screenText || "",
+      overlayText: authored?.overlayText || "",
+      audioCue: authored?.audioCue || "",
+      transition: authored?.transition || "",
     };
   });
   return {
@@ -278,7 +319,7 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
       response = await fetch(`${baseUrl}/api/storyboard?key=${encodeURIComponent(key)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ brief: planningBrief, durationSeconds: input.duration, segments: input.shots, ratio: input.ratio, style: input.style, pace: input.pace }),
+        body: JSON.stringify({ brief: planningBrief, durationSeconds: input.duration, segments: input.shots, ratio: input.ratio, style: normalizeH3StoryboardStyle(input.style), pace: input.pace }),
         signal: controller.signal,
       });
       if (response.status !== 401) break;
@@ -311,6 +352,9 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
         camera: typeof shot.camera === "string" ? shot.camera : "中景",
         narration: typeof shot.narration === "string" ? shot.narration : "",
         narrationRole: typeof shot.narrationRole === "string" ? shot.narrationRole : "",
+        overlayText: typeof shot.overlayText === "string" ? shot.overlayText : "",
+        audioCue: typeof shot.audioCue === "string" ? shot.audioCue : "",
+        transition: typeof shot.transition === "string" ? shot.transition : "",
         storyBeat: typeof shot.storyBeat === "string" ? shot.storyBeat : script,
         characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [],
         location: typeof shot.location === "string" ? shot.location : "",
@@ -379,6 +423,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
   const deleteProjectCanvases = database.query("DELETE FROM canvases WHERE projectId = ?");
 
   const workspaceRoot = () => getWorkspaceRoot(database, options.dataDirectory);
+  const defaultH3BaseUrl = () => (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/+$/, "");
+  const h3BaseUrl = () => (getSetting(database, "h3BaseUrl") || defaultH3BaseUrl()).replace(/\/+$/, "");
+  const h3Client = () => createH3Client({ baseUrl: h3BaseUrl() });
   let production: ReturnType<typeof createProductionManager>;
 
   function createCanvasRecord(project: ProjectRow, name: string): CanvasRow {
@@ -501,7 +548,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const input = { ...video, prompt: composeVideoPrompt(video) };
     if (!reference) return input;
     const image = await resolveVideoReference(reference, projectId);
-    return { ...input, firstFrame: await createH3Client().uploadImage(image.content, image.name) };
+    return { ...input, firstFrame: await h3Client().uploadImage(image.content, image.name) };
   }
 
   production = createProductionManager({
@@ -509,6 +556,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     findCanvas: (id) => findCanvas.get(id) ?? null,
     touch: (projectId, canvasId, now) => { touchProject.run(now, projectId); touchCanvas.run(now, canvasId); },
     readReference: async (project, url, name) => resolveVideoReference({ url, name }, project.id),
+    createClient: h3Client,
   });
   // Restarting the API resumes saved jobs using their existing ComfyUI task IDs.
   queueMicrotask(() => {
@@ -521,6 +569,47 @@ export function createApp(database: Database, options: { dataDirectory: string }
 
   app.use(express.json({ limit: "64mb" }));
   app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", immutable: true, fallthrough: false }));
+
+  app.get("/api/settings/model", (_req, res) => {
+    res.json({
+      code: 200,
+      data: { baseUrl: h3BaseUrl(), defaultBaseUrl: defaultH3BaseUrl(), configured: Boolean(getSetting(database, "h3BaseUrl")) },
+      message: "成功",
+    });
+  });
+
+  app.put("/api/settings/model", (req, res) => {
+    const { baseUrl } = z.object({
+      baseUrl: z.string().trim().max(2048).refine((value) => {
+        if (!value) return true;
+        try {
+          const url = new URL(value);
+          return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname;
+        } catch {
+          return false;
+        }
+      }, "请输入有效的 HTTP 或 HTTPS 服务地址"),
+    }).parse(req.body);
+    const normalized = baseUrl.replace(/\/+$/, "");
+    setSetting(database, "h3BaseUrl", normalized);
+    res.json({ code: 200, data: { baseUrl: normalized || defaultH3BaseUrl(), configured: Boolean(normalized) }, message: "已保存" });
+  });
+
+  app.post("/api/settings/model/test", async (req, res, next) => {
+    try {
+      const { baseUrl } = z.object({ baseUrl: z.string().trim().min(1).max(2048).refine((value) => {
+        try {
+          const url = new URL(value);
+          return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname;
+        } catch {
+          return false;
+        }
+      }, "请输入有效的 HTTP 或 HTTPS 服务地址") }).parse(req.body);
+      res.json({ code: 200, data: await createH3Client({ baseUrl: baseUrl.replace(/\/+$/, "") }).health(), message: "测试完成" });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // ---------- 工作目录 ----------
   app.get("/api/workspace", (_req, res) => {
@@ -602,15 +691,11 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const canvas = createCanvasRecord(project, "画布 1");
     if (storyboard) {
       const nodes: Array<Record<string, unknown>> = [];
-      const edges: Array<Record<string, unknown>> = [];
-      let previousScriptId: string | undefined;
-      const videoIds: string[] = [];
       storyboard.shots.forEach((shot, index) => {
-        const x = 100;
-        const y = 90 + index * 430;
+        const x = 80;
+        const y = 80 + index * 492;
         const scriptId = randomUUID();
         const videoId = randomUUID();
-        videoIds.push(videoId);
         nodes.push({
           id: scriptId, type: "storyboardShot", position: { x, y }, style: { width: "260px" },
           data: {
@@ -620,12 +705,15 @@ export function createApp(database: Database, options: { dataDirectory: string }
               `成片时长：${shot.targetDuration || shot.duration} 秒`,
               `运镜：${shot.camera}`,
               shot.subtitle ? `字幕：${shot.subtitle}` : "",
+              shot.overlayText ? `后期叠加文案：${shot.overlayText}` : "",
               shot.narration ? `${shot.voiceType || "旁白"}${shot.narrationRole ? `（${shot.narrationRole}）` : ""}：${shot.narration}` : "",
+              shot.audioCue ? `音效 / 配音提示：${shot.audioCue}` : "",
+              shot.transition ? `转场：${shot.transition}` : "",
               shot.screenText ? `画面内文字：${shot.screenText}` : "",
             ].filter(Boolean).join("\n\n"),
             storyboardId: storyboard.id, shotId: shot.id, shotNumber: index + 1,
             script: shot.script, videoPrompt: shot.videoPrompt, sourcePrompt: originalPrompt || "",
-            camera: shot.camera, narration: shot.narration, narrationRole: shot.narrationRole, voiceType: shot.voiceType, subtitle: shot.subtitle, screenText: shot.screenText, duration: shot.targetDuration || shot.duration,
+            camera: shot.camera, narration: shot.narration, narrationRole: shot.narrationRole, voiceType: shot.voiceType, subtitle: shot.subtitle, screenText: shot.screenText, overlayText: shot.overlayText, audioCue: shot.audioCue, transition: shot.transition, duration: shot.targetDuration || shot.duration,
             targetDuration: shot.targetDuration || shot.duration, modelDuration: shot.modelDuration || modelDurationFor(shot.duration),
             durationSource: shot.durationSource || "ai",
             storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
@@ -651,21 +739,27 @@ export function createApp(database: Database, options: { dataDirectory: string }
             startTime: shot.startTime, endTime: shot.endTime,
             subtitle: shot.subtitle,
             screenText: shot.screenText,
+            overlayText: shot.overlayText,
+            audioCue: shot.audioCue,
+            transition: shot.transition,
             narration: shot.narration,
             narrationRole: shot.narrationRole,
             voiceType: shot.voiceType,
             params: { ratio: storyboard.ratio, duration: shot.modelDuration || modelDurationFor(shot.duration), fps: 24 },
           },
         });
-        edges.push({ id: randomUUID(), source: scriptId, target: videoId, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
-        if (previousScriptId) edges.push({ id: randomUUID(), source: previousScriptId, target: scriptId, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
-        previousScriptId = scriptId;
       });
       const mergeId = randomUUID();
-      nodes.push({ id: mergeId, type: "videoMerge", position: { x: 410, y: 90 + storyboard.shots.length * 430 }, style: { width: "320px" }, data: { label: storyboard.shots.length === 1 ? "成片输出" : "合并成片", status: "idle", projectId: project.id, canvasId: canvas.id, totalShots: storyboard.shots.length } });
-      for (const videoId of videoIds) edges.push({ id: randomUUID(), source: videoId, target: mergeId, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
+      nodes.push({
+        id: mergeId, type: "videoMerge", position: { x: 830, y: 80 + storyboard.shots.length * 492 }, style: { width: "320px" },
+        data: {
+          label: storyboard.shots.length === 1 ? "成片输出" : "合并成片", status: "idle",
+          projectId: project.id, canvasId: canvas.id, totalShots: storyboard.shots.length,
+          shotOrder: storyboard.shots.map((shot) => shot.id), audioPlan: storyboard.audioPlan,
+        },
+      });
       writeCanvasDocument(canvas.file, {
-        toonflowCanvas: true, version: 2, nodes, edges,
+        toonflowCanvas: true, version: 2, nodes, edges: [],
         viewport: { x: 0, y: 0, zoom: 1 },
         meta: { name: canvas.name, sourcePrompt: originalPrompt || "", storyboard: { ...storyboard, originalPrompt: originalPrompt || "" } },
       });
@@ -720,6 +814,17 @@ export function createApp(database: Database, options: { dataDirectory: string }
     if (!project || !existsSync(production.outputFile(project))) return res.status(404).json({ message: "成片尚未生成" });
     if (req.query.download === "true") res.attachment(`${project.name}.mp4`);
     res.sendFile(resolve(production.outputFile(project)));
+  });
+
+  app.get("/api/projects/:id/production/shots/:shotId/tail-frame", (req, res) => {
+    const project = requireProject(req.params.id);
+    if (!project) return res.status(404).json({ message: "项目不存在" });
+    const shot = production.read(project)?.shots.find((item) => item.id === req.params.shotId);
+    if (!shot?.tailFrameUrl) return res.status(404).json({ message: "该镜头尚无尾帧候选" });
+    const file = resolve(production.tailFrameFile(project, shot.id));
+    if (!existsSync(file)) return res.status(404).json({ message: "尾帧文件不存在" });
+    res.set({ "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" });
+    res.type("png").sendFile(file);
   });
 
   app.post("/api/projects/open", (req, res) => {
@@ -996,6 +1101,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     try {
       const { prompt } = z.object({ prompt: z.string().trim().min(1).max(12_000) }).parse(req.body);
       const brief = parseStoryboardBrief(prompt);
+      const advertisement = brief.settings.contentType === "advertisement";
       res.json({
         code: 200,
         data: {
@@ -1004,16 +1110,22 @@ export function createApp(database: Database, options: { dataDirectory: string }
           audioPlan: {
             bgm: brief.settings.bgm,
             ambience: brief.settings.ambience,
-            voice: brief.explicitShots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : "",
-            subtitleStyle: "底部居中白字，轻微阴影，保持画面风格",
+            voice: brief.settings.voice || (brief.explicitShots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : ""),
+            subtitleStyle: brief.settings.subtitleStyle,
           },
           storyBible: {
             premise: brief.settings.title,
-            characters: brief.settings.characters
+            characters: advertisement
+              ? "保持产品主体、海报主视觉、LOGO、品牌标识和关键元素造型一致；没有明确人物时不要虚构固定角色"
+              : brief.settings.characters
               ? brief.settings.characters + "；所有镜头保持人物身份、外貌、发型和服装一致"
               : "沿用原始创意中的人物设定，所有镜头保持身份、外貌、发型和服装一致",
-            setting: "沿用原始创意中的地点、时间、天气、陈设和光线，所有镜头保持一致",
-            visualRules: [brief.settings.style, brief.settings.pace, brief.settings.ratio, ...brief.settings.visualInstructions, "统一色彩、光线、画幅和镜头语言；画面内不生成字幕和水印"].filter(Boolean).join("；"),
+            setting: advertisement
+              ? "允许主视觉、局部特写、信息版式和使用场景切换；品牌色、产品比例、材质、光效和设计语言保持一致"
+              : "沿用原始创意中的地点、时间、天气、陈设和光线，所有镜头保持一致",
+            visualRules: [brief.settings.style, brief.settings.paceDetail, brief.settings.ratio, ...brief.settings.visualInstructions,
+              advertisement ? "快切卡点；标题、卖点、价格、LOGO 和 CTA 由后期叠加，画面预留安全区，不直接生成这些文字" : "统一色彩、光线、画幅和镜头语言；画面内不生成字幕和水印",
+            ].filter(Boolean).join("；"),
           },
         },
         message: brief.explicitShots.length ? "已识别创作要求和分镜时间表" : "已识别创作要求",
@@ -1040,7 +1152,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           const camera = shot.camera || ["全景建立环境，缓慢推近", "中景跟随主体动作", "近景捕捉关键细节", "特写收束情绪"][index % 4]!;
           const qwenKeptAuthoredScene = Boolean(generatedPrompt && generatedPrompt.includes(authored.scene));
           const startState = qwenKeptAuthoredScene && shot.startState ? shot.startState : (index === 0 ? "故事开始：" + authored.scene : "承接上一镜头结束状态");
-          const endState = qwenKeptAuthoredScene && shot.endState ? shot.endState : authored.scene + "完成，人物、道具和空间关系保持可供下一镜头承接的状态";
+          const endState = qwenKeptAuthoredScene && shot.endState ? shot.endState : authored.scene + "完成，主体、道具、构图和光效保持可供下一镜头承接的状态" + (authored.transition ? `；已建立“${authored.transition}”剪辑交接点` : "");
           const enrichment = qwenKeptAuthoredScene
             ? generatedPrompt
             : [
@@ -1051,7 +1163,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
               brief.settings.style + "，" + brief.settings.pace + "，" + brief.settings.ratio,
             ].filter(Boolean).join("；");
           const requiredScreenText = authored.screenText ? "。画面内必须准确显示的道具文字：" + authored.screenText.replace(/\n/g, " / ") : "";
-          const enrichedPrompt = "用户明确画面（最高优先级，必须保留，不得替换或改变事件）：" + authored.scene + requiredScreenText + "。AI 补充（仅补充运镜、表演细节与连续性）：" + enrichment + "。除上述必要道具文字外，不生成额外字幕和水印。";
+          const overlaySafety = authored.overlayText ? "。为后期叠加文案预留清晰安全区，但不要直接生成这些文字：" + authored.overlayText.replace(/\n/g, " / ") : "";
+          const editPoint = authored.transition ? "。镜头结尾为后期“" + authored.transition + "”提供清晰剪辑点" : "";
+          const enrichedPrompt = "用户明确画面（最高优先级，必须保留，不得替换或改变事件）：" + authored.scene + requiredScreenText + overlaySafety + editPoint + "。AI 补充（仅补充运镜、表演细节与连续性）：" + enrichment + "。除上述必要道具文字外，不生成额外字幕和水印。";
           return {
             ...shot,
             script: authored.scene,
@@ -1073,6 +1187,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
             endTime: authored.endTime,
             subtitle: authored.subtitle,
             screenText: authored.screenText,
+            overlayText: authored.overlayText,
+            audioCue: authored.audioCue,
+            transition: authored.transition,
           };
         });
       } else {
@@ -1088,7 +1205,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           durationSource: "ai" as const,
         }));
       }
-      const continuous = applyStoryboardContinuity(base, input.prompt);
+      const continuous = applyStoryboardContinuity(base, input.prompt, brief);
       res.json({
         code: 200,
         data: {
@@ -1101,8 +1218,8 @@ export function createApp(database: Database, options: { dataDirectory: string }
           audioPlan: {
             bgm: brief.settings.bgm,
             ambience: brief.settings.ambience,
-            voice: continuous.shots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : "",
-            subtitleStyle: "底部居中白字，轻微阴影，保持电影感",
+            voice: brief.settings.voice || (continuous.shots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : ""),
+            subtitleStyle: brief.settings.subtitleStyle,
           },
         },
         message: planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
@@ -1126,7 +1243,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     try {
       const parsed = videoInputSchema.parse(req.body);
       const input = await prepareVideoInput(parsed);
-      const result = await createH3Client().submitVideo(input);
+      const result = await h3Client().submitVideo(input);
       res.status(202).json({ code: 202, data: { ...result, status: "pending" }, message: "任务已提交" });
     } catch (error) {
       next(error);
@@ -1136,7 +1253,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.get("/api/model/video/status/:promptId", async (req, res, next) => {
     try {
       const promptId = z.string().trim().min(1).max(128).parse(req.params.promptId);
-      const state = await createH3Client().videoStatus(promptId);
+      const state = await h3Client().videoStatus(promptId);
       res.json({ code: 200, data: videoResult(state), message: "成功" });
     } catch (error) {
       next(error);
@@ -1147,7 +1264,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     try {
       const parsed = videoInputSchema.parse(req.body);
       const input = await prepareVideoInput(parsed);
-      const state = await createH3Client().recoverVideo(input);
+      const state = await h3Client().recoverVideo(input);
       if (!state) return res.status(404).json({ code: 404, data: null, message: "没有找到匹配的 H3 任务" });
       res.json({ code: 200, data: videoResult(state), message: "已找回任务" });
     } catch (error) {
@@ -1158,7 +1275,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.get("/api/model/output", async (req, res, next) => {
     try {
       const file = z.object({ filename: z.string().min(1), subfolder: z.string().optional(), type: z.string().optional() }).parse(req.query);
-      const output = await createH3Client().output(file, req.headers.range);
+      const output = await h3Client().output(file, req.headers.range);
       res.status(output.status);
       for (const header of ["content-type", "content-length", "accept-ranges", "content-range"]) {
         const value = output.headers.get(header);
@@ -1193,7 +1310,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
 
   app.get("/api/model/health", async (_req, res, next) => {
     try {
-      res.json({ code: 200, data: await createH3Client().health(), message: "成功" });
+      res.json({ code: 200, data: await h3Client().health(), message: "成功" });
     } catch (error) {
       next(error);
     }

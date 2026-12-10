@@ -47,6 +47,9 @@ export type H3NodeData = {
   durationSource?: "user" | "ai";
   subtitle?: string;
   screenText?: string;
+  overlayText?: string;
+  audioCue?: string;
+  transition?: string;
   shotNumber?: number;
   storyBeat?: string;
   startState?: string;
@@ -61,10 +64,31 @@ export type H3NodeData = {
   projectId?: string;
   canvasId?: string;
   totalShots?: number;
+  /** 成片镜头的稳定顺序；不再用多条视频连线推断。 */
+  shotOrder?: string[];
+  audioPlan?: { bgm: string; ambience: string; voice: string; subtitleStyle: string };
   progress?: number;
   productionManaged?: boolean;
   referenceImageUrl?: string;
   referenceImageName?: string;
+  /** 不可变首帧快照的来源；快照本身仍由 referenceImageUrl 提交给模型。 */
+  referenceSourceType?: "imageNode" | "tailFrame" | "legacy";
+  referenceImageSourceNodeId?: string;
+  referenceImageSourceShotId?: string;
+  referenceImageSourceUrl?: string;
+  referenceImageSourceName?: string;
+  referenceImageLockedAt?: number;
+  referenceLockPending?: boolean;
+  /** 当前镜头输出视频提取出的尾帧，供后一镜作为候选。 */
+  tailFrameUrl?: string;
+  tailFrameCreatedAt?: number;
+  tailFrameError?: string;
+  tailFrameCandidateUrl?: string;
+  tailFrameCandidateName?: string;
+  tailFrameCandidateFromShotId?: string;
+  tailFrameCandidateFromShotNumber?: number;
+  tailFrameCandidateCreatedAt?: number;
+  tailFrameCandidateError?: string;
 };
 
 export type PortSpec = { id: string; label: string; dataType: DataType };
@@ -88,7 +112,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
     description: "单镜头直接输出，多镜头按分镜顺序合并",
     category: "生成",
     icon: markRaw(IconMovie),
-    inputs: [{ id: "videos", label: "镜头视频", dataType: "video" }],
+    inputs: [],
     outputs: [{ id: "video", label: "成片视频", dataType: "video" }],
     defaults: () => ({ label: "成片输出", status: "idle" }),
     width: 320,
@@ -112,7 +136,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
     description: "已确认的镜头脚本",
     category: "素材",
     icon: markRaw(IconTextSize),
-    inputs: [{ id: "continuity", label: "上一镜头", dataType: "text" }],
+    inputs: [],
     outputs: [{ id: "text", label: "镜头脚本", dataType: "text" }],
     defaults: () => ({ label: "分镜脚本", status: "idle", script: "", camera: "", narration: "", duration: 5 }),
     width: 260,
@@ -166,13 +190,10 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
   },
   videoGeneration: {
     label: "视频生成",
-    description: "把画面和提示词生成视频",
+    description: "用节点内提示词和可选首帧生成视频",
     category: "生成",
     icon: markRaw(IconMovie),
-    inputs: [
-      { id: "prompt", label: "提示词", dataType: "text" },
-      { id: "image", label: "首帧图", dataType: "image" },
-    ],
+    inputs: [{ id: "image", label: "首帧图", dataType: "image" }],
     outputs: [{ id: "video", label: "视频", dataType: "video" }],
     defaults: () => ({
       label: "视频生成",

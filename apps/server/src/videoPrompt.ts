@@ -5,6 +5,10 @@ export type VideoContinuity = {
   action?: string;
   endState?: string;
   continuityNotes?: string;
+  screenText?: string;
+  overlayText?: string;
+  audioCue?: string;
+  transition?: string;
 };
 
 export function composeVideoPrompt(input: { prompt: string; continuity?: VideoContinuity }) {
@@ -21,6 +25,10 @@ export function composeVideoPrompt(input: { prompt: string; continuity?: VideoCo
     continuity.action ? "本镜头动作：" + continuity.action : "",
     continuity.endState ? "镜头结束状态：" + continuity.endState : "",
     continuity.continuityNotes || "",
+    continuity.screenText ? "画面内必须准确显示的文字：" + continuity.screenText.replace(/\n/g, " / ") : "",
+    continuity.overlayText ? "请为后期叠加文案预留安全区域，不要在视频画面中直接生成这些文字：" + continuity.overlayText.replace(/\n/g, " / ") : "",
+    continuity.audioCue ? "声音设计提示（后期音轨）：" + continuity.audioCue : "",
+    continuity.transition ? "剪辑转场交接点：" + continuity.transition : "",
     "生成内容：" + input.prompt,
   ].filter(Boolean).join("。") + "。";
 }

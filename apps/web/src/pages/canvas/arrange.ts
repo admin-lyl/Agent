@@ -10,10 +10,34 @@ function sizeOf(node: { dimensions?: { width: number; height: number } }) {
   };
 }
 
-/** 按连线方向从左到右整理整张画布，分组内的节点保持不动。 */
+/**
+ * 分镜画布按镜头编号排成泳道；普通自由画布继续使用连线布局。
+ * 后台制作不依赖节点位置，镜头顺序由正式分镜记录与 shotOrder 表达。
+ */
 export function layoutCanvas(flow: FlowStore) {
   const nodes = flow.getNodes.value.filter((node) => !node.parentNode && node.type !== "canvasGroup");
   if (nodes.length < 2) return;
+  const shotNodes = nodes.filter((node) => node.type === "storyboardShot" && node.data?.shotId);
+  const videoNodes = nodes.filter((node) => node.type === "videoGeneration" && node.data?.shotId);
+  const mergeNodes = nodes.filter((node) => node.type === "videoMerge");
+  const videoByShot = new Map(videoNodes.map((node) => [String(node.data?.shotId), node]));
+  if (shotNodes.length && shotNodes.every((node) => videoByShot.has(String(node.data?.shotId)))) {
+    const ordered = [...shotNodes].sort((left, right) => Number(left.data?.shotNumber || 0) - Number(right.data?.shotNumber || 0));
+    const scriptX = 80;
+    const videoX = scriptX + 360;
+    const mergeX = videoX + 390;
+    let y = 80;
+    for (const script of ordered) {
+      const video = videoByShot.get(String(script.data?.shotId))!;
+      flow.updateNode(script.id, { position: { x: scriptX, y } });
+      flow.updateNode(video.id, { position: { x: videoX, y } });
+      const scriptHeight = script.dimensions?.height || 360;
+      const videoHeight = video.dimensions?.height || 420;
+      y += Math.max(scriptHeight, videoHeight) + 72;
+    }
+    mergeNodes.forEach((node) => flow.updateNode(node.id, { position: { x: mergeX, y } }));
+    return;
+  }
   const ids = new Set(nodes.map((node) => node.id));
   const graph = new dagre.graphlib.Graph();
   graph.setGraph({ rankdir: "LR", nodesep: 56, ranksep: 140, marginx: 40, marginy: 40 });

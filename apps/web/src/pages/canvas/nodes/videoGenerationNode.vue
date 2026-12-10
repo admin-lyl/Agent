@@ -6,44 +6,7 @@
     node-type="videoGeneration"
     :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']">
     <div class="generationBody">
-      <div v-if="data.script" class="scriptReference inlineEditor">
-        <strong>对应脚本</strong><button type="button" @click.stop="syncScript">同步到提示词</button>
-        <p>{{ data.script }}</p>
-      </div>
-      <div v-if="data.continuityNotes" class="continuityReference inlineEditor"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span></div>
-      <div class="storyboardDetails">
-        <div v-if="data.subtitle" class="shotNarration subtitle"><strong>字幕</strong><p>{{ data.subtitle }}</p></div>
-        <div v-if="data.narration" class="shotNarration"><strong>{{ data.voiceType || '旁白' }}<span v-if="data.narrationRole">（{{ data.narrationRole }}）</span></strong><p>{{ data.narration }}</p></div>
-        <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
-      </div>
-      <textarea
-        v-model="prompt"
-        class="genPrompt inlineEditor nodrag nowheel"
-        :placeholder="data.script ? '编辑此处的视频生成提示词…' : '描述主体动作、镜头运动与画面氛围…'"
-        aria-label="视频生成提示词"
-        @pointerdown.stop
-        @dblclick.stop
-        @wheel.stop />
-      <div class="paramRow inlineEditor">
-        <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型">
-          <el-option label="MiniMax H3（本地）" value="minimax-h3-local" />
-        </el-select>
-        <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例">
-          <el-option label="16:9" value="16:9" />
-          <el-option label="9:16" value="9:16" />
-          <el-option label="1:1" value="1:1" />
-        </el-select>
-      </div>
-      <div class="paramRow inlineEditor">
-        <el-select v-model="duration" size="small" class="paramSelect" aria-label="视频时长">
-          <el-option :value="5" label="5 秒" />
-          <el-option :value="10" label="10 秒" />
-          <el-option :value="15" label="15 秒" />
-        </el-select>
-        <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率">
-          <el-option :value="24" label="24 fps" />
-        </el-select>
-      </div>
+      <p v-if="data.videoPrompt || data.prompt" class="promptPreview">{{ data.videoPrompt || data.prompt }}</p>
       <div class="resultArea" :class="{ empty: !data.url }">
         <video v-if="data.url" :src="data.url" controls preload="metadata" />
         <template v-else>
@@ -51,14 +14,14 @@
           <span>生成的视频会显示在这里</span>
         </template>
       </div>
-      <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>首帧参考已接入</strong><small>{{ firstFrame.name }}</small></span></div>
-      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</span></div>
+      <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
+      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '已锁定上一镜尾帧' : '已锁定首帧') : '仅文字连续性' }}</span></div>
       <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
     </div>
-    <div class="nodeFooter">
+      <div class="nodeFooter">
       <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
-      <el-button type="primary" size="small" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale'" @click.stop="generate">{{ data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
+      <el-button type="primary" size="small" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
     <template #bottom>
       <section class="generationPanel">
@@ -77,18 +40,31 @@
         <label class="promptLabel">基础视频提示词
           <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" @pointerdown.stop @dblclick.stop @wheel.stop />
         </label>
-        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</small></div>
+        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? firstFrameStatusText : '仅文字连续性' }}</small></div>
         <div class="storyboardDetails">
           <div v-if="data.startState || data.endState" class="continuityStates">
             <span><b>{{ data.continuityFrom ? '承接上一镜头结束' : '开始状态' }}</b>{{ data.startState }}</span>
             <span><b>本镜头结束</b>{{ data.endState }}</span>
           </div>
           <div v-if="data.subtitle" class="shotNarration subtitle"><strong>字幕</strong><p>{{ data.subtitle }}</p></div>
+          <div v-if="data.overlayText" class="shotNarration overlayText"><strong>后期叠加文案</strong><p>{{ data.overlayText }}</p></div>
           <div v-if="data.narration" class="shotNarration"><strong>{{ data.voiceType || '旁白' }}<span v-if="data.narrationRole">（{{ data.narrationRole }}）</span></strong><p>{{ data.narration }}</p></div>
+          <div v-if="data.audioCue" class="shotNarration audioCue"><strong>音效 / 配音提示</strong><p>{{ data.audioCue }}</p></div>
+          <div v-if="data.transition" class="shotNarration transition"><strong>转场</strong><p>{{ data.transition }}</p></div>
           <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
         </div>
-        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>实际提交的首帧参考</strong><small>{{ firstFrame.name }}</small></span></div>
-        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，可将人物与场景参考实际提交给 MiniMax H3。</div>
+        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>实际提交的首帧快照 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
+        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，或确认上一镜尾帧候选。仅当前锁定的单张快照会作为首帧提交给 MiniMax H3。</div>
+        <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
+        <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
+          <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">{{ firstFrame ? '将已连接图片更新为首帧' : '锁定已连接图片为首帧' }}</el-button>
+          <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
+          <el-button v-if="firstFrame" size="small" text type="danger" @click.stop="clearReference">清除锁定</el-button>
+        </div>
+        <div v-if="data.tailFrameUrl || data.tailFrameError" class="tailFrameStatus">
+          <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧" />
+          <span><strong>{{ data.tailFrameUrl ? '本镜头尾帧候选已生成' : '尾帧候选暂不可用' }}</strong><small>{{ data.tailFrameError || '可供下一镜确认，不会自动替换下一镜已锁定的首帧。' }}</small></span>
+        </div>
         <div class="paramRow">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option label="MiniMax H3（本地）" value="minimax-h3-local" /></el-select>
           <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
@@ -96,7 +72,7 @@
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
-        <footer class="panelFooter"><span>{{ data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || !prompt.trim()" @click.stop="generate">{{ data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable || !prompt.trim()" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
       </section>
     </template>
   </nodeSkeleton>
@@ -106,6 +82,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
+import { userFacingApiError } from "../../../lib/apiErrors";
+import { snapshotImageReference } from "../canvasApi";
+import { clearFrameReference, frameReferenceHealth, lockFrameReference, type FrameReferenceSource } from "../frameReferences";
 import { IconMovie } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
@@ -113,6 +92,8 @@ import nodeSkeleton from "../nodeSkeleton.vue";
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
 const running = ref(false);
+const lockingReference = ref(false);
+const snapshotUnavailable = ref(false);
 const lifetime = new AbortController();
 let disposed = false;
 onBeforeUnmount(() => {
@@ -137,16 +118,65 @@ const prompt = computed({
   get: () => props.data.videoPrompt ?? props.data.prompt ?? "",
   set: (value: string) => {
     props.data.videoPrompt = value;
-    // 后台批量制作读取 effectiveVideoPrompt；编辑基础提示词时同步刷新它，避免提交旧文本。
+    // effectiveVideoPrompt 仅保存当前界面预览；服务端提交任务时会用正式字段重新组装。
     props.data.effectiveVideoPrompt = buildEffectivePrompt(value.trim());
   },
 });
-const firstFrame = computed(() => {
+const connectedImageSource = computed<FrameReferenceSource | undefined>(() => {
   const edge = flow.getEdges.value.find((item) => item.target === props.id && item.targetHandle === "image");
   const source = edge ? flow.findNode(edge.source) : undefined;
   if (source?.type !== "image" || typeof source.data?.url !== "string" || !source.data.url.trim()) return undefined;
-  return { url: source.data.url.trim(), name: String(source.data.mediaName || source.data.label || "参考图片") };
+  return { type: "imageNode", nodeId: source.id, url: source.data.url.trim(), name: String(source.data.mediaName || source.data.label || "参考图片") };
 });
+const tailFrameCandidate = computed<FrameReferenceSource | undefined>(() => props.data.tailFrameCandidateUrl ? ({
+  type: "tailFrame", url: props.data.tailFrameCandidateUrl,
+  name: props.data.tailFrameCandidateName || `镜头 ${props.data.tailFrameCandidateFromShotNumber || ''} 尾帧候选`,
+  shotId: props.data.tailFrameCandidateFromShotId,
+}) : undefined);
+const referenceHealth = computed(() => {
+  const source = props.data.referenceSourceType === "tailFrame" ? tailFrameCandidate.value : connectedImageSource.value;
+  return frameReferenceHealth(props.data, source);
+});
+const firstFrame = computed(() => {
+  const url = String(props.data.referenceImageUrl || "").trim();
+  return url ? { url, name: String(props.data.referenceImageName || "已锁定首帧快照") } : undefined;
+});
+const firstFrameStatusText = computed(() => snapshotUnavailable.value ? "锁定快照失效" : ({
+  locked: "来源未变化", changed: "来源已变化 · 快照保持不变", missing: "来源已断开 · 快照仍有效", legacy: "旧版快照 · 来源未记录", none: "仅文字连续性",
+}[referenceHealth.value]));
+const referenceSourceDescription = computed(() => {
+  if (props.data.referenceSourceType === "tailFrame") return `镜头 ${props.data.referenceImageSourceShotId || "上一镜"} 尾帧`;
+  return props.data.referenceImageSourceName || props.data.referenceImageName || "";
+});
+const frameReferenceWarning = computed(() => {
+  if (snapshotUnavailable.value) return "已锁定的首帧快照无法读取，请从当前图片来源或尾帧候选重新锁定后再生成。";
+  if (referenceHealth.value === "changed") return "引用来源已变化。当前生成仍会使用原首帧快照；如需更新，请明确点击“更新首帧”。";
+  if (referenceHealth.value === "missing") return "引用来源已断开或不可用。当前生成仍会使用原首帧快照。";
+  if (referenceHealth.value === "legacy") return "这是旧版参考，来源无法追溯；它会保持原样，直到你手动更新或清除。";
+  if (props.data.tailFrameCandidateError) return `上一镜尾帧候选不可用：${props.data.tailFrameCandidateError}`;
+  return "";
+});
+async function lockSource(source?: FrameReferenceSource) {
+  if (!source || lockingReference.value) return;
+  lockingReference.value = true;
+  props.data.referenceLockPending = true;
+  try {
+    const snapshotUrl = await snapshotImageReference(String(props.data.projectId || ""), String(props.data.canvasId || ""), props.id, source);
+    const current = source.type === "imageNode" ? connectedImageSource.value : tailFrameCandidate.value;
+    if (!current || current.url !== source.url || current.nodeId !== source.nodeId || current.shotId !== source.shotId) {
+      ElMessage.warning("来源已变化，未替换当前首帧快照，请重新选择。");
+      return;
+    }
+    lockFrameReference(props.data, snapshotUrl, source);
+    snapshotUnavailable.value = false;
+    ElMessage.success("已锁定新的首帧快照。");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "锁定首帧失败");
+  } finally { lockingReference.value = false; props.data.referenceLockPending = false; }
+}
+function lockCurrentImage() { return lockSource(connectedImageSource.value); }
+function lockTailFrameCandidate() { return lockSource(tailFrameCandidate.value); }
+function clearReference() { clearFrameReference(props.data); snapshotUnavailable.value = false; }
 const effectivePromptPreview = computed(() => buildEffectivePrompt(prompt.value.trim()));
 function syncScript() {
   const shotNode = flow.getNodes.value.find((node) => node.type === "storyboardShot" && node.data?.shotId === props.data.shotId);
@@ -208,6 +238,9 @@ function buildEffectivePrompt(basePrompt: string) {
     "镜头结束状态：" + (props.data.endState || ""),
     props.data.continuityNotes || "",
     props.data.screenText ? "画面内必须准确显示的文字：" + props.data.screenText.replace(/\n/g, " / ") : "",
+    props.data.overlayText ? "请为后期叠加文案预留安全区域，不要在视频画面中直接生成这些文字：" + props.data.overlayText.replace(/\n/g, " / ") : "",
+    props.data.audioCue ? "声音设计提示（后期音轨）：" + props.data.audioCue : "",
+    props.data.transition ? "剪辑转场交接点：" + props.data.transition : "",
     "生成内容：" + basePrompt,
   ].filter(Boolean).join("。") + "。" : basePrompt;
 }
@@ -215,7 +248,7 @@ function buildEffectivePrompt(basePrompt: string) {
 function input() {
   const basePrompt = prompt.value.trim();
   const effectivePrompt = buildEffectivePrompt(basePrompt);
-  props.data.prompt = effectivePrompt;
+  props.data.prompt = basePrompt;
   props.data.effectiveVideoPrompt = effectivePrompt;
   return {
     prompt: basePrompt,
@@ -231,6 +264,10 @@ function input() {
       action: props.data.action,
       endState: props.data.endState,
       continuityNotes: props.data.continuityNotes,
+      screenText: props.data.screenText,
+      overlayText: props.data.overlayText,
+      audioCue: props.data.audioCue,
+      transition: props.data.transition,
     },
   };
 }
@@ -288,7 +325,7 @@ async function poll(job: Job) {
 function paused(error: unknown) {
   if (disposed) return;
   const raw = error instanceof Error ? error.message : "连接中断，请点击「查询结果」重试。";
-  props.data.message = /failed to fetch|networkerror|load failed/i.test(raw) ? "无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。" : raw;
+  props.data.message = userFacingApiError(error, "无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。") || raw;
   ElMessage.warning(props.data.message);
 }
 
@@ -317,6 +354,14 @@ async function resume() {
 }
 
 async function generate() {
+  if (snapshotUnavailable.value) {
+    ElMessage.warning("锁定的首帧快照无法读取，请先更新或清除参考。");
+    return;
+  }
+  if (props.data.referenceLockPending) {
+    ElMessage.info("正在锁定首帧快照，请稍候。");
+    return;
+  }
   if (props.data.productionManaged) {
     ElMessage.info("此镜头由项目制作队列控制，请使用合并成片节点管理整部视频。");
     return;
@@ -357,11 +402,10 @@ async function generate() {
   gap: 8px;
 }
 
-.inlineEditor { display: none !important; }
-
 .summaryRow { display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--el-text-color-secondary);font-size:10px; }
 .summaryRow span:last-child { color:var(--el-color-warning); }
 .staleNotice { padding:6px 8px;border-radius:var(--el-border-radius-small);background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px; }
+.promptPreview { display:-webkit-box;margin:0;overflow:hidden;color:var(--el-text-color-secondary);font-size:10px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-box-orient:vertical;-webkit-line-clamp:3; }
 .generationPanel { display:grid;gap:12px; }
 .panelHeader,.panelFooter { display:flex;align-items:center;justify-content:space-between;gap:12px; }
 .panelHeader>div { display:grid;gap:2px; }
@@ -383,6 +427,13 @@ async function generate() {
 .frameReference.compact { padding:6px; }
 .frameReference.compact img { width:52px;height:32px; }
 .emptyReference { border-style:dashed;background:var(--el-fill-color-lighter);line-height:1.6; }
+.referenceWarning { padding:7px 9px;border:1px solid var(--el-color-warning-light-5);border-radius:var(--el-border-radius-small);background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px;line-height:1.55; }
+.referenceActions { display:flex;align-items:center;flex-wrap:wrap;gap:6px; }
+.tailFrameStatus { display:flex;align-items:center;gap:9px;padding:8px;border:1px dashed var(--el-border-color);border-radius:var(--el-border-radius-small);background:var(--el-fill-color-lighter); }
+.tailFrameStatus img { width:72px;height:44px;flex:0 0 auto;border-radius:4px;background:#111;object-fit:cover; }
+.tailFrameStatus span { display:grid;min-width:0;gap:2px;color:var(--el-text-color-secondary);font-size:10px;line-height:1.45; }
+.tailFrameStatus strong { color:var(--el-text-color-regular);font-size:11px; }
+.tailFrameStatus small { white-space:normal;word-break:break-word; }
 .effectivePrompt { border:1px solid var(--el-border-color-lighter);border-radius:var(--el-border-radius-small);background:var(--el-fill-color-lighter); }
 .effectivePrompt summary { padding:8px 10px;color:var(--el-text-color-secondary);font-size:11px;cursor:pointer; }
 .effectivePrompt pre { max-height:220px;margin:0;padding:10px;overflow:auto;border-top:1px solid var(--el-border-color-lighter);color:var(--el-text-color-regular);font:11px/1.65 system-ui;white-space:pre-wrap;word-break:break-word; }
@@ -429,6 +480,9 @@ async function generate() {
 .shotNarration p { margin:3px 0 0;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word; }
 .shotNarration.subtitle { border-left-color:var(--el-color-primary); }
 .shotNarration.screenText { border-left-color:var(--el-color-warning); }
+.shotNarration.overlayText { border-left-color:var(--el-color-success); }
+.shotNarration.audioCue { border-left-color:var(--el-color-danger); }
+.shotNarration.transition { border-left-color:var(--el-color-info); }
 .continuityStates { display:grid;grid-template-columns:1fr 1fr;gap:6px;color:var(--el-text-color-secondary);font-size:10px;line-height:1.45; }
 .continuityStates span { min-width:0;padding:5px 6px;border-radius:var(--el-border-radius-small);background:var(--el-fill-color-light);white-space:pre-wrap;word-break:break-word; }
 .continuityStates b { display:block;margin-bottom:2px;color:var(--el-color-success);font-size:9px; }

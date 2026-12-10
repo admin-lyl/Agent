@@ -27,6 +27,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
 import { IconX } from "@tabler/icons-vue";
+import { userFacingApiError } from "../../../lib/apiErrors";
 
 const props = defineProps<{ canvasId: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -71,7 +72,7 @@ async function send() {
       await scrollToBottom();
     }
   } catch (error) {
-    messages.value.push({ role: "assistant", text: error instanceof Error ? error.message : "助手暂时不可用" });
+    messages.value.push({ role: "assistant", text: userFacingApiError(error, "创作助手暂时不可用，请确认 H3-Video 后端仍在运行。") });
   } finally {
     pending.value = false;
     await scrollToBottom();

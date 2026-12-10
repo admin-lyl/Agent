@@ -121,6 +121,23 @@ export function toStoredEdge(edge: EdgeLike): StoredEdge {
   };
 }
 
+/**
+ * 画布边只表达真实的数据依赖。旧版本曾把镜头连续性和合并关系都画成普通边，
+ * 脚本、连续性和成片顺序现在分别由 shotId、continuityFrom 和 shotOrder 表达，
+ * 因此打开旧画布时删除对应的装饰性边，只保留图片首帧等实际模型输入。
+ */
+export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[]) {
+  const nodeTypes = new Map(nodes.map((node) => [node.id, node.type]));
+  return edges.filter((edge) => {
+    const sourceType = nodeTypes.get(edge.source);
+    const targetType = nodeTypes.get(edge.target);
+    if (sourceType === "storyboardShot" && targetType === "storyboardShot" && edge.targetHandle === "continuity") return false;
+    if (targetType === "videoGeneration" && edge.targetHandle === "prompt") return false;
+    if (sourceType === "videoGeneration" && targetType === "videoMerge") return false;
+    return true;
+  });
+}
+
 /** 历史与保存共用的规范化快照，去掉选中态、尺寸缓存等运行时字段。 */
 export function documentSnapshot(document: Pick<CanvasDocument, "nodes" | "edges">) {
   return JSON.stringify({ nodes: document.nodes, edges: document.edges });

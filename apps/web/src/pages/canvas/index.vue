@@ -211,10 +211,11 @@ import {
   type MenuSpec,
   type NodeType,
 } from "./nodeSpecs";
-import { createNode, documentSnapshot, normalizeCanvasNode, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
+import { createNode, documentSnapshot, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
 import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
-import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
+import { loadCanvas, renameCanvas, saveCanvas, snapshotImageReference, uploadMedia } from "./canvasApi";
+import { lockFrameReference, migrateLegacyFrameReference, type FrameReferenceSource } from "./frameReferences";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
 import { createProjectCanvas, deleteCanvas, getProduction, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
@@ -298,20 +299,62 @@ const defaultEdgeOptions = markRaw({
   },
 });
 
+type StoryboardMeta = {
+  shots?: Array<{ id?: unknown; shotId?: unknown }>;
+  audioPlan?: H3NodeData["audioPlan"];
+};
+
+function uniqueShotIds(values: unknown[]) {
+  return [...new Set(values.map((value) => typeof value === "string" ? value.trim() : "").filter(Boolean))];
+}
+
+function orderedShotIds() {
+  const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
+  const formalOrder = uniqueShotIds((storyboard?.shots ?? []).map((shot) => shot.id ?? shot.shotId));
+  if (formalOrder.length) return formalOrder;
+  return uniqueShotIds(nodes.value
+    .map((node, index) => ({ node, index }))
+    .filter(({ node }) => node.type === "videoGeneration" && node.data.shotId)
+    .sort((left, right) => Number(left.node.data.shotNumber || 0) - Number(right.node.data.shotNumber || 0) || left.index - right.index)
+    .map(({ node }) => node.data.shotId));
+}
+
+function syncMergeNodeData(node: CanvasNode, shotOrder = orderedShotIds()) {
+  let changed = false;
+  const set = <K extends keyof H3NodeData>(key: K, value: H3NodeData[K]) => {
+    if (JSON.stringify(node.data[key]) === JSON.stringify(value)) return;
+    node.data[key] = value;
+    changed = true;
+  };
+  set("label", shotOrder.length === 1 ? "成片输出" : "合并成片");
+  set("projectId", props.projectId);
+  set("canvasId", props.canvasId);
+  set("totalShots", shotOrder.length);
+  set("shotOrder", shotOrder);
+  const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
+  if (storyboard?.audioPlan) set("audioPlan", storyboard.audioPlan);
+  return changed;
+}
+
+async function waitForNodeMeasurements() {
+  await nextTick();
+  await new Promise<void>((resolveFrame) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
+  });
+}
+
 function currentDocument() {
+  const shotOrder = orderedShotIds();
   return {
     nodes: nodes.value.map((node) => {
       const stored = toStoredNode(node);
-      if (node.type !== "videoGeneration") return stored;
-      const edge = edges.value.find((item) => item.target === node.id && item.targetHandle === "image");
-      const source = edge ? nodes.value.find((item) => item.id === edge.source) : undefined;
-      const url = typeof source?.data?.url === "string" ? source.data.url.trim() : "";
-      if (url && source?.type === "image") {
-        stored.data.referenceImageUrl = url;
-        stored.data.referenceImageName = String(source.data.mediaName || source.data.label || "参考图片");
-      } else {
-        delete stored.data.referenceImageUrl;
-        delete stored.data.referenceImageName;
+      if (node.type === "videoMerge") {
+        stored.data.label = shotOrder.length === 1 ? "成片输出" : "合并成片";
+        stored.data.projectId = props.projectId;
+        stored.data.canvasId = props.canvasId;
+        stored.data.totalShots = shotOrder.length;
+        stored.data.shotOrder = shotOrder;
+        return stored;
       }
       return stored;
     }),
@@ -346,6 +389,7 @@ async function refreshProduction() {
       mergeNode.data.message = production.value.merge.error || production.value.stage;
       mergeNode.data.progress = production.value.progress;
     }
+    const orderedProductionShots = [...production.value.shots].sort((left, right) => left.number - right.number);
     for (const node of nodes.value) {
       if (node.type !== "videoGeneration" || !node.data.shotId) continue;
       const shot = production.value.shots.find((item) => item.id === node.data.shotId);
@@ -353,6 +397,17 @@ async function refreshProduction() {
       node.data.productionManaged = true;
       node.data.status = shot.status === "pending" ? "idle" : shot.status;
       node.data.url = shot.url;
+      node.data.tailFrameUrl = shot.tailFrameUrl;
+      node.data.tailFrameCreatedAt = shot.tailFrameCreatedAt;
+      node.data.tailFrameError = shot.tailFrameError;
+      const shotIndex = orderedProductionShots.findIndex((item) => item.id === shot.id);
+      const previous = shotIndex > 0 ? orderedProductionShots[shotIndex - 1] : undefined;
+      node.data.tailFrameCandidateUrl = previous?.tailFrameUrl;
+      node.data.tailFrameCandidateName = previous?.tailFrameUrl ? `镜头 ${previous.number} 尾帧候选` : undefined;
+      node.data.tailFrameCandidateFromShotId = previous?.tailFrameUrl ? previous.id : undefined;
+      node.data.tailFrameCandidateFromShotNumber = previous?.tailFrameUrl ? previous.number : undefined;
+      node.data.tailFrameCandidateCreatedAt = previous?.tailFrameCreatedAt;
+      node.data.tailFrameCandidateError = previous?.tailFrameError;
       node.data.message = shot.error || (shot.status === "done" ? "后台生成完成" : production.value.stage);
     }
   } catch {}
@@ -423,10 +478,7 @@ async function mergeOrStart() {
   // “进入画布精修”后应以当前画布内容制作，先把刚编辑的提示词和参数落盘。
   while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
-  if (mergeNode) {
-    mergeNode.data.totalShots = nodes.value.filter((node) => node.type === "videoGeneration" && node.data.shotId).length;
-    mergeNode.data.label = mergeNode.data.totalShots === 1 ? "成片输出" : "合并成片";
-  }
+  if (mergeNode) syncMergeNodeData(mergeNode);
   await save(true);
   if (saveStatus.value === "error") throw new Error("画布尚未保存，无法开始制作");
   if (!production.value) return startProductionAction("start");
@@ -458,43 +510,60 @@ onMounted(async () => {
   flow.onNodeDragStart(() => { edgeMenu.value = undefined; });
   try {
     let seeded = false;
+    let requiresStoryboardLayout = false;
+    let initializedFromProps = false;
     const document = await loadCanvas(props.canvasId);
     documentMeta.value = { ...(document.meta ?? {}) };
     nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
-    edges.value = (document.edges ?? []) as CanvasEdge[];
-    if (document.meta?.storyboard && !nodes.value.some((node) => node.type === "videoMerge")) {
-      const videoNodes = nodes.value.filter((node) => node.type === "videoGeneration");
-      const mergeNode = createNode("videoMerge", { x: 410, y: 90 + Math.max(1, videoNodes.length) * 430 });
-      mergeNode.data.projectId = props.projectId;
-      mergeNode.data.canvasId = props.canvasId;
-      mergeNode.data.totalShots = videoNodes.length;
-      nodes.value.push(mergeNode);
-      for (const videoNode of videoNodes) edges.value.push({ id: crypto.randomUUID(), source: videoNode.id, target: mergeNode.id, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
+    if (document.meta?.storyboard && documentMeta.value.storyboardCanvasLayoutVersion !== 1) {
       seeded = true;
+      requiresStoryboardLayout = true;
     }
-    const shotCount = nodes.value.filter((node) => node.type === "videoGeneration" && node.data.shotId).length;
+    const loadedEdges = (document.edges ?? []) as CanvasEdge[];
+    edges.value = normalizeStoryboardEdges(nodes.value, loadedEdges);
+    if (edges.value.length !== loadedEdges.length) {
+      seeded = true;
+      requiresStoryboardLayout = true;
+    }
+    for (const node of nodes.value) {
+      if (node.type !== "videoGeneration" || !node.data.referenceImageUrl || node.data.referenceSourceType) continue;
+      const edge = edges.value.find((item) => item.target === node.id && item.targetHandle === "image");
+      const sourceNode = edge ? nodes.value.find((item) => item.id === edge.source) : undefined;
+      const sourceUrl = typeof sourceNode?.data?.url === "string" ? sourceNode.data.url.trim() : "";
+      const source = sourceNode?.type === "image" && sourceUrl ? {
+        type: "imageNode" as const,
+        nodeId: sourceNode.id,
+        url: sourceUrl,
+        name: String(sourceNode.data.mediaName || sourceNode.data.label || "参考图片"),
+      } : undefined;
+      if (migrateLegacyFrameReference(node.data, source)) seeded = true;
+    }
+    if (document.meta?.storyboard && !nodes.value.some((node) => node.type === "videoMerge")) {
+      const mergeNode = createNode("videoMerge", { x: 830, y: 80 });
+      syncMergeNodeData(mergeNode);
+      nodes.value.push(mergeNode);
+      seeded = true;
+      requiresStoryboardLayout = true;
+    }
+    const shotOrder = orderedShotIds();
     for (const node of nodes.value) {
       if (node.type === "videoGeneration") {
-        node.data.projectId = props.projectId;
-        node.data.canvasId = props.canvasId;
+        if (node.data.referenceLockPending) { node.data.referenceLockPending = false; seeded = true; }
+        if (node.data.projectId !== props.projectId) { node.data.projectId = props.projectId; seeded = true; }
+        if (node.data.canvasId !== props.canvasId) { node.data.canvasId = props.canvasId; seeded = true; }
       }
       if (node.type !== "videoMerge") continue;
-      const outputLabel = shotCount === 1 ? "成片输出" : "合并成片";
-      if (node.data.label !== outputLabel) {
-        node.data.label = outputLabel;
-        seeded = true;
-      }
-      node.data.totalShots = shotCount;
+      const hadShotOrder = Array.isArray(node.data.shotOrder) && node.data.shotOrder.length > 0;
+      if (syncMergeNodeData(node, shotOrder)) seeded = true;
+      if (!hadShotOrder && shotOrder.length) requiresStoryboardLayout = true;
     }
     await nextTick();
     if (document.viewport) flow.setViewport(document.viewport);
     if (!nodes.value.length && props.initialStoryboard?.shots?.length) {
       const createdNodes: CanvasNode[] = [];
-      const createdEdges: CanvasEdge[] = [];
-      let previousScriptId: string | undefined;
       props.initialStoryboard.shots.forEach((shot, index) => {
-        const x = 100;
-        const y = 90 + index * 430;
+        const x = 80;
+        const y = 80 + index * 492;
         const scriptNode = createNode("storyboardShot", { x, y });
         scriptNode.data.label = shot.title || `镜头 ${index + 1}`;
         const script = shot.script || shot.prompt;
@@ -504,7 +573,10 @@ onMounted(async () => {
           `成片时长：${shot.targetDuration || shot.duration} 秒`,
           `运镜：${shot.camera}`,
           shot.subtitle ? `字幕：${shot.subtitle}` : "",
+          shot.overlayText ? `后期叠加文案：${shot.overlayText}` : "",
           shot.narration ? `${shot.voiceType || "旁白"}${shot.narrationRole ? `（${shot.narrationRole}）` : ""}：${shot.narration}` : "",
+          shot.audioCue ? `音效 / 配音提示：${shot.audioCue}` : "",
+          shot.transition ? `转场：${shot.transition}` : "",
           shot.screenText ? `画面内文字：${shot.screenText}` : "",
         ].filter(Boolean).join("\n\n");
         scriptNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
@@ -518,6 +590,9 @@ onMounted(async () => {
         scriptNode.data.voiceType = shot.voiceType;
         scriptNode.data.subtitle = shot.subtitle;
         scriptNode.data.screenText = shot.screenText;
+        scriptNode.data.overlayText = shot.overlayText;
+        scriptNode.data.audioCue = shot.audioCue;
+        scriptNode.data.transition = shot.transition;
         scriptNode.data.duration = shot.duration;
         scriptNode.data.targetDuration = shot.targetDuration || shot.duration;
         scriptNode.data.modelDuration = shot.modelDuration;
@@ -536,6 +611,7 @@ onMounted(async () => {
         videoNode.data.prompt = videoPrompt;
         videoNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
         videoNode.data.shotId = shot.id;
+        videoNode.data.shotNumber = index + 1;
         videoNode.data.script = script;
         videoNode.data.videoPrompt = videoPrompt;
         videoNode.data.effectiveVideoPrompt = shot.effectiveVideoPrompt || videoPrompt;
@@ -550,6 +626,9 @@ onMounted(async () => {
         videoNode.data.voiceType = shot.voiceType;
         videoNode.data.subtitle = shot.subtitle;
         videoNode.data.screenText = shot.screenText;
+        videoNode.data.overlayText = shot.overlayText;
+        videoNode.data.audioCue = shot.audioCue;
+        videoNode.data.transition = shot.transition;
         videoNode.data.duration = shot.targetDuration || shot.duration;
         videoNode.data.targetDuration = shot.targetDuration || shot.duration;
         const targetDuration = Number(shot.targetDuration || shot.duration);
@@ -561,24 +640,20 @@ onMounted(async () => {
         videoNode.data.model = "minimax-h3-local";
         videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: videoNode.data.modelDuration, fps: 24 };
         createdNodes.push(scriptNode, videoNode);
-        createdEdges.push({ id: crypto.randomUUID(), source: scriptNode.id, target: videoNode.id, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
-        if (previousScriptId) createdEdges.push({ id: crypto.randomUUID(), source: previousScriptId, target: scriptNode.id, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
-        previousScriptId = scriptNode.id;
       });
-      const mergeNode = createNode("videoMerge", { x: 410, y: 90 + props.initialStoryboard.shots.length * 430 });
+      const mergeNode = createNode("videoMerge", { x: 830, y: 80 + props.initialStoryboard.shots.length * 492 });
       mergeNode.data.label = props.initialStoryboard.shots.length === 1 ? "成片输出" : "合并成片";
       mergeNode.data.projectId = props.projectId;
       mergeNode.data.canvasId = props.canvasId;
       mergeNode.data.totalShots = props.initialStoryboard.shots.length;
+      mergeNode.data.shotOrder = props.initialStoryboard.shots.map((shot) => shot.id);
+      mergeNode.data.audioPlan = props.initialStoryboard.audioPlan;
       createdNodes.push(mergeNode);
-      for (const videoNode of createdNodes.filter((node) => node.type === "videoGeneration")) {
-        createdEdges.push({ id: crypto.randomUUID(), source: videoNode.id, target: mergeNode.id, sourceHandle: "video", targetHandle: "videos", type: "simplebezier" });
-      }
       nodes.value = createdNodes;
-      edges.value = createdEdges;
+      edges.value = [];
       seeded = true;
-      await nextTick();
-      await flow.fitView({ padding: 0.16, maxZoom: 1.05 });
+      initializedFromProps = true;
+      requiresStoryboardLayout = true;
     } else if (!nodes.value.length && props.initialPrompt?.trim() && !props.initialStoryboard) {
       const node = createNode("text", { x: 120, y: 140 });
       node.data.text = props.initialPrompt.trim();
@@ -591,9 +666,16 @@ onMounted(async () => {
       documentMeta.value = {
         ...documentMeta.value,
         name: nameDraft.value,
-        sourcePrompt: props.initialPrompt || documentMeta.value.sourcePrompt || "",
-        ...(props.initialStoryboard ? { storyboard: { ...props.initialStoryboard, originalPrompt: props.initialPrompt } } : {}),
+        sourcePrompt: documentMeta.value.sourcePrompt || props.initialPrompt || "",
+        ...(initializedFromProps ? { storyboard: { ...props.initialStoryboard, originalPrompt: props.initialPrompt } } : {}),
       };
+      if (requiresStoryboardLayout) {
+        await waitForNodeMeasurements();
+        layoutCanvas(flow);
+        documentMeta.value.storyboardCanvasLayoutVersion = 1;
+        await waitForNodeMeasurements();
+        await flow.fitView({ padding: 0.16, maxZoom: 1.05 });
+      }
       await saveCanvas(props.canvasId, {
         toonflowCanvas: true,
         version: 2,
@@ -845,6 +927,30 @@ function onContextSelect(key: string) {
 }
 
 // ---------- 节点创建与连线 ----------
+function imageSource(nodeId: string): FrameReferenceSource | undefined {
+  const source = flow.findNode(nodeId);
+  const url = typeof source?.data?.url === "string" ? source.data.url.trim() : "";
+  if (source?.type !== "image" || !url) return undefined;
+  return { type: "imageNode", nodeId: source.id, url, name: String(source.data.mediaName || source.data.label || "参考图片") };
+}
+
+async function lockNewImageReference(targetId: string, source: FrameReferenceSource) {
+  const target = flow.findNode(targetId);
+  if (!target || target.type !== "videoGeneration" || target.data.referenceImageUrl) return;
+  target.data.referenceLockPending = true;
+  try {
+    const snapshotUrl = await snapshotImageReference(props.projectId, props.canvasId, target.id, source);
+    const edgeStillMatches = edges.value.some((edge) => edge.source === source.nodeId && edge.target === target.id && edge.targetHandle === "image");
+    if (!edgeStillMatches || target.data.referenceImageUrl) return;
+    lockFrameReference(target.data, snapshotUrl, source);
+    ElMessage.success("已锁定首帧快照；上游图片变化时不会自动替换。");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "锁定首帧参考失败");
+  } finally {
+    target.data.referenceLockPending = false;
+  }
+}
+
 function onConnect(connection: Connection) {
   if (!connection.source || !connection.target || connection.source === connection.target) return;
   const exists = edges.value.some((edge) =>
@@ -852,18 +958,16 @@ function onConnect(connection: Connection) {
     && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
   if (exists) return;
   const target = flow.findNode(connection.target);
-  const allowsMultiple = target?.type === "videoMerge" && connection.targetHandle === "videos";
-  const remaining = allowsMultiple ? edges.value : edges.value.filter((edge) =>
+  const remaining = edges.value.filter((edge) =>
     edge.target !== connection.target || edge.targetHandle !== connection.targetHandle);
   if (target?.type === "videoGeneration" && connection.targetHandle === "image") {
-    const source = flow.findNode(connection.source);
-    if (source?.type === "image") {
-      target.data.referenceImageUrl = typeof source.data.url === "string" ? source.data.url : undefined;
-      target.data.referenceImageName = String(source.data.mediaName || source.data.label || "参考图片");
-    } else {
-      target.data.referenceImageUrl = undefined;
-      target.data.referenceImageName = undefined;
+    const source = imageSource(connection.source);
+    if (source && target.data.referenceImageUrl) {
+      ElMessage.warning("已连接新的图片来源；现有锁定首帧保持不变，请在节点面板中确认后再更新。");
     }
+    edges.value = [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
+    if (source && !target.data.referenceImageUrl) void lockNewImageReference(target.id, source);
+    return;
   }
   edges.value = [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
 }
@@ -1110,13 +1214,6 @@ function onEdgeClick({ event, edge }: EdgeMouseEvent) {
 function disconnectEdge() {
   if (!edgeMenu.value) return;
   const edge = edges.value.find((item) => item.id === edgeMenu.value?.id);
-  if (edge?.targetHandle === "image") {
-    const target = nodes.value.find((node) => node.id === edge.target);
-    if (target?.type === "videoGeneration") {
-      target.data.referenceImageUrl = undefined;
-      target.data.referenceImageName = undefined;
-    }
-  }
   flow.removeEdges(edgeMenu.value.id);
   edgeMenu.value = undefined;
 }

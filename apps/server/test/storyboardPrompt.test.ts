@@ -27,4 +27,20 @@ describe("storyboard video prompt", () => {
     expect(result).toContain("镜头开始状态：女孩双手拿着翻开的旧相册");
     expect(result).toContain("生成内容：女孩翻到相册最后一页，镜头缓慢推近");
   });
+
+  test("includes authored screen text, overlay copy, sound and transition in the final prompt", () => {
+    const result = composeVideoPrompt({
+      prompt: "产品海报快速推近",
+      continuity: {
+        screenText: "今日步数：328 步",
+        overlayText: "立即扫码",
+        audioCue: "重低音咚声 + whoosh",
+        transition: "闪白",
+      },
+    });
+    expect(result).toContain("画面内必须准确显示的文字：今日步数：328 步");
+    expect(result).toContain("后期叠加文案预留安全区域");
+    expect(result).toContain("声音设计提示（后期音轨）：重低音咚声 + whoosh");
+    expect(result).toContain("剪辑转场交接点：闪白");
+  });
 });

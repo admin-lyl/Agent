@@ -35,9 +35,9 @@
         </div>
         <div v-if="audioPlan" class="audioSummary">
           <label><b>BGM</b><input v-model="audioPlan.bgm" aria-label="背景音乐方案" /></label>
-          <label><b>环境音</b><input v-model="audioPlan.ambience" aria-label="环境音方案" /></label>
+          <label><b>音效/氛围</b><input v-model="audioPlan.ambience" aria-label="音效和环境音方案" /></label>
           <label><b>旁白</b><input v-model="audioPlan.voice" aria-label="旁白方案" /></label>
-          <label><b>字幕样式</b><input v-model="audioPlan.subtitleStyle" aria-label="字幕样式" /></label>
+          <label><b>字幕节奏/样式</b><input v-model="audioPlan.subtitleStyle" aria-label="字幕节奏和样式" /></label>
         </div>
         <p v-if="!plan && analysis?.explicitShots.length" class="timelineDetected">
           已从原文识别到 {{ analysis.explicitShots.length }} 个时间段：{{ analysis.explicitShots.map((shot) => shot.duration + '秒').join(' / ') }}，分镜合计 {{ analyzedTimelineDuration }} 秒。
@@ -47,22 +47,22 @@
         <div v-if="!plan && analysis?.explicitShots.length" class="detectedShotList">
           <article v-for="shot in analysis.explicitShots" :key="shot.title + shot.startTime" class="detectedShot">
             <div class="detectedShotTime">{{ shot.startTime }}–{{ shot.endTime }}s</div>
-            <div class="detectedShotBody"><strong>{{ shot.title }}</strong><p>{{ shot.scene }}</p><small v-if="shot.screenText"><b>画面文字</b>{{ shot.screenText }}</small><small v-if="shot.subtitle"><b>字幕</b>{{ shot.subtitle }}</small><small v-if="shot.narration"><b>{{ shot.voiceType || '旁白' }}{{ shot.narrationRole ? ' · ' + shot.narrationRole : '' }}</b>{{ shot.narration }}</small></div>
+            <div class="detectedShotBody"><strong>{{ shot.title }}</strong><p>{{ shot.scene }}</p><small v-if="shot.overlayText"><b>后期文案</b>{{ shot.overlayText }}</small><small v-if="shot.screenText"><b>画面文字</b>{{ shot.screenText }}</small><small v-if="shot.subtitle"><b>字幕</b>{{ shot.subtitle }}</small><small v-if="shot.narration"><b>{{ shot.voiceType || '旁白' }}{{ shot.narrationRole ? ' · ' + shot.narrationRole : '' }}</b>{{ shot.narration }}</small><small v-if="shot.audioCue"><b>声音</b>{{ shot.audioCue }}</small><small v-if="shot.transition"><b>转场</b>{{ shot.transition }}</small></div>
           </article>
         </div>
       </section>
 
       <section v-if="storyBible" class="storyBible">
         <div class="sectionTitle"><div><span>CONTINUITY BIBLE</span><h2>全局连续性设定</h2></div><p>以下设定会自动加入每个镜头的生成提示词</p></div>
-        <div class="bibleGrid"><label>故事主线<textarea v-model="storyBible.premise" rows="2" /></label><label>人物统一设定<textarea v-model="storyBible.characters" rows="2" /></label><label>场景统一设定<textarea v-model="storyBible.setting" rows="2" /></label><label>视觉统一规则<textarea v-model="storyBible.visualRules" rows="2" /></label></div>
+        <div class="bibleGrid"><label>故事主线<textarea v-model="storyBible.premise" rows="2" @input="markStoryBibleEdited('premise')" /></label><label>人物统一设定<textarea v-model="storyBible.characters" rows="2" @input="markStoryBibleEdited('characters')" /></label><label>场景统一设定<textarea v-model="storyBible.setting" rows="2" @input="markStoryBibleEdited('setting')" /></label><label>视觉统一规则<textarea v-model="storyBible.visualRules" rows="2" @input="markStoryBibleEdited('visualRules')" /></label></div>
       </section>
 
       <section class="settingsBar" aria-label="分镜设置">
         <label><span>目标时长（秒）</span><input ref="durationInput" v-model.number="duration" type="number" min="5" max="120" step="1" /></label>
         <label :title="analysis?.explicitShots.length ? '原文已有明确分镜，数量按原脚本保留；生成后可添加或删除镜头' : ''"><span>分镜数量</span><input ref="shotCountInput" v-model.number="shotCount" type="number" min="1" max="24" step="1" :disabled="!!analysis?.explicitShots.length" /></label>
-        <label><span>画面比例</span><select ref="ratioInput" v-model="ratio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>
-        <label><span>创作节奏</span><select ref="paceInput" v-model="pace"><option value="快节奏">快节奏</option><option value="标准">标准</option><option value="舒缓">舒缓</option></select></label>
-        <label><span>视觉风格</span><input ref="styleInput" v-model="style" type="text" maxlength="80" /></label>
+        <label><span>画面比例</span><select ref="ratioInput" v-model="ratio" @change="syncVisualSettings"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>
+        <label><span>创作节奏</span><select ref="paceInput" v-model="pace" @change="syncVisualSettings"><option value="快节奏">快节奏</option><option value="标准">标准</option><option value="舒缓">舒缓</option></select></label>
+        <label><span>视觉风格</span><input ref="styleInput" v-model="style" type="text" maxlength="80" @change="syncVisualSettings" /></label>
         <button class="regenerateButton" type="button" :disabled="loading || analyzing || !analysis" @click="regenerate"><IconRefresh :size="15" />{{ plan ? '重新规划' : '生成分镜脚本' }}</button>
       </section>
 
@@ -100,8 +100,13 @@
                 <label class="fieldLabel">字幕<textarea v-model="shot.subtitle" rows="2" placeholder="无字幕" /></label>
                 <label class="fieldLabel">{{ shot.voiceType || '旁白' }} <input v-model="shot.narrationRole" class="roleInput" placeholder="说话人/角色（可选）" /><textarea v-model="shot.narration" rows="2" :placeholder="'无' + (shot.voiceType || '旁白')" /></label>
               </div>
+              <div v-if="detected?.contentType === 'advertisement' || shot.overlayText" class="dialogueGrid">
+                <label class="fieldLabel">后期叠加文案<textarea v-model="shot.overlayText" rows="2" placeholder="标题、卖点、价格或 CTA；由后期排版" /></label>
+                <label class="fieldLabel">音效 / 配音提示<textarea v-model="shot.audioCue" rows="2" placeholder="音效、配音与节拍提示" /></label>
+              </div>
+              <label v-if="detected?.contentType === 'advertisement' || shot.transition" class="fieldLabel">转场 / 剪辑交接<textarea v-model="shot.transition" rows="2" placeholder="硬切、闪白、滑动、缩放、淡出定格" /></label>
               <label v-if="shot.screenText" class="fieldLabel">道具/屏幕文字<textarea v-model="shot.screenText" rows="2" /></label>
-              <div class="continuityGrid"><label>开始状态<textarea :value="shot.startState" rows="2" readonly aria-label="自动承接上一镜头结束状态" /></label><label>结束状态<textarea v-model="shot.endState" rows="2" @input="refreshContinuity" /></label></div>
+              <div class="continuityGrid"><label>开始状态<textarea :value="shot.startState" rows="2" readonly aria-label="自动承接上一镜头结束状态" /></label><label>结束状态<textarea v-model="shot.endState" rows="2" @input="refreshContinuity()" /></label></div>
               <p class="continuityLink" :class="{ first: index === 0 }">{{ index === 0 ? '建立人物与场景基准' : '承接上一镜头：开始状态会与上一镜头结束状态保持一致' }}</p>
               <label class="fieldLabel">视频生成提示词 <span class="aiAdded">AI 补充，可编辑</span><textarea v-model="shot.videoPrompt" rows="4" aria-label="视频生成提示词" /></label>
               <div class="shotMeta"><span><b>运镜</b>{{ shot.camera }}</span><span><b>声音</b>{{ shot.narration ? (shot.narrationRole || '旁白') : '无' }}</span></div>
@@ -137,6 +142,8 @@ const shotCount = ref(Math.max(1, Math.min(24, Math.round(parsedDuration / 5))))
 const ratio = ref("16:9");
 const style = ref("电影感");
 const pace = ref("标准");
+const storyBibleEditedFields = new Set<keyof StoryBible>();
+let automaticVisualRuleTokens: string[] = [];
 const analyzing = ref(false);
 const analysisError = ref("");
 const analysis = ref<StoryboardAnalysis>();
@@ -161,8 +168,9 @@ const detectedChips = computed(() => detected.value ? [
   { key: "duration", label: "目标时长", value: duration.value + " 秒" },
   { key: "shotCount", label: "分镜数量", value: shotCount.value + " 个" },
   { key: "ratio", label: "画面比例", value: ratio.value },
-  { key: "pace", label: "创作节奏", value: pace.value },
+  { key: "pace", label: "创作节奏", value: detected.value.paceDetail || pace.value },
   { key: "style", label: "视觉风格", value: style.value },
+  ...(detected.value.contentType === "advertisement" ? [{ key: "style", label: "内容类型", value: "动态海报广告" }] : []),
   ...(detected.value.characters ? [{ key: "style", label: "人物", value: detected.value.characters }] : []),
 ] : []);
 const continuityIssues = computed(() => {
@@ -184,10 +192,15 @@ async function generate() {
     shotCount.value = result.shots.length;
     const plannedAudio = result.audioPlan || { bgm: "", ambience: "", voice: "", subtitleStyle: "" };
     result.audioPlan = { ...plannedAudio, ...(audioPlan.value || {}) };
-    result.storyBible = { ...(result.storyBible || result.detected && analysis.value?.storyBible || { premise: "", characters: "", setting: "", visualRules: "" }), ...(storyBible.value || {}) };
-    audioPlan.value = result.audioPlan;
-    storyBible.value = result.storyBible;
+    const plannedStoryBible = result.storyBible || analysis.value?.storyBible || { premise: "", characters: "", setting: "", visualRules: "" };
+    result.storyBible = { ...plannedStoryBible };
+    if (storyBible.value) {
+      for (const field of storyBibleEditedFields) result.storyBible[field] = storyBible.value[field];
+    }
     plan.value = normalizeStoryboardContinuity(result, props.prompt);
+    audioPlan.value = result.audioPlan;
+    storyBible.value = { ...plan.value.storyBible! };
+    automaticVisualRuleTokens = [style.value, pace.value, ratio.value];
   } catch (error) { errorMessage.value = error instanceof Error ? error.message : "分镜规划失败"; }
   finally { loading.value = false; }
 }
@@ -195,9 +208,12 @@ async function analyze() {
   analyzing.value = true; analysisError.value = "";
   try {
     const result = await analyzeStoryboard(props.prompt);
+    if (result.detected.contentType === "advertisement" && !result.detected.title) result.detected.title = `${result.detected.targetDuration}秒动态海报广告`;
     analysis.value = result;
-    audioPlan.value = { ...result.audioPlan };
+    audioPlan.value = { ...result.audioPlan, bgm: result.detected.bgm || result.audioPlan.bgm, ambience: result.detected.ambience || result.audioPlan.ambience, voice: result.detected.voice || result.audioPlan.voice, subtitleStyle: result.detected.subtitleStyle || result.audioPlan.subtitleStyle };
     storyBible.value = { ...result.storyBible };
+    storyBibleEditedFields.clear();
+    automaticVisualRuleTokens = [result.detected.style, result.detected.paceDetail || result.detected.pace, result.detected.ratio];
     duration.value = result.detected.targetDuration;
     shotCount.value = result.detected.shotCount;
     ratio.value = result.detected.ratio;
@@ -207,6 +223,36 @@ async function analyze() {
   finally { analyzing.value = false; }
 }
 function modelDurationFor(value: number): 5 | 10 | 15 { return value <= 5 ? 5 : value <= 10 ? 10 : 15; }
+function applyStoryBibleToPlan() {
+  if (!plan.value || !storyBible.value) return;
+  plan.value = normalizeStoryboardContinuity({ ...plan.value, storyBible: { ...storyBible.value } }, props.prompt);
+}
+function markStoryBibleEdited(field: keyof StoryBible) {
+  storyBibleEditedFields.add(field);
+  applyStoryBibleToPlan();
+}
+function syncVisualSettings() {
+  if (storyBible.value && !storyBibleEditedFields.has("visualRules")) {
+    const oldTokens = new Set(automaticVisualRuleTokens.filter(Boolean));
+    const preserved = storyBible.value.visualRules
+      .split("；")
+      .map((item) => item.trim())
+      .filter((item) => item && !oldTokens.has(item));
+    const nextTokens = [style.value.trim(), pace.value, ratio.value].filter(Boolean);
+    storyBible.value.visualRules = [...new Set([...nextTokens, ...preserved])].join("；");
+    automaticVisualRuleTokens = nextTokens;
+  }
+  if (!plan.value) return;
+  plan.value.ratio = ratio.value;
+  plan.value.style = style.value;
+  if (plan.value.detected) {
+    plan.value.detected.ratio = ratio.value;
+    plan.value.detected.style = style.value;
+    plan.value.detected.pace = pace.value;
+    plan.value.detected.paceDetail = pace.value;
+  }
+  applyStoryBibleToPlan();
+}
 function syncShotDuration(shot: StoryboardPlan["shots"][number]) {
   const target = Math.max(0.1, Math.min(15, Number(shot.targetDuration ?? shot.duration ?? 5)));
   shot.targetDuration = target; shot.duration = target; shot.modelDuration = modelDurationFor(target); shot.durationSource = "user";
@@ -258,6 +304,7 @@ function removeShot(index: number) {
 function realignContinuity() { if (plan.value) plan.value = normalizeStoryboardContinuity(plan.value, props.prompt); }
 function confirm(autoGenerate: boolean) {
   if (!plan.value?.shots.length || hasUnsupportedDuration.value) return;
+  syncVisualSettings();
   const normalized = normalizeStoryboardContinuity({ ...plan.value, id: plan.value.id || crypto.randomUUID(), duration: duration.value, ratio: ratio.value, style: style.value }, props.prompt);
   emit("confirm", normalized, { autoGenerate });
 }

@@ -1,23 +1,31 @@
 <template>
-  <homePage v-if="page === 'home'" @create="createFromPrompt" @open="openProject" @open-production="openProduction" />
-  <storyboardPage
-    v-else-if="page === 'storyboard'"
-    :prompt="draftPrompt"
-    :submitting="storyboardSubmitting"
-    @cancel="goHome"
-    @confirm="createFromStoryboard" />
-  <canvasPage
-    v-else-if="page === 'canvas' && canvas && project"
-    :key="canvas.id"
-    :canvas-id="canvas.id"
-    :canvas-name="canvas.name"
-    :project-id="project.id"
-    :project-name="project.name"
-    :initial-prompt="initialPrompt"
-    :initial-storyboard="initialStoryboard"
-    @back="goHome"
-    @open-canvas="openCanvas"
-    @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
+  <div class="appShell">
+    <homePage
+      v-if="page === 'home'"
+      @create="createFromPrompt"
+      @open="openProject"
+      @open-production="openProduction"
+      @open-settings="openSettings" />
+    <storyboardPage
+      v-else-if="page === 'storyboard'"
+      :prompt="draftPrompt"
+      :submitting="storyboardSubmitting"
+      @cancel="goHome"
+      @confirm="createFromStoryboard" />
+    <canvasPage
+      v-else-if="page === 'canvas' && canvas && project"
+      :key="canvas.id"
+      :canvas-id="canvas.id"
+      :canvas-name="canvas.name"
+      :project-id="project.id"
+      :project-name="project.name"
+      :initial-prompt="initialPrompt"
+      :initial-storyboard="initialStoryboard"
+      @back="goHome"
+      @open-canvas="openCanvas"
+      @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
+    <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -27,6 +35,7 @@ import homePage from "./pages/home/index.vue";
 import storyboardPage from "./pages/storyboard/index.vue";
 import type { StoryboardPlan } from "./pages/storyboard/storyboardApi";
 import canvasPage from "./pages/canvas/index.vue";
+import settingsDialog from "./pages/settings/settingsDialog.vue";
 import {
   createProjectCanvas,
   createProject,
@@ -43,6 +52,13 @@ const initialPrompt = ref("");
 const initialStoryboard = ref<StoryboardPlan>();
 const draftPrompt = ref("");
 const storyboardSubmitting = ref(false);
+const settingsVisible = ref(false);
+const settingsCategory = ref<"text" | "image" | "media">("text");
+
+function openSettings(category: "text" | "image" | "media") {
+  settingsCategory.value = category;
+  settingsVisible.value = true;
+}
 
 function syncUrl(projectId?: string, canvasId?: string) {
   const url = new URL(window.location.href);
@@ -164,3 +180,10 @@ onMounted(async () => {
   }
 });
 </script>
+
+<style>
+.appShell {
+  width: 100%;
+  height: 100%;
+}
+</style>

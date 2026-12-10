@@ -87,11 +87,24 @@ describe("video first-frame reference API", () => {
     const response = await fetch(`${baseUrl}/api/model/video`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: "同一个人物起身", firstFrame: uploaded.data }),
+      body: JSON.stringify({
+        prompt: "同一个人物起身",
+        firstFrame: uploaded.data,
+        continuity: {
+          screenText: "今日步数：328 步",
+          overlayText: "立即扫码",
+          audioCue: "重低音咚声",
+          transition: "闪白",
+        },
+      }),
     });
     expect(response.status).toBe(202);
     expect(uploadedName).toBe("h3-reference-4c4b6a3be1314ab86138bef4.png");
     expect(submitted?.prompt["19"]).toEqual({ class_type: "LoadImage", inputs: { image: uploadedName } });
     expect(submitted?.prompt["9"].inputs.first_frame).toEqual(["19", 0]);
+    expect(submitted?.prompt["9"].inputs.prompt).toContain("画面内必须准确显示的文字：今日步数：328 步");
+    expect(submitted?.prompt["9"].inputs.prompt).toContain("后期叠加文案预留安全区域");
+    expect(submitted?.prompt["9"].inputs.prompt).toContain("声音设计提示（后期音轨）：重低音咚声");
+    expect(submitted?.prompt["9"].inputs.prompt).toContain("剪辑转场交接点：闪白");
   });
 });
