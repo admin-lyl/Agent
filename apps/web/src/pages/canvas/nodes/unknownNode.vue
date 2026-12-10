@@ -6,7 +6,7 @@
     node-type="unknown"
     :detail="data.originalType || '外部节点'">
     <div class="unknownBody">
-      <p>该节点来自其他版本或插件，暂不支持在 H3 Video 中编辑。</p>
+      <p>该节点来自其他版本或插件，暂不支持在 XiaoF Video 中编辑。</p>
       <code>{{ data.originalType || "unknown" }}</code>
     </div>
   </nodeSkeleton>

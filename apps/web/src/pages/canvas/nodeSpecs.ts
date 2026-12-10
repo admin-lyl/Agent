@@ -39,7 +39,14 @@ export type H3NodeData = {
   sourcePrompt?: string;
   camera?: string;
   narration?: string;
+  narrationRole?: string;
+  voiceType?: "旁白" | "台词" | "";
   duration?: number;
+  targetDuration?: number;
+  modelDuration?: 5 | 10 | 15;
+  durationSource?: "user" | "ai";
+  subtitle?: string;
+  screenText?: string;
   shotNumber?: number;
   storyBeat?: string;
   startState?: string;

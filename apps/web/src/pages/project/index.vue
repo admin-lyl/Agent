@@ -5,7 +5,7 @@
         <IconArrowLeft :size="16" />
         <span>创作台</span>
       </button>
-      <img class="brandMark" src="/brand.svg" alt="H3 Video" />
+      <img class="brandMark" src="/brand.png" alt="H3 Video" />
       <div class="projectTitle">
         <strong :title="project?.name">{{ project?.name || "项目" }}</strong>
         <button class="renameButton" type="button" title="重命名项目" aria-label="重命名项目" @click="rename">✎</button>

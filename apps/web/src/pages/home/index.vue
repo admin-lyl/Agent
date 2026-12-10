@@ -3,8 +3,8 @@
     <aside class="homeSidebar">
       <div>
         <div class="brandLockup">
-          <img class="brandIcon" src="/brand.svg" alt="H3 Video" />
-          <span class="brandText"><strong>H3 Video</strong><small>By Lenovo AI Edge</small></span>
+          <img class="brandIcon" src="/brand.png" alt="XiaoF Video" />
+          <span class="brandText"><strong>XiaoF</strong><small>By Lenovo AI Edge</small></span>
         </div>
         <nav class="mainNav" aria-label="主导航">
           <button class="navItem" :class="{ active: section === 'studio' }" @click="section = 'studio'">
@@ -85,7 +85,13 @@
                 <span class="activeProgress"><i :style="{ width: `${project.production!.progress}%` }" /></span>
                 <small>{{ project.production!.completedShots }}/{{ project.production!.totalShots }} 个镜头 · {{ project.production!.progress }}%</small>
               </div>
-              <button type="button" @click="emit('open-production', project, project.production!.canvasId)">{{ productionAction(project) }}</button>
+              <div class="activeProductionActions">
+                <button v-if="canStop(project)" class="stopProductionButton" type="button" :disabled="!!productionBusy[project.id] || (project.production!.status === 'stopping' && !project.production!.error)" @click="stopProduction(project)">
+                  {{ project.production!.status === 'stopping' ? (project.production!.error ? '重试停止' : '正在停止…') : '停止制作' }}
+                </button>
+                <button v-if="project.production!.status === 'paused'" class="resumeProductionButton" type="button" :disabled="!!productionBusy[project.id]" @click="resumeProduction(project)">{{ productionBusy[project.id] ? '正在继续…' : '继续制作' }}</button>
+                <button type="button" @click="emit('open-production', project, project.production!.canvasId)">{{ productionAction(project) }}</button>
+              </div>
             </article>
           </div>
         </section>
@@ -174,7 +180,7 @@
 
       <assetsPage v-else-if="section === 'assets'" @changed="assetCount = $event" />
 
-      <footer v-if="section !== 'assets'" class="homeFooter"><span>H3 VIDEO STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
+      <footer v-if="section !== 'assets'" class="homeFooter"><span>XIAOF STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
     </main>
 
     <workspacePicker
@@ -208,6 +214,7 @@ import {
   openProjectDirectory,
   renameProject,
   setWorkspace,
+  updateProduction,
   type Project,
   type ProjectCanvas,
   type ProjectDetail,
@@ -238,13 +245,53 @@ const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已�
 const sectionLabel = computed(() => ({ studio: "创作台", projects: "项目", assets: "素材库" })[section.value]);
 const activeProductions = computed(() => projects.value.filter((project) => project.production && !["done"].includes(project.production.status)));
 const refreshTimer = ref<ReturnType<typeof setInterval>>();
+const productionBusy = ref<Record<string, boolean>>({});
+let loadVersion = 0;
 
 function openProject(project: Project) {
   emit("open", project);
 }
 
 function productionStatusLabel(status: ProductionSummary["status"]) {
-  return status === "merging" ? "正在合并成片" : status === "done" ? "制作完成" : status === "failed" ? "制作失败" : status === "paused" ? "已暂停" : "后台制作中";
+  return status === "stopping" ? "正在停止" : status === "merging" ? "正在合并成片" : status === "done" ? "制作完成" : status === "failed" ? "制作失败" : status === "paused" ? "制作已停止" : "后台制作中";
+}
+
+function canStop(project: Project) {
+  return !!project.production && (["queued", "generating", "merging", "stopping"].includes(project.production.status) || (project.production.status === "failed" && project.production.currentShot !== undefined));
+}
+
+async function stopProduction(project: Project) {
+  if (productionBusy.value[project.id]) return;
+  if (project.production?.status !== "stopping") {
+    try {
+      await ElMessageBox.confirm(`停止项目「${project.name}」的当前生成和后续镜头，并取消对应的 ComfyUI 任务。已完成镜头会保留，之后可继续制作。`, "停止制作", { confirmButtonText: "停止制作", cancelButtonText: "继续等待", type: "warning" });
+    } catch { return; }
+  }
+  await changeProduction(project, "stop");
+}
+
+async function resumeProduction(project: Project) {
+  await changeProduction(project, "resume");
+}
+
+async function changeProduction(project: Project, action: "stop" | "resume") {
+  if (productionBusy.value[project.id]) return;
+  productionBusy.value[project.id] = true;
+  ++loadVersion;
+  try {
+    const state = await updateProduction(project.id, { action });
+    const current = projects.value.find((item) => item.id === project.id);
+    if (current?.production) {
+      current.production = { ...current.production, status: state.status, stage: state.stage, progress: state.progress, error: state.error, updatedAt: state.updatedAt, completedShots: state.shots.filter((shot) => shot.status === "done").length, totalShots: state.shots.length };
+    }
+    if (action === "stop") ElMessage.info(state.status === "paused" ? "制作已停止" : "正在停止，确认任务退出后可继续制作");
+    else ElMessage.success("已继续制作");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "更新制作任务失败");
+  } finally {
+    productionBusy.value[project.id] = false;
+    await load(true);
+  }
 }
 
 function productionAction(project: Project) {
@@ -252,14 +299,16 @@ function productionAction(project: Project) {
 }
 
 async function load(background = false) {
+  const version = ++loadVersion;
   if (!background) loading.value = true;
   try {
     const [workspaceInfo, projectList] = await Promise.all([getWorkspace(), listProjects()]);
+    if (version !== loadVersion) return;
     workspace.value = workspaceInfo;
-    projects.value = projectList;
+    projects.value = projectList.map((project) => productionBusy.value[project.id] ? projects.value.find((item) => item.id === project.id) ?? project : project);
     errorMessage.value = "";
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "读取工作目录失败";
+    if (version === loadVersion) errorMessage.value = error instanceof Error ? error.message : "读取工作目录失败";
   } finally {
     if (!background) loading.value = false;
   }
@@ -499,8 +548,13 @@ onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value
 .activeProductionBody>div span { color:var(--accent);white-space:nowrap; }
 .activeProgress { height:5px;overflow:hidden;border-radius:5px;background:#343d35; }
 .activeProgress i { display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s ease; }
-.activeProductionCard>button { align-self:end;padding:7px 0;border:0;background:transparent;color:#b8d0ae;font-size:10px;white-space:nowrap;cursor:pointer; }
-.activeProductionCard>button:hover { color:var(--accent); }
+.activeProductionActions { display:flex;flex-direction:column;align-items:stretch;gap:9px; }
+.activeProductionActions button { padding:7px 10px;border:0;border-radius:6px;background:transparent;color:#b8d0ae;font-size:11px;white-space:nowrap;cursor:pointer; }
+.activeProductionActions button:hover { color:var(--accent); }
+.activeProductionActions .stopProductionButton { border:1px solid #91554f;color:#f1a69d;background:#492f2b44; }
+.activeProductionActions .stopProductionButton:hover { border-color:#e8978b;color:#ffb9ad; }
+.activeProductionActions .resumeProductionButton { border:1px solid #657c50;color:var(--accent); }
+.activeProductionActions button:disabled { opacity:.5;cursor:wait; }
 .cardActions { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
 .projectCard:hover .cardActions, .projectCard:focus-within .cardActions { opacity: 1; }
 .cardActions button { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid #ffffff1f; border-radius: 50%; background: #12161380; color: #cfd6d0; font-size: 10px; cursor: pointer; }
@@ -528,7 +582,7 @@ onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value
   .homeTopbar { padding: 0 5%; }
   .projectGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activeProductionCard { grid-template-columns:150px minmax(0,1fr); }
-  .activeProductionCard>button { grid-column:2;justify-self:end; }
+  .activeProductionActions { grid-column:2;justify-self:end;flex-direction:row; }
   .heroSection { margin-bottom: 52px; }
 }
 
@@ -546,7 +600,7 @@ onBeforeUnmount(() => { if (refreshTimer.value) clearInterval(refreshTimer.value
   .heroSection h1 { font-size: 43px; letter-spacing: -1.8px; }
   .projectGrid { grid-template-columns: 1fr; }
   .activeProductionCard { grid-template-columns:1fr; }
-  .activeProductionCard>button { grid-column:auto;justify-self:start; }
+  .activeProductionActions { grid-column:auto;justify-self:start;flex-wrap:wrap; }
   .homeFooter { padding: 15px 20px; font-size: 8px; }
 }
 </style>

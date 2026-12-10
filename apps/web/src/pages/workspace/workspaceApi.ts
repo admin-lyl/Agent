@@ -20,7 +20,7 @@ export type Project = {
   production?: ProductionSummary;
 };
 
-export type ProductionStatus = "queued" | "generating" | "paused" | "merging" | "done" | "failed";
+export type ProductionStatus = "queued" | "generating" | "stopping" | "paused" | "merging" | "done" | "failed";
 export type ProductionSummary = {
   status: ProductionStatus;
   progress: number;
@@ -49,7 +49,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(url, init);
   } catch {
-    throw new Error("无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。");
+    throw new Error("无法连接 XiaoF 后端，请确认一键启动窗口仍在运行。");
   }
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
@@ -93,7 +93,7 @@ export function getProduction(projectId: string) {
   return request<ProductionState | null>(`/api/projects/${encodeURIComponent(projectId)}/production`);
 }
 
-export function updateProduction(projectId: string, input: { canvasId?: string; action: "start" | "pause" | "resume" | "retry" | "merge" }) {
+export function updateProduction(projectId: string, input: { canvasId?: string; action: "start" | "pause" | "resume" | "retry" | "merge" | "stop" }) {
   return request<ProductionState>(`/api/projects/${encodeURIComponent(projectId)}/production`, json(input));
 }
 

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -13,10 +13,14 @@ export type ProductionShot = {
   number: number;
   title: string;
   input: GenerateVideoInput;
+  /** 镜头在最终成片中保留的时长；input.duration 是模型实际生成档位。 */
+  targetDuration?: number;
   referenceImageUrl?: string;
   referenceImageName?: string;
   status: "pending" | "running" | "done" | "failed";
   promptId?: string;
+  /** Persisted before submission; an ambiguous HTTP response must never allow duplicate submission. */
+  submissionUncertain?: boolean;
   file?: ComfyFile;
   url?: string;
   error?: string;
@@ -26,7 +30,7 @@ export type ProductionState = {
   projectId: string;
   canvasId: string;
   title: string;
-  status: "queued" | "generating" | "paused" | "merging" | "done" | "failed";
+  status: "queued" | "generating" | "stopping" | "paused" | "merging" | "done" | "failed";
   progress: number;
   stage: string;
   shots: ProductionShot[];
@@ -40,9 +44,20 @@ type ProjectRef = { id: string; name: string; directory: string };
 type CanvasRef = { id: string; file: string };
 type CanvasDocument = { nodes?: Array<{ type?: string; data?: Record<string, unknown> }>; meta?: Record<string, unknown>; [key: string]: unknown };
 type VideoOutputClient = Pick<ReturnType<typeof createH3Client>, "output">;
-const sleep = (ms: number) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+class StopRequested extends Error { constructor() { super("制作已停止"); this.name = "StopRequested"; } }
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolveDelay, rejectDelay) => {
+  if (signal?.aborted) return rejectDelay(signal.reason ?? new StopRequested());
+  const onAbort = () => { clearTimeout(timer); rejectDelay(signal?.reason ?? new StopRequested()); };
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolveDelay(); }, ms);
+  signal?.addEventListener("abort", onAbort, { once: true });
+});
 const productionFile = (project: ProjectRef) => join(project.directory, "production.json");
 const finalOutputFile = (project: ProjectRef) => join(project.directory, "production", "final.mp4");
+
+function isSqliteBusyError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /database is locked|SQLITE_BUSY/i.test(message);
+}
 
 function safeReadJson<T>(file: string): T | null {
   try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return null; }
@@ -58,21 +73,58 @@ function escapeConcatPath(file: string) {
   return file.replace(/'/g, "'\\''");
 }
 
-async function runFfmpeg(listFile: string, target: string) {
+async function executeFfmpeg(ffmpegArgs: string[], operation: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const direct = process.env.FFMPEG_PATH;
   const useWsl = process.platform === "win32" && !direct;
-  const ffmpegArgs = ["-y", "-f", "concat", "-safe", "0", "-i", useWsl ? wslPath(listFile) : listFile, "-c", "copy", "-movflags", "+faststart", useWsl ? wslPath(target) : target];
   const command = useWsl ? "wsl.exe" : direct || "ffmpeg";
   const args = useWsl
     ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--", "ffmpeg", ...ffmpegArgs]
     : ffmpegArgs;
   await new Promise<void>((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(command, args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     let errorText = "";
+    let stopped = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      signal?.removeEventListener("abort", stopChild);
+      if (killTimer) clearTimeout(killTimer);
+    };
+    const stopChild = () => {
+      stopped = true;
+      child.stdin.write("q\n", () => child.stdin.end());
+      // Killing wsl.exe alone cannot confirm Linux FFmpeg exited. Wait for its real exit.
+      if (!useWsl) killTimer = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2_000);
+    };
+    if (signal?.aborted) stopChild(); else signal?.addEventListener("abort", stopChild, { once: true });
+    child.stdin.on("error", () => { /* FFmpeg may close stdin while finishing. */ });
     child.stderr.on("data", (chunk) => { errorText = (errorText + String(chunk)).slice(-6000); });
-    child.once("error", rejectRun);
-    child.once("exit", (code) => code === 0 ? resolveRun() : rejectRun(new Error(`FFmpeg 合并失败（退出码 ${code}）：${errorText.slice(-1800)}`)));
+    child.once("error", (error) => { cleanup(); rejectRun(error); });
+    child.once("close", (code) => {
+      cleanup();
+      if (stopped) rejectRun(new StopRequested());
+      else if (code === 0) resolveRun();
+      else rejectRun(new Error(`FFmpeg ${operation}失败（退出码 ${code}）：${errorText.slice(-1800)}`));
+    });
   });
+}
+
+async function runFfmpeg(listFile: string, target: string, signal?: AbortSignal) {
+  const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+  await executeFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", useWsl ? wslPath(listFile) : listFile, "-c", "copy", "-movflags", "+faststart", useWsl ? wslPath(target) : target], "合并", signal);
+}
+
+async function trimShot(source: string, target: string, duration: number, signal?: AbortSignal) {
+  const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+  const ffmpegArgs = [
+    "-y", "-i", useWsl ? wslPath(source) : source,
+    "-t", String(Math.max(0.1, duration)),
+    "-map", "0:v:0", "-map", "0:a?",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+    "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
+    useWsl ? wslPath(target) : target,
+  ];
+  await executeFfmpeg(ffmpegArgs, "裁剪", signal);
 }
 
 function publicVideoUrl(projectId: string, file: ComfyFile) {
@@ -91,12 +143,12 @@ function comfyFileFromUrl(value: unknown): ComfyFile | undefined {
   } catch { return undefined; }
 }
 
-export async function copySingleShotOutput(client: VideoOutputClient, shot: ProductionShot, target: string) {
+export async function copySingleShotOutput(client: VideoOutputClient, shot: ProductionShot, target: string, signal?: AbortSignal) {
   if (!shot.file) throw new Error("镜头 " + shot.number + " 没有可输出的视频文件");
   await mkdir(dirname(target), { recursive: true });
-  const response = await client.output(shot.file);
+  const response = await client.output(shot.file, undefined, signal);
   if (!response.body) throw new Error("无法读取镜头 " + shot.number + " 的视频文件");
-  await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target));
+  await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target), signal ? { signal } : {});
 }
 
 export function createProductionManager(options: {
@@ -105,12 +157,19 @@ export function createProductionManager(options: {
   touch: (projectId: string, canvasId: string, time: number) => void;
   readReference?: (project: ProjectRef, url: string, name?: string) => Promise<{ content: Uint8Array; name: string }>;
 }) {
+  type Runtime = { controller: AbortController; started: boolean; finished: boolean; submitting: boolean };
   const active = new Map<string, Promise<void>>();
+  const runtimes = new Map<string, Runtime>();
+  const stopping = new Map<string, Promise<void>>();
   const live = new Map<string, ProductionState>();
   let queue = Promise.resolve();
 
   function read(project: ProjectRef) {
     return live.get(project.id) ?? safeReadJson<ProductionState>(productionFile(project));
+  }
+
+  function assertNotStopping(state: ProductionState, signal?: AbortSignal) {
+    if (state.status === "stopping" || signal?.aborted) throw new StopRequested();
   }
 
   function syncCanvas(canvas: CanvasRef, state: ProductionState) {
@@ -146,9 +205,19 @@ export function createProductionManager(options: {
     const temporary = file + ".tmp";
     writeFileSync(temporary, JSON.stringify(state, null, 2), "utf8");
     renameSync(temporary, file);
-    const canvas = options.findCanvas(state.canvasId);
-    if (canvas && existsSync(canvas.file)) syncCanvas(canvas, state);
-    options.touch(project.id, state.canvasId, state.updatedAt);
+    try {
+      const canvas = options.findCanvas(state.canvasId);
+      if (canvas && existsSync(canvas.file)) syncCanvas(canvas, state);
+    } catch (error) {
+      // A transient SQLite lock must not mark an already-submitted GPU job as failed.
+      if (!isSqliteBusyError(error)) throw error;
+    }
+    try {
+      options.touch(project.id, state.canvasId, state.updatedAt);
+    } catch (error) {
+      // Production state is durably stored in production.json; the SQLite timestamps are only an index.
+      if (!isSqliteBusyError(error)) throw error;
+    }
     return state;
   }
 
@@ -167,6 +236,12 @@ export function createProductionManager(options: {
       updatedAt: state.updatedAt,
       error: state.error,
     };
+  }
+
+  function detail(project: ProjectRef) {
+    const state = read(project);
+    const overview = summary(project);
+    return state && overview ? { ...state, ...overview } : state;
   }
 
   function create(project: ProjectRef, canvas: CanvasRef) {
@@ -192,6 +267,7 @@ export function createProductionManager(options: {
       return {
         id: String(shot.shotId || shot.id || `shot-${index + 1}`),
         number: index + 1,
+        targetDuration: Math.max(0.1, Number(shot.targetDuration || shot.duration || params.duration || 5)),
         title: String(shot.label || shot.title || `镜头 ${index + 1}`),
         input: {
           prompt: effectivePrompt || (prompt ? composeVideoPrompt({ prompt, continuity: hasContinuity ? shot as VideoContinuity : undefined }) : ""),
@@ -205,6 +281,9 @@ export function createProductionManager(options: {
       };
     });
     if (shots.some((shot) => !shot.input.prompt.trim())) throw Object.assign(new Error("部分分镜缺少视频提示词"), { status: 400 });
+    if (shots.some((shot) => (shot.targetDuration || 0) > (shot.input.duration || 5))) {
+      throw Object.assign(new Error("部分镜头的成片时长超过模型生成时长，请提高生成档位或缩短成片时长"), { status: 400 });
+    }
     const state: ProductionState = {
       projectId: project.id, canvasId: canvas.id, title: storyboard?.title || project.name,
       status: "queued", progress: Math.round(shots.filter((shot) => shot.status === "done").length / shots.length * 85), stage: `准备生成 ${shots.length} 个镜头`, shots,
@@ -213,32 +292,66 @@ export function createProductionManager(options: {
     return save(project, state);
   }
 
-  async function waitForVideo(client: ReturnType<typeof createH3Client>, project: ProjectRef, state: ProductionState, shot: ProductionShot) {
+  async function waitForVideo(client: ReturnType<typeof createH3Client>, project: ProjectRef, state: ProductionState, shot: ProductionShot, runtime: Runtime) {
     let job: VideoJobState;
-    if (shot.promptId) job = await client.videoStatus(shot.promptId);
+    if (shot.promptId) job = await client.videoStatus(shot.promptId, runtime.controller.signal);
     else {
       if (!shot.input.firstFrame && shot.referenceImageUrl) {
         if (!options.readReference) throw new Error("当前服务无法读取镜头参考图");
         const reference = await options.readReference(project, shot.referenceImageUrl, shot.referenceImageName);
-        shot.input.firstFrame = await client.uploadImage(reference.content, reference.name);
+        assertNotStopping(state, runtime.controller.signal);
+        shot.input.firstFrame = await client.uploadImage(reference.content, reference.name, runtime.controller.signal);
         save(project, state);
       }
-      const submitted = await client.submitVideo(shot.input);
-      shot.promptId = submitted.promptId;
-      job = { promptId: submitted.promptId, status: "pending" };
+      assertNotStopping(state, runtime.controller.signal);
+      shot.promptId ??= crypto.randomUUID();
+      shot.submissionUncertain = true;
+      runtime.submitting = true;
+      save(project, state);
+      try {
+        // Once POST /prompt starts, let it return so stop can cancel the exact persisted ID.
+        const submitted = await client.submitVideo(shot.input, runtime.controller.signal, shot.promptId);
+        shot.promptId = submitted.promptId;
+        shot.submissionUncertain = false;
+      } catch (error) {
+        if (!(error as { submissionUncertain?: boolean }).submissionUncertain) {
+          shot.promptId = undefined;
+          shot.submissionUncertain = false;
+        }
+        throw error;
+      } finally {
+        runtime.submitting = false;
+      }
+      job = { promptId: shot.promptId, status: "pending" };
     }
+    assertNotStopping(state, runtime.controller.signal);
     shot.status = "running";
     if (state.status !== "paused") state.status = "generating";
     state.stage = `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
     save(project, state);
-    let unknownCount = 0;
     const started = Date.now();
+    const waitTimeout = Number(process.env.H3_TIMEOUT_MS || 1_800_000);
+    let reportedLongWait = false;
     while (job.status !== "done" && job.status !== "failed") {
-      if (Date.now() - started > Number(process.env.H3_TIMEOUT_MS || 1_800_000)) throw new Error("镜头等待超时；重试会继续查询已提交任务");
-      if (job.status === "unknown" && ++unknownCount >= 3) throw new Error("暂未找到已提交的 H3 任务；重试将继续查询，避免重复生成");
-      await sleep(2_000);
-      job = await client.videoStatus(shot.promptId!);
+      if (!reportedLongWait && Date.now() - started > waitTimeout) {
+        state.stage = `镜头等待超过 ${Math.round(waitTimeout / 60_000)} 分钟，仍在查询已提交任务`;
+        shot.error = undefined;
+        save(project, state);
+        reportedLongWait = true;
+      }
+      if (job.status === "checking" || job.status === "unknown") {
+        shot.error = job.error || (job.status === "unknown" ? "暂未在队列或历史记录中找到任务，正在继续查询；不会重复提交" : "暂时无法确认 H3 任务状态，正在重试");
+        const stage = `镜头 ${shot.number}/${state.shots.length} 状态暂时无法确认，正在重试`;
+        if (state.stage !== stage) { state.stage = stage; save(project, state); }
+      } else if (shot.error) {
+        shot.error = undefined;
+        state.stage = `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
+        save(project, state);
+      }
+      await sleep(2_000, runtime.controller.signal);
+      job = await client.videoStatus(shot.promptId!, runtime.controller.signal);
     }
+    assertNotStopping(state, runtime.controller.signal);
     if (job.status === "failed") shot.promptId = undefined;
     if (job.status === "failed" || !job.file) throw new Error(job.error || `镜头 ${shot.number} 生成失败`);
     shot.file = job.file;
@@ -251,14 +364,14 @@ export function createProductionManager(options: {
     save(project, state);
   }
 
-  async function downloadShot(client: ReturnType<typeof createH3Client>, shot: ProductionShot, target: string) {
+  async function downloadShot(client: ReturnType<typeof createH3Client>, shot: ProductionShot, target: string, signal: AbortSignal) {
     if (!shot.file) throw new Error(`镜头 ${shot.number} 没有可合并的视频文件`);
-    const response = await client.output(shot.file);
+    const response = await client.output(shot.file, undefined, signal);
     if (!response.body) throw new Error(`无法读取镜头 ${shot.number} 的视频文件`);
-    await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target));
+    await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target), { signal });
   }
 
-  async function mergeShots(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>) {
+  async function mergeShots(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>, runtime: Runtime) {
     await mkdir(join(project.directory, "production"), { recursive: true });
     state.status = "merging";
     state.merge = { status: "running" };
@@ -270,8 +383,11 @@ export function createProductionManager(options: {
     await mkdir(shotDirectory, { recursive: true });
     const inputs: string[] = [];
     for (const shot of state.shots) {
+      assertNotStopping(state, runtime.controller.signal);
       const target = join(shotDirectory, `${String(shot.number).padStart(3, "0")}.mp4`);
-      await downloadShot(client, shot, target);
+      const source = join(shotDirectory, "source-" + String(shot.number).padStart(3, "0") + ".mp4");
+      await downloadShot(client, shot, source, runtime.controller.signal);
+      await trimShot(source, target, shot.targetDuration || shot.input.duration || 5, runtime.controller.signal);
       inputs.push(target);
       state.progress = Math.min(94, 86 + Math.round((shot.number / state.shots.length) * 8));
       state.stage = `正在准备合并素材 ${shot.number}/${state.shots.length}`;
@@ -280,7 +396,11 @@ export function createProductionManager(options: {
     const listFile = join(directory, "concat.txt");
     const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
     await writeFile(listFile, inputs.map((file) => `file '${escapeConcatPath(useWsl ? wslPath(file) : file)}'`).join("\n"), "utf8");
-    await runFfmpeg(listFile, finalOutputFile(project));
+    const staged = join(directory, "final.partial.mp4");
+    await rm(staged, { force: true });
+    await runFfmpeg(listFile, staged, runtime.controller.signal);
+    assertNotStopping(state, runtime.controller.signal);
+    renameSync(staged, finalOutputFile(project));
     state.status = "done";
     state.progress = 100;
     state.stage = "成片制作完成";
@@ -288,14 +408,25 @@ export function createProductionManager(options: {
     save(project, state);
   }
 
-  async function finalizeSingleShot(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>) {
+  async function finalizeSingleShot(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>, runtime: Runtime) {
     const shot = state.shots[0];
     if (!shot) throw new Error("没有可输出的镜头");
     state.merge = { status: "running" };
     state.stage = "镜头已完成，正在输出成片";
     state.progress = 94;
     save(project, state);
-    await copySingleShotOutput(client, shot, finalOutputFile(project));
+    const targetDuration = shot.targetDuration || shot.input.duration || 5;
+    const staged = join(project.directory, "production", "final.partial.mp4");
+    await rm(staged, { force: true });
+    if (targetDuration < (shot.input.duration || 5)) {
+      const source = join(project.directory, "production", "single-source.mp4");
+      await copySingleShotOutput(client, shot, source, runtime.controller.signal);
+      await trimShot(source, staged, targetDuration, runtime.controller.signal);
+    } else {
+      await copySingleShotOutput(client, shot, staged, runtime.controller.signal);
+    }
+    assertNotStopping(state, runtime.controller.signal);
+    renameSync(staged, finalOutputFile(project));
     state.status = "done";
     state.progress = 100;
     state.stage = "成片输出完成";
@@ -303,19 +434,27 @@ export function createProductionManager(options: {
     save(project, state);
   }
 
-  async function run(project: ProjectRef, state: ProductionState) {
+  async function run(project: ProjectRef, state: ProductionState, runtime: Runtime) {
     const client = createH3Client();
     try {
       for (const shot of state.shots) {
         if (state.status === "paused") return;
+        assertNotStopping(state, runtime.controller.signal);
         if (shot.status === "done") continue;
-        try { await waitForVideo(client, project, state, shot); }
-        catch (error) { shot.status = "failed"; shot.error = error instanceof Error ? error.message : "镜头生成失败"; throw error; }
+        try { await waitForVideo(client, project, state, shot, runtime); }
+        catch (error) {
+          if (error instanceof StopRequested || runtime.controller.signal.aborted || state.status === "stopping") throw new StopRequested();
+          shot.status = "failed";
+          shot.error = error instanceof Error ? error.message : "镜头生成失败";
+          throw error;
+        }
       }
       if (state.status === "paused") return;
-      if (state.shots.length === 1) await finalizeSingleShot(project, state, client);
-      else await mergeShots(project, state, client);
+      assertNotStopping(state, runtime.controller.signal);
+      if (state.shots.length === 1) await finalizeSingleShot(project, state, client, runtime);
+      else await mergeShots(project, state, client, runtime);
     } catch (error) {
+      if (error instanceof StopRequested || runtime.controller.signal.aborted || state.status === "stopping") return;
       const message = error instanceof Error ? error.message : "制作任务失败";
       state.status = "failed";
       state.error = message;
@@ -326,7 +465,7 @@ export function createProductionManager(options: {
   }
 
   function ensure(project: ProjectRef, state: ProductionState) {
-    if (state.status === "done" || state.status === "paused") return;
+    if (state.status === "done" || state.status === "paused" || state.status === "stopping") return;
     const running = active.get(project.id);
     if (running) {
       // 失败/恢复请求可能和旧任务的 finally 重叠；等旧任务收尾后再入队。
@@ -336,14 +475,25 @@ export function createProductionManager(options: {
       });
       return;
     }
+    const runtime: Runtime = { controller: new AbortController(), started: false, finished: false, submitting: false };
+    runtimes.set(project.id, runtime);
     live.set(project.id, state);
-    const promise = queue.then(() => run(project, state)).finally(() => { active.delete(project.id); live.delete(project.id); });
+    const promise = queue.then(async () => {
+      runtime.started = true;
+      await run(project, state, runtime);
+    }).finally(() => {
+      runtime.finished = true;
+      if (active.get(project.id) === promise) active.delete(project.id);
+      if (runtimes.get(project.id) === runtime) runtimes.delete(project.id);
+      if (!stopping.has(project.id) && live.get(project.id) === state) live.delete(project.id);
+    });
     queue = promise.catch(() => undefined);
     active.set(project.id, promise);
   }
 
   function start(project: ProjectRef, canvas: CanvasRef) {
     const existing = read(project);
+    if (existing?.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请等待取消确认后再继续"), { status: 409 });
     const state = existing?.status === "done" || existing?.status === "failed" ? create(project, canvas) : existing || create(project, canvas);
     state.status = "queued";
     state.error = undefined;
@@ -355,6 +505,7 @@ export function createProductionManager(options: {
   function pause(project: ProjectRef, paused: boolean) {
     const state = read(project);
     if (!state) throw Object.assign(new Error("项目没有制作任务"), { status: 404 });
+    if (state.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请等待取消确认后再继续"), { status: 409 });
     state.status = paused ? "paused" : "queued";
     state.stage = paused ? "制作已暂停；当前镜头完成后停止后续任务" : "正在继续制作";
     save(project, state);
@@ -365,6 +516,7 @@ export function createProductionManager(options: {
   function retry(project: ProjectRef) {
     const state = read(project);
     if (!state) throw Object.assign(new Error("项目没有制作任务"), { status: 404 });
+    if (state.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请先重试停止并等待确认"), { status: 409 });
     for (const shot of state.shots) if (shot.status === "failed") { shot.status = "pending"; shot.error = undefined; }
     if (state.merge.status === "failed") state.merge = { status: "pending" };
     state.progress = Math.round(state.shots.filter((shot) => shot.status === "done").length / state.shots.length * 85);
@@ -376,5 +528,104 @@ export function createProductionManager(options: {
     return state;
   }
 
-  return { read, summary, create, start, pause, retry, ensure, syncCanvas, isActive: (id: string) => active.has(id), outputFile: finalOutputFile };
+  async function cancelShot(client: ReturnType<typeof createH3Client>, project: ProjectRef, state: ProductionState, shot: ProductionShot) {
+    const promptId = shot.promptId;
+    if (!promptId) return;
+    const deadline = Date.now() + Number(process.env.H3_CANCEL_TIMEOUT_MS || 30_000);
+    let absentChecks = 0;
+    let lastError = "";
+    while (Date.now() < deadline) {
+      try {
+        const cancellation = await client.cancelVideo(promptId);
+        const status = await client.videoStatus(promptId);
+        if (cancellation.cancelled || status.status === "pending" || status.status === "running") shot.submissionUncertain = false;
+        if (status.status === "done" && status.file) {
+          shot.file = status.file;
+          shot.url = publicVideoUrl(project.id, status.file);
+          shot.status = "done";
+          shot.error = undefined;
+          return;
+        }
+        if (status.status === "failed") break;
+        if (status.status === "unknown" && !shot.submissionUncertain) {
+          absentChecks += 1;
+          if (absentChecks >= 2) break;
+        } else {
+          absentChecks = 0;
+          lastError = shot.submissionUncertain ? "任务提交结果尚未确认，保留任务 ID 以防重复生成" : status.error || `任务仍处于 ${status.status} 状态`;
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "无法连接 ComfyUI";
+      }
+      await sleep(1_000);
+    }
+    if (Date.now() >= deadline) throw new Error(lastError || `未能确认 ComfyUI 任务 ${promptId} 已停止`);
+    shot.promptId = undefined;
+    shot.submissionUncertain = false;
+    shot.file = undefined;
+    shot.url = undefined;
+    shot.error = undefined;
+    shot.status = "pending";
+  }
+
+  async function settleStop(project: ProjectRef, state: ProductionState) {
+    const runtime = runtimes.get(project.id);
+    const submissionDeadline = Date.now() + 45_000;
+    while (runtime?.submitting && Date.now() < submissionDeadline) await sleep(100);
+    if (runtime?.submitting) throw new Error("任务提交尚未结束，暂时无法确认取消");
+
+    const client = createH3Client();
+    for (const shot of state.shots.filter((item) => item.status !== "done" && item.promptId)) {
+      await cancelShot(client, project, state, shot);
+      save(project, state);
+    }
+    const workerDeadline = Date.now() + 10_000;
+    while (runtime?.started && !runtime.finished && Date.now() < workerDeadline) await sleep(50);
+    if (runtime?.started && !runtime.finished) throw new Error("本地制作进程尚未退出");
+
+    for (const shot of state.shots) {
+      if (shot.status === "running") shot.status = "pending";
+    }
+    if (state.merge.status === "running") state.merge = { status: "pending" };
+    state.status = "paused";
+    state.error = undefined;
+    state.progress = Math.round(state.shots.filter((shot) => shot.status === "done").length / state.shots.length * 85);
+    state.stage = "制作已停止；已完成镜头已保留，可继续制作";
+    save(project, state);
+  }
+
+  function stop(project: ProjectRef) {
+    const state = read(project);
+    if (!state) throw Object.assign(new Error("项目没有制作任务"), { status: 404 });
+    if (state.status === "done") throw Object.assign(new Error("项目制作已经完成"), { status: 409 });
+    if (state.status === "paused") return state;
+    state.status = "stopping";
+    state.error = undefined;
+    state.stage = "正在停止制作并取消模型任务…";
+    live.set(project.id, state);
+    save(project, state);
+    runtimes.get(project.id)?.controller.abort(new StopRequested());
+    if (!stopping.has(project.id)) {
+      const task = settleStop(project, state).catch((error) => {
+        state.status = "stopping";
+        state.error = error instanceof Error ? error.message : "无法确认制作任务已停止";
+        state.stage = `停止尚未确认：${state.error}；可重试停止`;
+        save(project, state);
+      }).finally(() => {
+        if (stopping.get(project.id) === task) stopping.delete(project.id);
+        if (!active.has(project.id) && live.get(project.id) === state) live.delete(project.id);
+      });
+      stopping.set(project.id, task);
+    }
+    return state;
+  }
+
+  return {
+    read, summary, detail, create, start, pause, retry, stop, ensure, syncCanvas,
+    isActive: (id: string) => {
+      const project = options.findProject(id);
+      return (!!runtimes.get(id)?.started && active.has(id)) || stopping.has(id) || !!(project && read(project)?.status === "stopping");
+    },
+    outputFile: finalOutputFile,
+  };
 }

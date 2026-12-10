@@ -23,7 +23,7 @@ const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>(
 const production = inject(productionContextKey, undefined);
 const busy = ref(false);
 const state = computed(() => production?.state.value ?? null);
-const working = computed(() => !!state.value && ["queued", "generating", "merging"].includes(state.value.status));
+const working = computed(() => !!state.value && ["queued", "generating", "merging", "stopping"].includes(state.value.status));
 const buttonLabel = computed(() => {
   if (!state.value) return "开始制作并自动合并";
   if (state.value.status === "failed") return "重试制作";
@@ -32,6 +32,7 @@ const buttonLabel = computed(() => {
   return "后台制作中";
 });
 const displayButtonLabel = computed(() => {
+  if (state.value?.status === "stopping") return "正在停止…";
   if (props.data.totalShots !== 1) return buttonLabel.value;
   if (!state.value) return "开始生成并输出";
   if (state.value.status === "failed") return "重试生成";

@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import type { Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../src/serverApp";
+
+const originalStoryboardUrl = process.env.H3_STORYBOARD_URL;
+let apiServer: Server | undefined;
+let plannerServer: ReturnType<typeof Bun.serve> | undefined;
+let database: Database | undefined;
+let dataDirectory = "";
+let baseUrl = "";
+let plannerResult: Record<string, unknown> | undefined;
+let receivedPlanningBrief = "";
+
+beforeEach(async () => {
+  plannerResult = undefined;
+  receivedPlanningBrief = "";
+  plannerServer = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (request.method === "POST" && url.pathname === "/api/storyboard" && plannerResult) {
+        const body = await request.json() as { brief?: string };
+        receivedPlanningBrief = body.brief || "";
+        return Response.json({ planning_id: "test-plan" });
+      }
+      if (request.method === "GET" && url.pathname === "/api/storyboard/test-plan" && plannerResult) {
+        return Response.json({ status: "complete", result: plannerResult });
+      }
+      return new Response("planner unavailable", { status: 503 });
+    },
+  });
+  process.env.H3_STORYBOARD_URL = `http://127.0.0.1:${plannerServer.port}`;
+  dataDirectory = mkdtempSync(join(tmpdir(), "h3-storyboard-api-"));
+  database = new Database(":memory:");
+  database.exec(`
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, directory TEXT NOT NULL UNIQUE, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+    CREATE TABLE canvases (id TEXT PRIMARY KEY, projectId TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+  `);
+  apiServer = createApp(database, { dataDirectory }).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    apiServer!.once("listening", resolve);
+    apiServer!.once("error", reject);
+  });
+  const address = apiServer.address();
+  if (!address || typeof address === "string") throw new Error("API test server failed to bind");
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+afterEach(async () => {
+  if (apiServer) await new Promise<void>((resolve) => apiServer!.close(() => resolve()));
+  plannerServer?.stop(true);
+  database?.close();
+  if (dataDirectory) rmSync(dataDirectory, { recursive: true, force: true });
+  apiServer = undefined;
+  plannerServer = undefined;
+  database = undefined;
+  dataDirectory = "";
+  baseUrl = "";
+  plannerResult = undefined;
+  receivedPlanningBrief = "";
+  if (originalStoryboardUrl === undefined) delete process.env.H3_STORYBOARD_URL;
+  else process.env.H3_STORYBOARD_URL = originalStoryboardUrl;
+});
+
+const example = [
+  "视频主题：《海边散步的正确打开方式》",
+  "时长：25 秒",
+  "风格：轻喜剧、小反转、节奏轻快",
+  "人物：两个朋友（A 和 B），A 认真文艺，B 全程拆台",
+  "BGM：前段文艺钢琴，反转后切搞笑轻快节奏",
+  "时间\t画面（AI 生成提示词）\t字幕/旁白",
+  "0-3s\t黄昏海边，A 张开双臂迎风，表情陶醉，B 在后面慢悠悠跟着\t旁白（A 内心）：“海边散步，要用心感受。”",
+  "3-6s\tA 闭眼深呼吸，镜头给到海浪、夕阳、海鸥\t字幕：“风、浪、夕阳，都是诗。”",
+  "6-9s\tB 低头看手机，突然停住，表情严肃\t旁白（B）：“等等。”",
+  "9-12s\tA 被打断，有点不耐烦：“怎么了？别破坏气氛。” B 把手机屏幕转过来\t字幕：“气氛终结者”",
+  "12-16s\t手机屏幕特写：运动步数显示“今日步数：328 步”，旁边一行小字“未达标”\t旁白（B）：“散步可以，步数得凑够。”",
+  "16-20s\tA 愣住两秒，然后两人同时开始原地快走\t字幕：“文艺暂停，KPI 上线”",
+  "20-23s\t两人在海边大步快走，背影一前一后\t旁白：“海风很浪漫，步数更现实。”",
+  "23-25s\t黑屏出大字：“海边散步，别忘了步数。” 小字：“本视频由 AI 脚本生成。”\t结尾字幕",
+  "拍摄提示：",
+  "竖屏 9:16，前段暖金色调，反转后剪辑节奏加快。",
+].join("\n");
+
+describe("storyboard analyze and plan APIs", () => {
+  test("analyzes the complete authored timeline before planning", async () => {
+    const response = await fetch(baseUrl + "/api/storyboard/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: example }),
+    });
+    const payload = await response.json() as { data: { detected: { targetDuration: number; shotCount: number; ratio: string }; explicitShots: Array<Record<string, unknown>> } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.detected).toMatchObject({ targetDuration: 25, shotCount: 8, ratio: "9:16" });
+    expect(payload.data.explicitShots.map((shot) => shot.duration)).toEqual([3, 3, 3, 3, 4, 4, 3, 2]);
+    expect(payload.data.explicitShots[0]).toMatchObject({ startTime: 0, endTime: 3, duration: 3, voiceType: "旁白",
+      scene: "黄昏海边，A 张开双臂迎风，表情陶醉，B 在后面慢悠悠跟着",
+      narrationRole: "A 内心",
+      narration: "海边散步，要用心感受。",
+    });
+    expect(payload.data.explicitShots[1]?.subtitle).toBe("风、浪、夕阳，都是诗。");
+    expect(payload.data.explicitShots[3]).toMatchObject({ voiceType: "台词", narrationRole: "A", narration: "怎么了？别破坏气氛。" });
+    expect(payload.data.explicitShots[4]?.screenText).toBe("今日步数：328 步\n未达标");
+    expect(payload.data.explicitShots[7]?.subtitle).toBe("海边散步，别忘了步数。\n本视频由 AI 脚本生成。");
+  });
+
+  test("keeps authored shot durations if declared total differs", async () => {
+    const prompt = [
+      "视频主题：《时间硬约束》",
+      "时长：30 秒",
+      "0-3s\t第一个明确镜头\t字幕：“第一幕”",
+      "3-7s\t第二个明确镜头\t旁白（B）：“第二幕”",
+    ].join("\n");
+    const response = await fetch(baseUrl + "/api/storyboard/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, duration: 30, shots: 2, ratio: "16:9", style: "电影感", pace: "标准" }),
+    });
+    const payload = await response.json() as { data: { duration: number; shots: Array<{ script: string; startTime?: number; endTime?: number; targetDuration: number; subtitle?: string; narration?: string; narrationRole?: string }> } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.duration).toBe(30);
+    expect(payload.data.shots.map((shot) => shot.targetDuration)).toEqual([3, 4]);
+    expect(payload.data.shots.map((shot) => [shot.startTime, shot.endTime])).toEqual([[0, 3], [3, 7]]);
+    expect(payload.data.shots.map((shot) => shot.script)).toEqual(["第一个明确镜头", "第二个明确镜头"]);
+    expect(payload.data.shots[0]?.subtitle).toBe("第一幕");
+    expect(payload.data.shots[1]).toMatchObject({ narrationRole: "B", narration: "第二幕" });
+  });
+
+  test("keeps authored script and dialogue when Qwen rewrites its returned shot text", async () => {
+    plannerResult = {
+      title: "模型改写标题",
+      durationSeconds: 25,
+      shots: [
+        { title: "改写镜头 1", seconds: 9, script: "完全不同的剧情", action: "一个宇航员驾驶飞船", camera: "低角度推进", videoPrompt: "宇航员驾驶飞船穿过星云", subtitle: "错误字幕", narration: "错误旁白" },
+        ...Array.from({ length: 7 }, (_, index) => ({ title: `改写镜头 ${index + 2}`, seconds: 5, script: "改写镜头", action: "改写动作", camera: "中景", videoPrompt: "改写画面" })),
+      ],
+    };
+    const response = await fetch(baseUrl + "/api/storyboard/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: example, duration: 25, shots: 8, ratio: "9:16", style: "轻喜剧", pace: "快节奏" }),
+    });
+    const payload = await response.json() as { data: { shots: Array<{ script: string; duration: number; targetDuration: number; subtitle?: string; narration?: string; narrationRole?: string; screenText?: string; videoPrompt: string; startState?: string; endState?: string }> } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.shots).toHaveLength(8);
+    expect(payload.data.shots[0]).toMatchObject({
+      script: "黄昏海边，A 张开双臂迎风，表情陶醉，B 在后面慢悠悠跟着",
+      duration: 3,
+      targetDuration: 3,
+      narrationRole: "A 内心",
+      narration: "海边散步，要用心感受。",
+    });
+    expect(payload.data.shots[0]?.videoPrompt).toContain("用户明确画面（最高优先级，必须保留");
+    expect(payload.data.shots[0]?.videoPrompt).toContain("黄昏海边，A 张开双臂迎风");
+    expect(payload.data.shots[0]?.videoPrompt).not.toContain("宇航员");
+    expect(payload.data.shots[1]?.subtitle).toBe("风、浪、夕阳，都是诗。");
+    expect(payload.data.shots[4]?.screenText).toBe("今日步数：328 步\n未达标");
+    expect(payload.data.shots[4]?.videoPrompt).toContain("今日步数：328 步 / 未达标");
+    expect(receivedPlanningBrief).toContain("用户画面：A 被打断，有点不耐烦：“怎么了？别破坏气氛。” B 把手机屏幕转过来");
+    expect(receivedPlanningBrief).toContain("用户字幕：气氛终结者");
+    expect(receivedPlanningBrief).toContain("用户台词（A）：怎么了？别破坏气氛。");
+    expect(receivedPlanningBrief).toContain("画面内必须准确保留的文字：今日步数：328 步 / 未达标");
+    expect(payload.data.shots.slice(1).every((shot, index) => shot.startState === payload.data.shots[index]?.endState)).toBe(true);
+  });
+});

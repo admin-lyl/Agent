@@ -23,18 +23,27 @@ Object.assign(nodes, {
   MiniMaxH3ImageToVideo: { input: { optional: { first_frame: ["IMAGE", {}] } } },
 });
 
-function mockComfy(options: { ram?: number; history?: object; info?: object; queue?: object } = {}) {
+function mockComfy(options: { ram?: number; history?: object; historyStatus?: number; info?: object; queue?: object; queueStatus?: number } = {}) {
   const submitted: Record<string, any>[] = [];
+  const cancelled: string[] = [];
   server = Bun.serve({
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === "/system_stats") return Response.json({ system: { ram_total: options.ram ?? 34_359_738_368 } });
       if (path === "/object_info") return Response.json(options.info ?? nodes);
-      if (path === "/queue") return Response.json(options.queue ?? { queue_running: [], queue_pending: [] });
+      if (path === "/queue") {
+        if (options.queueStatus) return new Response("temporarily unavailable", { status: options.queueStatus });
+        return Response.json(options.queue ?? { queue_running: [], queue_pending: [] });
+      }
       if (path === "/prompt") {
         submitted.push(await request.json() as Record<string, any>);
         return Response.json({ prompt_id: "test-job" });
+      }
+      const cancellation = path.match(/^\/api\/jobs\/([^/]+)\/cancel$/);
+      if (cancellation) {
+        cancelled.push(decodeURIComponent(cancellation[1]!));
+        return Response.json({ cancelled: true });
       }
       if (path === "/upload/image") {
         const form = await request.formData();
@@ -42,7 +51,9 @@ function mockComfy(options: { ram?: number; history?: object; info?: object; que
         expect(image).toBeInstanceOf(File);
         return Response.json({ name: (image as File).name, subfolder: "", type: "input" });
       }
-      if (path.startsWith("/history/") || path === "/history") return Response.json(options.history ?? {
+      if (path.startsWith("/history/") || path === "/history") {
+        if (options.historyStatus) return new Response("temporarily unavailable", { status: options.historyStatus });
+        return Response.json(options.history ?? {
         "other-job": { outputs: { "18": { images: [{ filename: "wrong.mp4" }] } } },
         "test-job": {
           status: { completed: true, status_str: "success" },
@@ -51,7 +62,8 @@ function mockComfy(options: { ram?: number; history?: object; info?: object; que
             "18": { images: [{ filename: "result.mp4", subfolder: "H3-Video", type: "output" }] },
           },
         },
-      });
+        });
+      }
       if (path === "/view") {
         expect(request.headers.get("range")).toBe("bytes=0-3");
         return new Response("test", { status: 206, headers: { "Content-Range": "bytes 0-3/100" } });
@@ -60,10 +72,19 @@ function mockComfy(options: { ram?: number; history?: object; info?: object; que
     },
   });
   process.env.H3_BASE_URL = `http://127.0.0.1:${server.port}`;
-  return { client: createH3Client(), submitted };
+  return { client: createH3Client(), submitted, cancelled };
 }
 
 describe("local H3 integration", () => {
+  test("submits and cancels only the caller-specified ComfyUI task id", async () => {
+    const { client, submitted, cancelled } = mockComfy();
+    const promptId = "4f1df2b0-e2be-4a52-9d8a-a66860d9c6fb";
+    expect(await client.submitVideo({ prompt: "需要停止的镜头" }, undefined, promptId)).toEqual({ promptId: "test-job" });
+    expect(submitted[0]?.prompt_id).toBe(promptId);
+    expect(await client.cancelVideo(promptId)).toEqual({ cancelled: true });
+    expect(cancelled).toEqual([promptId]);
+  });
+
   test("blocks an underprovisioned HiFi service before submitting a GPU task", async () => {
     const { client, submitted } = mockComfy({ ram: 16_417_505_280 });
     const state = await client.health();
@@ -165,6 +186,21 @@ describe("local H3 integration", () => {
     expect(submitted).toHaveLength(1);
     expect(await createH3Client().videoStatus("test-job")).toEqual({ promptId: "test-job", status: "pending" });
     expect(await client.videoStatus("missing-job")).toEqual({ promptId: "missing-job", status: "unknown" });
+  });
+
+  test("keeps checking an accepted job when the history database is temporarily locked", async () => {
+    const { client } = mockComfy({
+      historyStatus: 500,
+      queue: { queue_running: [[1, "test-job", {}]], queue_pending: [] },
+    });
+    expect(await client.videoStatus("test-job")).toMatchObject({ promptId: "test-job", status: "running" });
+  });
+
+  test("reports a temporary status-check outage without treating the accepted job as failed", async () => {
+    const { client } = mockComfy({ historyStatus: 500, queueStatus: 503 });
+    expect(await client.videoStatus("test-job")).toMatchObject({
+      promptId: "test-job", status: "checking", error: expect.stringContaining("正在重试"),
+    });
   });
 
   test("completed tasks with no video report failure rather than waiting forever", async () => {

@@ -8,8 +8,17 @@ export type StoryboardShot = {
   /** 兼容旧版分镜数据；新数据以 videoPrompt 为准。 */
   prompt: string;
   duration: number;
+  targetDuration?: number;
+  modelDuration?: 5 | 10 | 15;
+  durationSource?: "user" | "ai";
+  subtitle?: string;
   camera: string;
   narration: string;
+  narrationRole?: string;
+  voiceType?: "旁白" | "台词" | "";
+  screenText?: string;
+  startTime?: number;
+  endTime?: number;
   storyBeat?: string;
   characters?: string[];
   location?: string;
@@ -29,6 +38,25 @@ export type StoryBible = {
   visualRules: string;
 };
 
+export type StoryboardContinuityFields = Pick<StoryboardShot, "storyBeat" | "startState" | "action" | "endState" | "continuityNotes" | "screenText">;
+
+export function buildEffectiveStoryboardPrompt(shot: StoryboardContinuityFields, storyBible: StoryBible | undefined, basePrompt: string) {
+  if (!storyBible) return basePrompt;
+  return [
+    "故事主线：" + storyBible.premise,
+    "人物统一设定：" + storyBible.characters,
+    "场景统一设定：" + storyBible.setting,
+    "视觉统一规则：" + storyBible.visualRules,
+    "本镜头剧情推进：" + (shot.storyBeat || basePrompt),
+    "镜头开始状态：" + (shot.startState || ""),
+    "本镜头动作：" + (shot.action || basePrompt),
+    "镜头结束状态：" + (shot.endState || ""),
+    shot.continuityNotes || "",
+    shot.screenText ? "画面内必须准确显示的文字：" + shot.screenText.replace(/\n/g, " / ") : "",
+    "生成内容：" + basePrompt,
+  ].filter(Boolean).join("。") + "。";
+}
+
 export type StoryboardPlan = {
   id?: string;
   title: string;
@@ -39,6 +67,27 @@ export type StoryboardPlan = {
   ratio: string;
   style: string;
   storyBible?: StoryBible;
+  detected?: {
+    title: string;
+    targetDuration: number;
+    shotCount: number;
+    ratio: string;
+    style: string;
+    pace: string;
+    characters: string;
+    bgm: string;
+    ambience: string;
+    visualInstructions: string[];
+    explicitShotDurations: boolean;
+  };
+  audioPlan?: { bgm: string; ambience: string; voice: string; subtitleStyle: string };
+};
+
+export type StoryboardAnalysis = {
+  detected: NonNullable<StoryboardPlan["detected"]>;
+  explicitShots: Array<{ title: string; startTime: number; endTime: number; duration: number; scene: string; subtitle: string; screenText: string; narration: string; narrationRole: string; voiceType: "旁白" | "台词" | "" }>;
+  audioPlan: NonNullable<StoryboardPlan["audioPlan"]>;
+  storyBible: StoryBible;
 };
 
 const clean = (value: unknown, fallback = "") => typeof value === "string" && value.trim() ? value.trim() : fallback;
@@ -51,26 +100,17 @@ export function normalizeStoryboardContinuity(plan: StoryboardPlan, originalProm
     visualRules: clean(plan.storyBible?.visualRules, (plan.style || "电影感") + "；统一色彩、光线、画幅和镜头语言；无字幕、无水印"),
   };
   let previousEnd = "";
-  const shots = plan.shots.map((shot, index) => {
+  const sourceShots = plan.shots.map((shot) => ({ ...shot }));
+  const shots = sourceShots.map((shot, index) => {
     const basePrompt = clean(shot.videoPrompt, shot.prompt);
     const storyBeat = clean(shot.storyBeat, clean(shot.script, basePrompt));
     const action = clean(shot.action, storyBeat);
+    // 后续镜头强制承接上一镜头结束状态，保证确认进入画布时数据已经对齐。
     const startState = index === 0 ? clean(shot.startState, "故事开始：" + storyBeat) : previousEnd;
     const endState = clean(shot.endState, action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态");
-    const continuityFrom = index > 0 ? plan.shots[index - 1]?.id : undefined;
+    const continuityFrom = index > 0 ? sourceShots[index - 1]?.id : undefined;
     const continuityNotes = index > 0 ? "必须从上一镜头结束状态直接开始：" + startState : "建立统一人物、场景和视觉基准";
-    const continuityContext = [
-      "故事主线：" + storyBible.premise,
-      "人物统一设定：" + storyBible.characters,
-      "场景统一设定：" + storyBible.setting,
-      "视觉统一规则：" + storyBible.visualRules,
-      "本镜头剧情推进：" + storyBeat,
-      "镜头开始状态：" + startState,
-      "本镜头动作：" + action,
-      "镜头结束状态：" + endState,
-      continuityNotes,
-      "生成内容：" + basePrompt,
-    ].join("。") + "。";
+    const continuityContext = buildEffectiveStoryboardPrompt({ storyBeat, startState, action, endState, continuityNotes, screenText: shot.screenText }, storyBible, basePrompt);
     previousEnd = endState;
     return { ...shot, script: clean(shot.script, storyBeat), videoPrompt: basePrompt, prompt: basePrompt, storyBeat, characters: shot.characters?.length ? shot.characters : [], location: clean(shot.location, storyBible.setting), startState, action, endState, continuityFrom, continuityNotes, effectiveVideoPrompt: continuityContext };
   });
@@ -83,6 +123,7 @@ export async function planStoryboard(input: {
   shots?: number;
   ratio?: string;
   style?: string;
+  pace?: string;
 }) {
   let response: Response;
   try {
@@ -92,11 +133,27 @@ export async function planStoryboard(input: {
       body: JSON.stringify(input),
     });
   } catch {
-    throw new Error("无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。");
+    throw new Error("无法连接 XiaoF 后端，请确认一键启动窗口仍在运行。");
   }
   const payload = await response.json().catch(() => undefined) as
     | { data?: StoryboardPlan; message?: string }
     | undefined;
   if (!response.ok || !payload?.data) throw new Error(payload?.message || "分镜规划失败");
+  return payload.data;
+}
+
+export async function analyzeStoryboard(prompt: string) {
+  let response: Response;
+  try {
+    response = await fetch("/api/storyboard/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt }),
+    });
+  } catch {
+    throw new Error("无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。");
+  }
+  const payload = await response.json().catch(() => undefined) as { data?: StoryboardAnalysis; message?: string } | undefined;
+  if (!response.ok || !payload?.data) throw new Error(payload?.message || "创作要求识别失败");
   return payload.data;
 }

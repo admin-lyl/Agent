@@ -11,6 +11,11 @@
         <p>{{ data.script }}</p>
       </div>
       <div v-if="data.continuityNotes" class="continuityReference inlineEditor"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span></div>
+      <div class="storyboardDetails">
+        <div v-if="data.subtitle" class="shotNarration subtitle"><strong>字幕</strong><p>{{ data.subtitle }}</p></div>
+        <div v-if="data.narration" class="shotNarration"><strong>{{ data.voiceType || '旁白' }}<span v-if="data.narrationRole">（{{ data.narrationRole }}）</span></strong><p>{{ data.narration }}</p></div>
+        <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
+      </div>
       <textarea
         v-model="prompt"
         class="genPrompt inlineEditor nodrag nowheel"
@@ -48,6 +53,7 @@
       </div>
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>首帧参考已接入</strong><small>{{ firstFrame.name }}</small></span></div>
       <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</span></div>
+      <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
     </div>
     <div class="nodeFooter">
@@ -72,6 +78,15 @@
           <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" @pointerdown.stop @dblclick.stop @wheel.stop />
         </label>
         <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? '已使用首帧参考' : '仅文字连续性' }}</small></div>
+        <div class="storyboardDetails">
+          <div v-if="data.startState || data.endState" class="continuityStates">
+            <span><b>{{ data.continuityFrom ? '承接上一镜头结束' : '开始状态' }}</b>{{ data.startState }}</span>
+            <span><b>本镜头结束</b>{{ data.endState }}</span>
+          </div>
+          <div v-if="data.subtitle" class="shotNarration subtitle"><strong>字幕</strong><p>{{ data.subtitle }}</p></div>
+          <div v-if="data.narration" class="shotNarration"><strong>{{ data.voiceType || '旁白' }}<span v-if="data.narrationRole">（{{ data.narrationRole }}）</span></strong><p>{{ data.narration }}</p></div>
+          <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
+        </div>
         <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" /><span><strong>实际提交的首帧参考</strong><small>{{ firstFrame.name }}</small></span></div>
         <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，可将人物与场景参考实际提交给 MiniMax H3。</div>
         <div class="paramRow">
@@ -162,7 +177,7 @@ const ratio = computed({
 });
 const duration = computed({
   get: () => [5, 10, 15].includes(Number(props.data.params?.duration)) ? Number(props.data.params?.duration) : 5,
-  set: (value: number) => setParam("duration", value),
+  set: (value: number) => { setParam("duration", value); props.data.modelDuration = value as 5 | 10 | 15; },
 });
 const fps = computed({
   get: () => 24,
@@ -192,6 +207,7 @@ function buildEffectivePrompt(basePrompt: string) {
     "本镜头动作：" + (props.data.action || props.data.script || basePrompt),
     "镜头结束状态：" + (props.data.endState || ""),
     props.data.continuityNotes || "",
+    props.data.screenText ? "画面内必须准确显示的文字：" + props.data.screenText.replace(/\n/g, " / ") : "",
     "生成内容：" + basePrompt,
   ].filter(Boolean).join("。") + "。" : basePrompt;
 }
@@ -406,6 +422,16 @@ async function generate() {
 
 .continuityReference { display:grid;gap:2px;padding:6px 8px;border:1px solid var(--el-color-success-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-success-light-9);color:var(--el-text-color-secondary);font-size:10px;line-height:1.5 }
 .continuityReference strong { color: var(--el-color-success); }
+.storyboardDetails { display:grid;gap:6px; }
+.storyboardDetails .shotNarration { padding:5px 7px; }
+.shotNarration { padding:6px 8px;border-left:2px solid var(--el-border-color);background:var(--el-fill-color-light); }
+.shotNarration strong { display:block;color:var(--el-text-color-secondary);font-size:10px; }
+.shotNarration p { margin:3px 0 0;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word; }
+.shotNarration.subtitle { border-left-color:var(--el-color-primary); }
+.shotNarration.screenText { border-left-color:var(--el-color-warning); }
+.continuityStates { display:grid;grid-template-columns:1fr 1fr;gap:6px;color:var(--el-text-color-secondary);font-size:10px;line-height:1.45; }
+.continuityStates span { min-width:0;padding:5px 6px;border-radius:var(--el-border-radius-small);background:var(--el-fill-color-light);white-space:pre-wrap;word-break:break-word; }
+.continuityStates b { display:block;margin-bottom:2px;color:var(--el-color-success);font-size:9px; }
 
 .genPrompt {
   box-sizing: border-box;
@@ -479,4 +505,5 @@ async function generate() {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.trimNotice{padding:6px 8px;border-radius:6px;background:#2a3026;color:#b8d0ae;font-size:10px}
 </style>

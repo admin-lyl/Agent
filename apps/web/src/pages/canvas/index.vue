@@ -5,7 +5,7 @@
         <IconArrowLeft :size="16" />
         <span>创作台</span>
       </button>
-      <img class="brandMark" src="/brand.svg" alt="H3 Video" />
+      <img class="brandMark" src="/brand.png" alt="H3 Video" />
       <span class="projectName" :title="projectName">{{ projectName }}</span>
       <span class="projectSeparator">/</span>
       <input
@@ -50,7 +50,7 @@
     <div
       ref="workspace"
       class="canvasWorkspace"
-      :class="{ edgesHidden: !showEdges, handMode: tool === 'hand' }"
+      :class="{ edgesHidden: !showEdges, handMode: handModeActive }"
       @dblclick.capture="onCanvasDblClick"
       @dragover.prevent
       @drop="onDrop">
@@ -65,9 +65,11 @@
         :min-zoom="0.1"
         :max-zoom="4"
         :pan-on-drag="panOnDrag"
-        :selection-on-drag="tool !== 'hand'"
+        :pan-activation-key-code="tool === 'move' ? 'Control' : null"
+        :selection-on-drag="!handModeActive"
         :selection-key-code="selectionKeyCode"
         :multi-selection-key-code="'Shift'"
+        :nodes-draggable="!handModeActive"
         :delete-key-code="null"
         :zoom-on-scroll="true"
         :pan-on-scroll="false"
@@ -236,6 +238,7 @@ const dirty = ref(false);
 const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
 const nameDraft = ref(props.canvasName);
 const tool = ref<"move" | "hand" | "select">("move");
+const controlPressed = ref(false);
 const snapEnabled = ref(false);
 const showEdges = ref(true);
 const agentVisible = ref(!!props.initialStoryboard);
@@ -271,8 +274,10 @@ const ctxMenu = reactive({
   nodeId: "",
 });
 
+const temporaryHandActive = computed(() => tool.value === "move" && controlPressed.value);
+const handModeActive = computed(() => tool.value === "hand" || temporaryHandActive.value);
 const panOnDrag = computed<boolean | number[]>(() => {
-  if (tool.value === "hand") return true;
+  if (handModeActive.value) return true;
   return [1];
 });
 const selectionKeyCode = computed(() => (tool.value === "select" ? true : "Shift"));
@@ -414,6 +419,7 @@ async function startProductionAction(action: "start" | "resume" | "merge" | "ret
 }
 
 async function mergeOrStart() {
+  if (production.value?.status === "stopping") throw new Error("项目正在停止，请等待取消确认后再继续");
   // “进入画布精修”后应以当前画布内容制作，先把刚编辑的提示词和参数落盘。
   while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
@@ -437,6 +443,8 @@ provide(productionContextKey, {
 
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("keyup", onKeyup);
+  window.addEventListener("blur", resetTemporaryHand);
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   flow.onConnectEnd(onConnectEnd);
   flow.onConnectStart((params) => {
@@ -491,7 +499,14 @@ onMounted(async () => {
         scriptNode.data.label = shot.title || `镜头 ${index + 1}`;
         const script = shot.script || shot.prompt;
         const videoPrompt = shot.videoPrompt || shot.prompt;
-        scriptNode.data.text = [`脚本：${script}`, `时长：${shot.duration} 秒`, `运镜：${shot.camera}`, shot.narration ? `旁白：${shot.narration}` : ""].filter(Boolean).join("\n\n");
+        scriptNode.data.text = [
+          `脚本：${script}`,
+          `成片时长：${shot.targetDuration || shot.duration} 秒`,
+          `运镜：${shot.camera}`,
+          shot.subtitle ? `字幕：${shot.subtitle}` : "",
+          shot.narration ? `${shot.voiceType || "旁白"}${shot.narrationRole ? `（${shot.narrationRole}）` : ""}：${shot.narration}` : "",
+          shot.screenText ? `画面内文字：${shot.screenText}` : "",
+        ].filter(Boolean).join("\n\n");
         scriptNode.data.storyboardId = props.initialStoryboard?.id || "storyboard";
         scriptNode.data.shotId = shot.id;
         scriptNode.data.script = script;
@@ -499,7 +514,13 @@ onMounted(async () => {
         scriptNode.data.sourcePrompt = props.initialPrompt;
         scriptNode.data.camera = shot.camera;
         scriptNode.data.narration = shot.narration;
+        scriptNode.data.narrationRole = shot.narrationRole;
+        scriptNode.data.voiceType = shot.voiceType;
+        scriptNode.data.subtitle = shot.subtitle;
+        scriptNode.data.screenText = shot.screenText;
         scriptNode.data.duration = shot.duration;
+        scriptNode.data.targetDuration = shot.targetDuration || shot.duration;
+        scriptNode.data.modelDuration = shot.modelDuration;
         scriptNode.data.shotNumber = index + 1;
         scriptNode.data.storyBeat = shot.storyBeat;
         scriptNode.data.startState = shot.startState;
@@ -524,12 +545,21 @@ onMounted(async () => {
         videoNode.data.endState = shot.endState;
         videoNode.data.continuityFrom = shot.continuityFrom;
         videoNode.data.continuityNotes = shot.continuityNotes;
+        videoNode.data.narration = shot.narration;
+        videoNode.data.narrationRole = shot.narrationRole;
+        videoNode.data.voiceType = shot.voiceType;
+        videoNode.data.subtitle = shot.subtitle;
+        videoNode.data.screenText = shot.screenText;
+        videoNode.data.duration = shot.targetDuration || shot.duration;
+        videoNode.data.targetDuration = shot.targetDuration || shot.duration;
+        const targetDuration = Number(shot.targetDuration || shot.duration);
+        videoNode.data.modelDuration = shot.modelDuration || (targetDuration <= 5 ? 5 : targetDuration <= 10 ? 10 : 15);
         videoNode.data.storyBible = props.initialStoryboard?.storyBible;
         videoNode.data.promptSyncStatus = "synced";
         videoNode.data.visualContinuity = "text";
         videoNode.data.sourcePrompt = props.initialPrompt;
         videoNode.data.model = "minimax-h3-local";
-        videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: [5, 10, 15].reduce((best, value) => Math.abs(value - shot.duration) < Math.abs(best - shot.duration) ? value : best, 5), fps: 24 };
+        videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: videoNode.data.modelDuration, fps: 24 };
         createdNodes.push(scriptNode, videoNode);
         createdEdges.push({ id: crypto.randomUUID(), source: scriptNode.id, target: videoNode.id, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
         if (previousScriptId) createdEdges.push({ id: crypto.randomUUID(), source: previousScriptId, target: scriptNode.id, sourceHandle: "text", targetHandle: "continuity", type: "simplebezier" });
@@ -591,6 +621,8 @@ onMounted(() => { void refreshProjectCanvases(); });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("keyup", onKeyup);
+  window.removeEventListener("blur", resetTemporaryHand);
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
@@ -711,6 +743,11 @@ function closeAllMenus() {
 }
 
 function onGlobalPointerDown(event: PointerEvent) {
+  // If the page regained focus while Ctrl was already held, recover the
+  // temporary hand state from the pointer event itself.
+  if (tool.value === "move" && event.button === 0 && event.ctrlKey && workspace.value?.contains(event.target as Node)) {
+    controlPressed.value = true;
+  }
   const target = event.target as HTMLElement | null;
   if (!target) return;
   if (addMenu.visible && !target.closest(".addNodeMenu")) closeAddMenu();
@@ -1254,7 +1291,9 @@ async function saveNodesToAssets(ids: string[]) {
 // ---------- 键盘 ----------
 function onKeydown(event: KeyboardEvent) {
   const target = event.target as HTMLElement | null;
-  if (target?.closest("input, textarea, select, [contenteditable='true'], .el-select")) return;
+  const editing = target?.closest("input, textarea, select, [contenteditable='true'], .el-select");
+  if (event.key === "Control" && !editing) controlPressed.value = true;
+  if (editing) return;
   const command = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   if (command && key === "z") { event.preventDefault(); event.shiftKey ? void redo() : void undo(); }
@@ -1267,6 +1306,14 @@ function onKeydown(event: KeyboardEvent) {
   else if (command && key === "s") { event.preventDefault(); void save(true); }
   else if (key === "delete" || key === "backspace") { event.preventDefault(); deleteSelection(); }
   else if (key === "escape") { closeAllMenus(); deselectAll(); }
+}
+
+function onKeyup(event: KeyboardEvent) {
+  if (event.key === "Control") resetTemporaryHand();
+}
+
+function resetTemporaryHand() {
+  controlPressed.value = false;
 }
 </script>
 
@@ -1392,6 +1439,10 @@ function onKeydown(event: KeyboardEvent) {
 
 .canvasWorkspace.handMode :deep(.vue-flow__pane) {
   cursor: grab;
+}
+
+.canvasWorkspace.handMode :deep(.vue-flow__pane.dragging) {
+  cursor: grabbing;
 }
 
 .canvasWorkspace :deep(.vue-flow__edge-path) {

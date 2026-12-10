@@ -56,7 +56,7 @@
           </div>
         </el-popover>
         <span class="toolDivider" aria-hidden="true" />
-        <el-tooltip content="移动工具" placement="top" :show-arrow="false" :hide-after="0">
+        <el-tooltip content="移动工具（按住 Ctrl + 左键临时平移）" placement="top" :show-arrow="false" :hide-after="0">
           <el-button class="toolButton" text :type="tool === 'move' ? 'primary' : 'default'" :aria-pressed="tool === 'move'" aria-label="移动工具" @click="tool = 'move'">
             <IconPointer :size="18" />
           </el-button>

@@ -5,7 +5,7 @@ export type ComfyFile = { filename: string; subfolder?: string; type?: string };
 export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile };
 export type VideoJobState = {
   promptId: string;
-  status: "pending" | "running" | "done" | "failed" | "unknown";
+  status: "pending" | "running" | "done" | "failed" | "unknown" | "checking";
   file?: ComfyFile;
   error?: string;
 };
@@ -104,6 +104,11 @@ function containsPromptId(value: unknown, promptId: string): boolean {
   return false;
 }
 
+function isTransientStatusError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /database is locked|SQLITE_BUSY|time(?:d\s+out|out)|abort(?:ed)?|fetch failed|ECONNRESET|ECONNREFUSED|EAI_AGAIN|HTTP 5\d\d/i.test(message);
+}
+
 export function createH3Client() {
   const baseUrl = (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/$/, "");
   const timeout = Number(process.env.H3_TIMEOUT_MS ?? 1_800_000);
@@ -114,18 +119,18 @@ export function createH3Client() {
     const response = await fetch(new URL(path, `${baseUrl}/`), { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw new Error(`本地 H3 服务请求失败：HTTP ${response.status}${detail ? ` - ${detail.slice(0, 500)}` : ""}`);
+      throw Object.assign(new Error(`本地 H3 服务请求失败：HTTP ${response.status}${detail ? ` - ${detail.slice(0, 500)}` : ""}`), { status: response.status });
     }
     return response.json() as Promise<Record<string, unknown>>;
   }
 
-  async function health() {
+  async function health(signal?: AbortSignal) {
     const common = { configured: true, provider: "comfyui", baseUrl, model: "MiniMax H3 (local)" };
     let reachable = false;
     try {
-      const stats = await json("system_stats");
+      const stats = await json("system_stats", { signal });
       reachable = true;
-      const nodes = await json("object_info");
+      const nodes = await json("object_info", { signal });
       const system = stats.system as Record<string, unknown> | undefined;
       const graph = workflow({ prompt: "health check" });
       const missingNodes = [...new Set(Object.values(graph).map((node) => node.class_type))].filter((name) => !nodes[name]);
@@ -153,6 +158,7 @@ export function createH3Client() {
       return { ...common, reachable, h3Available: missingNodes.length === 0, ready: !error,
         comfyuiVersion: system?.comfyui_version, ramTotal, missingNodes, missingModels, resourceWarning, error };
     } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
       return { ...common, reachable, h3Available: false, ready: false, error: error instanceof Error ? error.message : "无法连接本地 H3 服务" };
     }
   }
@@ -174,22 +180,56 @@ export function createH3Client() {
     return { filename: uploadedName, subfolder: result?.subfolder ?? "", type: result?.type ?? "input" };
   }
 
-  async function submitVideo(input: GenerateVideoInput, signal?: AbortSignal) {
-    const state = await health();
+  async function submitVideo(input: GenerateVideoInput, signal?: AbortSignal, requestedPromptId?: string) {
+    const state = await health(signal);
     if (!state.ready) throw Object.assign(new Error(state.error || "本地 H3 尚未就绪"), { status: 503 });
-    const submitted = await json("prompt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: workflow(input), client_id: clientId }), signal });
+    signal?.throwIfAborted();
+    const submitted = await json("prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: workflow(input), client_id: clientId, ...(requestedPromptId ? { prompt_id: requestedPromptId } : {}) }),
+      signal,
+    }).catch((error) => {
+      // A lost HTTP response does not prove the GPU job was never accepted.
+      throw Object.assign(error, { submissionUncertain: !error.status || error.status >= 500 });
+    });
     const promptId = typeof submitted.prompt_id === "string" ? submitted.prompt_id : "";
     if (!promptId) throw new Error(`ComfyUI 未返回任务 ID：${JSON.stringify(submitted).slice(0, 500)}`);
     return { promptId };
   }
 
+  async function cancelVideo(promptId: string, signal?: AbortSignal) {
+    const result = await json(`api/jobs/${encodeURIComponent(promptId)}/cancel`, { method: "POST", signal }, 30_000);
+    return { cancelled: result.cancelled === true };
+  }
+
   async function videoStatus(promptId: string, signal?: AbortSignal): Promise<VideoJobState> {
-    const history = await json(`history/${encodeURIComponent(promptId)}`, { signal }, 30_000);
-    const job = history[promptId] as Record<string, unknown> | undefined;
-    if (job) return completedState(promptId, job);
-    const queue = await json("queue", { signal }, 30_000);
+    let historyError: unknown;
+    try {
+      const history = await json(`history/${encodeURIComponent(promptId)}`, { signal }, 30_000);
+      const job = history[promptId] as Record<string, unknown> | undefined;
+      if (job) return completedState(promptId, job);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      if (!isTransientStatusError(error)) throw error;
+      historyError = error;
+    }
+
+    let queue: Record<string, unknown>;
+    try {
+      queue = await json("queue", { signal }, 30_000);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      if (!isTransientStatusError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      return { promptId, status: "checking", error: `暂时无法确认 H3 任务状态，正在重试：${detail}` };
+    }
     if (containsPromptId(queue.queue_running, promptId)) return { promptId, status: "running" };
     if (containsPromptId(queue.queue_pending, promptId)) return { promptId, status: "pending" };
+    if (historyError) {
+      const detail = historyError instanceof Error ? historyError.message : String(historyError);
+      return { promptId, status: "checking", error: `暂时无法读取 H3 任务记录，正在重试：${detail}` };
+    }
     return { promptId, status: "unknown" };
   }
 
@@ -241,17 +281,18 @@ export function createH3Client() {
     throw new Error(`H3 生成超时（${Math.round(timeout / 1000)} 秒）`);
   }
 
-  async function output(file: ComfyFile, range?: string) {
+  async function output(file: ComfyFile, range?: string, signal?: AbortSignal) {
     const url = new URL("view", `${baseUrl}/`);
     url.searchParams.set("filename", file.filename);
     url.searchParams.set("subfolder", file.subfolder ?? "");
     url.searchParams.set("type", file.type ?? "output");
-    const response = await fetch(url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(120_000) });
+    const deadline = AbortSignal.timeout(120_000);
+    const response = await fetch(url, { headers: range ? { Range: range } : undefined, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
     if (!response.ok || !response.body) throw new Error(`读取 H3 输出失败：HTTP ${response.status}`);
     return response;
   }
 
-  return { health, uploadImage, submitVideo, videoStatus, recoverVideo, generateVideo, output };
+  return { health, uploadImage, submitVideo, cancelVideo, videoStatus, recoverVideo, generateVideo, output };
 }
 
 function inputMissingFirstFrame(nodes: Record<string, unknown>) {

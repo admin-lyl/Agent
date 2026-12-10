@@ -10,6 +10,7 @@ $node = (Get-Command node.exe).Source
 $ssh = Join-Path $env:WINDIR 'System32/OpenSSH/ssh.exe'
 $knownHosts = Join-Path $env:USERPROFILE '.ssh/known_hosts'
 $logPath = Join-Path $PSScriptRoot 'h3-edge-tunnel.local.log'
+$sshLogPath = Join-Path $PSScriptRoot 'h3-edge-tunnel.ssh.log'
 
 if (-not (Test-Path -LiteralPath $vite)) { throw "Vite not found: $vite" }
 if (-not (Test-Path -LiteralPath $ssh)) { throw "Windows OpenSSH not found: $ssh" }
@@ -26,13 +27,16 @@ $forward = @(
   '-o', 'ServerAliveCountMax=3',
   '-o', 'StrictHostKeyChecking=yes',
   '-o', "UserKnownHostsFile=$knownHosts",
-  '-E', $logPath,
+  '-E', $sshLogPath,
   '-R', '127.0.0.1:25174:127.0.0.1:5175',
   '-R', '127.0.0.1:23100:127.0.0.1:3100',
   'h3-tunnel@123.56.23.79'
 )
 
-$sshProcess = $null
+$existingTunnel = Get-CimInstance Win32_Process -Filter "Name = 'ssh.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*id_ed25519_h3_edge*' -and $_.CommandLine -like '*25174*' } |
+  Select-Object -First 1
+$sshProcess = if ($existingTunnel) { Get-Process -Id $existingTunnel.ProcessId -ErrorAction SilentlyContinue } else { $null }
 try {
   while ($true) {
     $viteListening = Get-NetTCPConnection -State Listen -LocalPort 5175 -ErrorAction SilentlyContinue

@@ -17,6 +17,7 @@ import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./proje
 import { createH3Client, type VideoJobState } from "./h3Client";
 import { createProductionManager } from "./production";
 import { composeVideoPrompt } from "./videoPrompt";
+import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "./storyboardBrief";
 export { composeVideoPrompt } from "./videoPrompt";
 import {
   canvasFilePath,
@@ -79,6 +80,7 @@ const storyboardPlanSchema = z.object({
   shots: z.number().int().min(1).max(24).optional(),
   ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).optional(),
   style: z.string().trim().max(80).optional(),
+  pace: z.enum(["快节奏", "标准", "舒缓"]).optional(),
 });
 
 const confirmedStoryboardSchema = z.object({
@@ -89,6 +91,25 @@ const confirmedStoryboardSchema = z.object({
   duration: z.number().positive(),
   ratio: z.string(),
   style: z.string(),
+  detected: z.object({
+    title: z.string(),
+    targetDuration: z.number().positive(),
+    shotCount: z.number().int().positive(),
+    ratio: z.string(),
+    style: z.string(),
+    pace: z.string(),
+    characters: z.string(),
+    bgm: z.string(),
+    ambience: z.string(),
+    visualInstructions: z.array(z.string()),
+    explicitShotDurations: z.boolean(),
+  }).optional(),
+  audioPlan: z.object({
+    bgm: z.string(),
+    ambience: z.string(),
+    voice: z.string(),
+    subtitleStyle: z.string(),
+  }).optional(),
   storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(),
   shots: z.array(z.object({
     id: z.string().min(1),
@@ -99,6 +120,10 @@ const confirmedStoryboardSchema = z.object({
     duration: z.number().positive(),
     camera: z.string(),
     narration: z.string(),
+    narrationRole: z.string().optional(),
+    voiceType: z.enum(["旁白", "台词", ""]).optional(),
+    startTime: z.number().nonnegative().optional(),
+    endTime: z.number().positive().optional(),
     storyBeat: z.string().optional(),
     characters: z.array(z.string()).optional(),
     location: z.string().optional(),
@@ -108,6 +133,11 @@ const confirmedStoryboardSchema = z.object({
     continuityFrom: z.string().optional(),
     continuityNotes: z.string().optional(),
     effectiveVideoPrompt: z.string().optional(),
+    subtitle: z.string().optional(),
+    screenText: z.string().optional(),
+    targetDuration: z.number().positive().optional(),
+    modelDuration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
+    durationSource: z.enum(["user", "ai"]).optional(),
   })).min(1).max(24),
 });
 
@@ -120,6 +150,10 @@ type StoryboardShot = {
   duration: number;
   camera: string;
   narration: string;
+  narrationRole?: string;
+  voiceType?: "旁白" | "台词" | "";
+  startTime?: number;
+  endTime?: number;
   storyBeat?: string;
   characters?: string[];
   location?: string;
@@ -129,6 +163,11 @@ type StoryboardShot = {
   continuityFrom?: string;
   continuityNotes?: string;
   effectiveVideoPrompt?: string;
+  subtitle?: string;
+  screenText?: string;
+  targetDuration?: number;
+  modelDuration?: number;
+  durationSource?: "user" | "ai";
 };
 
 function parseRequestedDuration(text: string) {
@@ -139,17 +178,27 @@ function parseRequestedDuration(text: string) {
 }
 
 function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> | NonNullable<Awaited<ReturnType<typeof requestH3Storyboard>>>, originalPrompt: string) {
-  const storyBible = { premise: originalPrompt, characters: "所有镜头中人物身份、外貌、发型与服装保持一致", setting: "所有镜头中地点、时间、天气、陈设与光线保持一致", visualRules: plan.style + "；统一色彩、光线、画幅和镜头语言；无字幕、无水印" };
+  const brief = parseStoryboardBrief(originalPrompt);
+  const storyBible = {
+    premise: brief.settings.title || originalPrompt,
+    characters: brief.settings.characters
+      ? brief.settings.characters + "；所有镜头中人物身份、外貌、发型与服装保持一致"
+      : "所有镜头中人物身份、外貌、发型与服装保持一致",
+    setting: "所有镜头中地点、时间、天气、陈设与光线保持一致",
+    visualRules: [plan.style, brief.settings.pace, brief.settings.ratio, ...brief.settings.visualInstructions, "统一色彩、光线、画幅和镜头语言；无字幕、无水印"].filter(Boolean).join("；"),
+  };
   let previousEnd = "";
-  plan.shots = plan.shots.map((shot, index) => {
+  const sourceShots = plan.shots.map((shot) => ({ ...shot }));
+  plan.shots = sourceShots.map((shot, index) => {
     const current = shot as StoryboardShot;
     const storyBeat = current.storyBeat || current.script || current.prompt;
+    // 后续镜头必须从上一镜头的真实结束状态开始，避免 Qwen 的占位文本破坏连续性。
     const startState = index === 0 ? current.startState || "故事开始：" + storyBeat : previousEnd;
     const action = current.action || storyBeat;
     const endState = current.endState || action + "完成，人物、道具和空间关系保持可供下一镜头承接的状态";
-    const continuityFrom = index ? plan.shots[index - 1]?.id : undefined;
+    const continuityFrom = index ? sourceShots[index - 1]?.id : undefined;
     const continuityNotes = index ? "必须从上一镜头结束状态直接开始：" + startState : "建立统一人物、场景和视觉基准";
-    const effectiveVideoPrompt = ["故事主线：" + storyBible.premise, "人物统一设定：" + storyBible.characters, "场景统一设定：" + storyBible.setting, "视觉统一规则：" + storyBible.visualRules, "本镜头剧情推进：" + storyBeat, "镜头开始状态：" + startState, "本镜头动作：" + action, "镜头结束状态：" + endState, continuityNotes, "生成内容：" + (current.videoPrompt || current.prompt)].join("。") + "。";
+    const effectiveVideoPrompt = ["故事主线：" + storyBible.premise, "人物统一设定：" + storyBible.characters, "场景统一设定：" + storyBible.setting, "视觉统一规则：" + storyBible.visualRules, "本镜头剧情推进：" + storyBeat, "镜头开始状态：" + startState, "本镜头动作：" + action, "镜头结束状态：" + endState, continuityNotes, current.screenText ? "画面内必须准确显示的文字：" + current.screenText.replace(/\n/g, " / ") : "", "生成内容：" + (current.videoPrompt || current.prompt)].filter(Boolean).join("。") + "。";
     previousEnd = endState;
     return { ...shot, storyBeat, characters: [], location: storyBible.setting, startState, action, endState, continuityFrom, continuityNotes, effectiveVideoPrompt };
   });
@@ -157,37 +206,52 @@ function applyStoryboardContinuity(plan: ReturnType<typeof heuristicStoryboard> 
 }
 
 function heuristicStoryboard(input: z.infer<typeof storyboardPlanSchema>) {
-  const duration = input.duration ?? parseRequestedDuration(input.prompt) ?? 15;
-  const count = input.shots ?? Math.max(1, Math.min(12, Math.round(duration / 5)));
-  const perShot = Math.max(1, Math.round((duration / count) * 10) / 10);
-  const fragments = input.prompt.split(/[，。；;.!！？?]/).map((part) => part.trim()).filter(Boolean);
-  const style = input.style || "电影感";
+  const brief = parseStoryboardBrief(input.prompt, input);
+  const detected = brief.settings;
+  const duration = detected.targetDuration ?? input.duration ?? parseRequestedDuration(input.prompt) ?? 15;
+  const count = brief.explicitShots.length || input.shots || detected.shotCount || Math.max(1, Math.min(12, Math.round(duration / 5)));
+  const distributedDurations = distributeShotDurations(duration, count);
+  const creativeBody = input.prompt
+    .replace(/\*\*/g, "")
+    .split(/(?:^|\n)\s*(?:分镜脚本|时间\s+画面|拍摄(?:\s*\/\s*生成)?提示|生成提示)\s*[：:]?/i)[0] || input.prompt;
+  const fragments = creativeBody.split(/[，。；;.!！？?\r\n]/).map((part) => part.replace(/^\s*(?:视频主题|主题|时长|风格|人物|BGM)\s*[：:]\s*/, "").trim()).filter(Boolean);
+  const style = input.style || detected.style || "电影感";
   const cameras = ["全景建立环境，缓慢推近", "中景跟随主体动作", "近景捕捉关键细节", "特写收束情绪"];
   const phases = ["建立人物、场景与事件起点", "承接前一状态并推动主体采取行动", "呈现关键变化、转折或重要细节", "完成动作并收束情绪与结果"];
+  const explicit = brief.explicitShots;
   const shots: StoryboardShot[] = Array.from({ length: count }, (_, index) => {
-    const fragment = fragments[index % Math.max(1, fragments.length)] || input.prompt;
+    const authored = explicit[index];
+    const fragment = authored?.scene || fragments[index % Math.max(1, fragments.length)] || input.prompt;
     const camera = cameras[index % cameras.length];
     const phaseIndex = count === 1 ? 3 : Math.min(3, Math.floor(index * 4 / count));
-    const storyBeat = phases[phaseIndex] + "：" + fragment;
+    const storyBeat = authored ? fragment : phases[phaseIndex] + "：" + fragment;
+    const targetDuration = authored?.duration || distributedDurations[index] || 5;
+    const modelDuration = modelDurationFor(targetDuration);
     return {
       id: crypto.randomUUID(),
       title: `镜头 ${index + 1}`,
       script: storyBeat,
       videoPrompt: `${storyBeat}。${camera}，${style}，保持人物、场景、光线与色彩连续；无字幕、无水印。`,
       prompt: `${storyBeat}。${camera}，${style}，保持人物、场景、光线与色彩连续；无字幕、无水印。`,
-      duration: perShot,
+      duration: targetDuration,
+      targetDuration,
+      modelDuration,
+      durationSource: authored ? "user" : "ai",
       camera,
-      narration: fragment,
+      narration: authored?.narration || "",
+      narrationRole: authored?.narrationRole || "",
+      subtitle: authored?.subtitle || "",
     };
   });
   return {
-    title: input.prompt.slice(0, 40),
+    title: detected.title || input.prompt.slice(0, 40),
     source: "本地规则规划（Qwen 当前不可用）",
     model: "本地规则",
     duration,
     shots,
-    ratio: input.ratio || "16:9",
+    ratio: input.ratio || detected.ratio || "16:9",
     style,
+    detected,
   };
 }
 
@@ -206,6 +270,7 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20 * 60_000);
   try {
+    const planningBrief = buildStoryboardPlanningBrief(input.prompt, input);
     let key = keyCandidates[0] || "";
     let response: Response | undefined;
     for (const candidate of keyCandidates) {
@@ -213,7 +278,7 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
       response = await fetch(`${baseUrl}/api/storyboard?key=${encodeURIComponent(key)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ brief: input.prompt, durationSeconds: input.duration, segments: input.shots }),
+        body: JSON.stringify({ brief: planningBrief, durationSeconds: input.duration, segments: input.shots, ratio: input.ratio, style: input.style, pace: input.pace }),
         signal: controller.signal,
       });
       if (response.status !== 401) break;
@@ -245,6 +310,7 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
         duration: Number(shot.seconds) || Number(result.durationSeconds || input.duration || 15) / rawShots.length,
         camera: typeof shot.camera === "string" ? shot.camera : "中景",
         narration: typeof shot.narration === "string" ? shot.narration : "",
+        narrationRole: typeof shot.narrationRole === "string" ? shot.narrationRole : "",
         storyBeat: typeof shot.storyBeat === "string" ? shot.storyBeat : script,
         characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [],
         location: typeof shot.location === "string" ? shot.location : "",
@@ -449,6 +515,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     for (const project of listProjects.all()) {
       const state = production.read(project);
       if (state && ["queued", "generating", "merging"].includes(state.status)) production.ensure(project, state);
+      else if (state?.status === "stopping") production.stop(project);
     }
   });
 
@@ -548,11 +615,21 @@ export function createApp(database: Database, options: { dataDirectory: string }
           id: scriptId, type: "storyboardShot", position: { x, y }, style: { width: "260px" },
           data: {
             label: shot.title || `镜头 ${index + 1}`, status: "idle",
-            text: [`脚本：${shot.script}`, `时长：${shot.duration} 秒`, `运镜：${shot.camera}`, shot.narration ? `旁白：${shot.narration}` : ""].filter(Boolean).join("\n\n"),
+            text: [
+              `脚本：${shot.script}`,
+              `成片时长：${shot.targetDuration || shot.duration} 秒`,
+              `运镜：${shot.camera}`,
+              shot.subtitle ? `字幕：${shot.subtitle}` : "",
+              shot.narration ? `${shot.voiceType || "旁白"}${shot.narrationRole ? `（${shot.narrationRole}）` : ""}：${shot.narration}` : "",
+              shot.screenText ? `画面内文字：${shot.screenText}` : "",
+            ].filter(Boolean).join("\n\n"),
             storyboardId: storyboard.id, shotId: shot.id, shotNumber: index + 1,
             script: shot.script, videoPrompt: shot.videoPrompt, sourcePrompt: originalPrompt || "",
-            camera: shot.camera, narration: shot.narration, duration: shot.duration,
+            camera: shot.camera, narration: shot.narration, narrationRole: shot.narrationRole, voiceType: shot.voiceType, subtitle: shot.subtitle, screenText: shot.screenText, duration: shot.targetDuration || shot.duration,
+            targetDuration: shot.targetDuration || shot.duration, modelDuration: shot.modelDuration || modelDurationFor(shot.duration),
+            durationSource: shot.durationSource || "ai",
             storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
+            startTime: shot.startTime, endTime: shot.endTime,
             continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
             promptSyncStatus: "synced", visualContinuity: "text",
             storyBible: storyboard.storyBible,
@@ -568,7 +645,16 @@ export function createApp(database: Database, options: { dataDirectory: string }
             continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
             storyBible: storyboard.storyBible,
             sourcePrompt: originalPrompt || "", model: "minimax-h3-local",
-            params: { ratio: storyboard.ratio, duration: [5, 10, 15].reduce((best, value) => Math.abs(value - shot.duration) < Math.abs(best - shot.duration) ? value : best, 5), fps: 24 },
+            targetDuration: shot.targetDuration || shot.duration,
+            modelDuration: shot.modelDuration || modelDurationFor(shot.duration),
+            durationSource: shot.durationSource || "ai",
+            startTime: shot.startTime, endTime: shot.endTime,
+            subtitle: shot.subtitle,
+            screenText: shot.screenText,
+            narration: shot.narration,
+            narrationRole: shot.narrationRole,
+            voiceType: shot.voiceType,
+            params: { ratio: storyboard.ratio, duration: shot.modelDuration || modelDurationFor(shot.duration), fps: 24 },
           },
         });
         edges.push({ id: randomUUID(), source: scriptId, target: videoId, sourceHandle: "text", targetHandle: "prompt", type: "simplebezier" });
@@ -602,18 +688,21 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.get("/api/projects/:id/production", (req, res) => {
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ message: "项目不存在" });
-    res.json({ code: 200, data: production.read(project), message: "成功" });
+    res.json({ code: 200, data: production.detail(project), message: "成功" });
   });
 
   app.post("/api/projects/:id/production", (req, res) => {
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ message: "项目不存在" });
-    const { canvasId, action } = z.object({ canvasId: z.string().optional(), action: z.enum(["start", "pause", "resume", "retry", "merge"]) }).parse(req.body);
+    const { canvasId, action } = z.object({ canvasId: z.string().optional(), action: z.enum(["start", "pause", "resume", "retry", "merge", "stop"]) }).parse(req.body);
     const state = production.read(project);
-    const canvas = findCanvas.get(canvasId || state?.canvasId || "");
-    if (!canvas || canvas.projectId !== project.id) return res.status(400).json({ message: "请选择此项目中的分镜画布" });
     let result;
-    if (action === "pause" || action === "resume") result = production.pause(project, action === "pause");
+    if (action === "stop") result = production.stop(project);
+    else {
+      const canvas = findCanvas.get(canvasId || state?.canvasId || "");
+      if (!canvas || canvas.projectId !== project.id) return res.status(400).json({ message: "请选择此项目中的分镜画布" });
+      if (state?.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请等待取消确认后再继续"), { status: 409 });
+      if (action === "pause" || action === "resume") result = production.pause(project, action === "pause");
     else if (action === "retry") result = production.retry(project);
     else if (action === "merge") {
       if (!state || state.shots.some((shot) => shot.status !== "done")) return res.status(409).json({ message: "请先完成所有分镜视频" });
@@ -622,7 +711,8 @@ export function createApp(database: Database, options: { dataDirectory: string }
       state.merge = { status: "pending" };
       result = production.retry(project);
     } else result = production.start(project, canvas);
-    res.status(202).json({ code: 202, data: result, message: "制作任务已更新" });
+    }
+    res.status(202).json({ code: 202, data: production.detail(project) ?? result, message: "制作任务已更新" });
   });
 
   app.get("/api/projects/:id/production/output", (req, res) => {
@@ -902,14 +992,119 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   // ---------- 本地 MiniMax H3 / Agent ----------
+  app.post("/api/storyboard/analyze", (req, res, next) => {
+    try {
+      const { prompt } = z.object({ prompt: z.string().trim().min(1).max(12_000) }).parse(req.body);
+      const brief = parseStoryboardBrief(prompt);
+      res.json({
+        code: 200,
+        data: {
+          detected: brief.settings,
+          explicitShots: brief.explicitShots,
+          audioPlan: {
+            bgm: brief.settings.bgm,
+            ambience: brief.settings.ambience,
+            voice: brief.explicitShots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : "",
+            subtitleStyle: "底部居中白字，轻微阴影，保持画面风格",
+          },
+          storyBible: {
+            premise: brief.settings.title,
+            characters: brief.settings.characters
+              ? brief.settings.characters + "；所有镜头保持人物身份、外貌、发型和服装一致"
+              : "沿用原始创意中的人物设定，所有镜头保持身份、外貌、发型和服装一致",
+            setting: "沿用原始创意中的地点、时间、天气、陈设和光线，所有镜头保持一致",
+            visualRules: [brief.settings.style, brief.settings.pace, brief.settings.ratio, ...brief.settings.visualInstructions, "统一色彩、光线、画幅和镜头语言；画面内不生成字幕和水印"].filter(Boolean).join("；"),
+          },
+        },
+        message: brief.explicitShots.length ? "已识别创作要求和分镜时间表" : "已识别创作要求",
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/storyboard/plan", async (req, res, next) => {
     try {
       const input = storyboardPlanSchema.parse(req.body);
       const planned = await requestH3Storyboard(input);
-      const continuous = applyStoryboardContinuity(planned ?? heuristicStoryboard(input), input.prompt);
+      const brief = parseStoryboardBrief(input.prompt, input);
+      const base = planned ?? heuristicStoryboard(input);
+      if (brief.explicitShots.length) {
+        const fallbackShots = heuristicStoryboard({ ...input, shots: brief.explicitShots.length }).shots;
+        base.shots = brief.explicitShots.map((authored, index) => {
+          const shot = base.shots[index] || fallbackShots[index]!;
+          const generatedPrompt = shot.videoPrompt || shot.prompt;
+          // 用户写明的时间段属于分镜内容，而不是可由总时长重新分配的权重。
+          // 即使声明总时长与时间表合计不一致，也保留原时间段，让前端提示用户确认。
+          const targetDuration = authored.duration;
+          const camera = shot.camera || ["全景建立环境，缓慢推近", "中景跟随主体动作", "近景捕捉关键细节", "特写收束情绪"][index % 4]!;
+          const qwenKeptAuthoredScene = Boolean(generatedPrompt && generatedPrompt.includes(authored.scene));
+          const startState = qwenKeptAuthoredScene && shot.startState ? shot.startState : (index === 0 ? "故事开始：" + authored.scene : "承接上一镜头结束状态");
+          const endState = qwenKeptAuthoredScene && shot.endState ? shot.endState : authored.scene + "完成，人物、道具和空间关系保持可供下一镜头承接的状态";
+          const enrichment = qwenKeptAuthoredScene
+            ? generatedPrompt
+            : [
+              "镜头开始状态：" + startState,
+              "动作细化：" + authored.scene,
+              "镜头结束状态：" + endState,
+              "景别与运镜：" + camera,
+              brief.settings.style + "，" + brief.settings.pace + "，" + brief.settings.ratio,
+            ].filter(Boolean).join("；");
+          const requiredScreenText = authored.screenText ? "。画面内必须准确显示的道具文字：" + authored.screenText.replace(/\n/g, " / ") : "";
+          const enrichedPrompt = "用户明确画面（最高优先级，必须保留，不得替换或改变事件）：" + authored.scene + requiredScreenText + "。AI 补充（仅补充运镜、表演细节与连续性）：" + enrichment + "。除上述必要道具文字外，不生成额外字幕和水印。";
+          return {
+            ...shot,
+            script: authored.scene,
+            videoPrompt: enrichedPrompt,
+            prompt: enrichedPrompt,
+            storyBeat: authored.scene,
+            action: authored.scene,
+            startState,
+            endState,
+            camera,
+            duration: targetDuration,
+            targetDuration,
+            modelDuration: modelDurationFor(targetDuration),
+            durationSource: "user" as const,
+            narration: authored.narration,
+            narrationRole: authored.narrationRole,
+            voiceType: authored.voiceType,
+            startTime: authored.startTime,
+            endTime: authored.endTime,
+            subtitle: authored.subtitle,
+            screenText: authored.screenText,
+          };
+        });
+      } else {
+        if (base.shots.length !== (input.shots || base.shots.length)) {
+          base.shots = heuristicStoryboard(input).shots;
+        }
+        const distributedDurations = distributeShotDurations(brief.settings.targetDuration, base.shots.length);
+        base.shots = base.shots.map((shot, index) => ({
+          ...shot,
+          duration: distributedDurations[index] || shot.duration,
+          targetDuration: distributedDurations[index] || shot.duration,
+          modelDuration: modelDurationFor(distributedDurations[index] || shot.duration),
+          durationSource: "ai" as const,
+        }));
+      }
+      const continuous = applyStoryboardContinuity(base, input.prompt);
       res.json({
         code: 200,
-        data: continuous,
+        data: {
+          ...continuous,
+          title: brief.settings.title || continuous.title,
+          duration: brief.settings.targetDuration,
+          ratio: brief.settings.ratio,
+          style: brief.settings.style,
+          detected: brief.settings,
+          audioPlan: {
+            bgm: brief.settings.bgm,
+            ambience: brief.settings.ambience,
+            voice: continuous.shots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : "",
+            subtitleStyle: "底部居中白字，轻微阴影，保持电影感",
+          },
+        },
         message: planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
       });
     } catch (error) {
