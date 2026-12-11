@@ -16,6 +16,14 @@ export type ModelHealth = {
   resourceWarning?: string;
 };
 
+export type ModelTaskType = "text" | "image" | "video";
+export type ModelRoute = { id?: string; taskType: ModelTaskType; adapterType: string; baseUrlOverride?: string; params: Record<string, unknown>; enabled: boolean };
+export type ModelRecord = { id: string; providerId: string; displayName: string; modelKey: string; enabled: boolean; routes: ModelRoute[]; providerName?: string; location?: "local" | "self-hosted" | "cloud"; providerEnabled?: boolean };
+export type ModelProvider = { id: string; name: string; providerType: string; location: "local" | "self-hosted" | "cloud"; baseUrl: string; authType: "none" | "bearer" | "anthropic-api-key"; headers: Record<string, string>; timeoutMs: number; enabled: boolean; credentialConfigured: boolean; credentialMasked: string; models: ModelRecord[] };
+export type ModelAdapterInfo = { id: string; label: string; taskType: ModelTaskType; implemented: boolean };
+export type ModelDefaults = { text: string; image: string; video: string; textMode: "model" | "rules" };
+export type ModelConnectionCheck = { endpoint?: string; authentication?: string; model?: string; message?: string; ready?: boolean; reachable?: boolean; checkedAt?: number };
+
 export type WorkspaceEntry = { name: string; path: string; type: "directory" };
 
 export type WorkspaceListing = {
@@ -56,8 +64,23 @@ export type ProductionState = ProductionSummary & {
     id: string;
     number: number;
     title: string;
+    promptId?: string;
+    continuityFrom?: string;
     status: "pending" | "running" | "done" | "failed";
     url?: string;
+    versions?: Array<{
+      id: string;
+      url: string;
+      promptId?: string;
+      createdAt: number;
+      prompt: string;
+      effectivePrompt?: string;
+      model: string;
+      params: Record<string, string | number>;
+      referenceImageUrl?: string;
+      source: "single" | "production";
+    }>;
+    selectedVersionId?: string;
     error?: string;
     visualContinuity?: "text" | "reference" | "tailFrame";
     referenceImageUrl?: string;
@@ -70,6 +93,7 @@ export type ProductionState = ProductionSummary & {
     referenceImageLockedAt?: number;
     tailFrameUrl?: string;
     tailFrameCreatedAt?: number;
+    tailFrameSourceUrl?: string;
     tailFrameError?: string;
   }>;
   merge: { status: "pending" | "running" | "done" | "failed"; output?: string; error?: string };
@@ -115,6 +139,24 @@ export function testModelConnection(baseUrl: string) {
   return request<ModelHealth>("/api/settings/model/test", json({ baseUrl }));
 }
 
+export function listModelAdapters() { return request<ModelAdapterInfo[]>("/api/settings/adapters"); }
+export function listModelProviders(taskType?: ModelTaskType) { return request<ModelProvider[]>(`/api/settings/providers${taskType ? `?taskType=${taskType}` : ""}`); }
+export function createModelProvider(input: Record<string, unknown>) { return request<ModelProvider>("/api/settings/providers", json(input)); }
+export function updateModelProvider(id: string, input: Record<string, unknown>) { return request<ModelProvider>(`/api/settings/providers/${encodeURIComponent(id)}`, json(input, "PUT")); }
+export function deleteModelProvider(id: string) { return request<null>(`/api/settings/providers/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+export function listModels(taskType?: ModelTaskType, enabled = false) { const query = new URLSearchParams(); if (taskType) query.set("taskType", taskType); if (enabled) query.set("enabled", "true"); return request<ModelRecord[]>(`/api/settings/models${query.size ? `?${query}` : ""}`); }
+export function addProviderModel(providerId: string, input: Record<string, unknown>) { return request<ModelRecord>(`/api/settings/providers/${encodeURIComponent(providerId)}/models`, json(input)); }
+export function updateModel(id: string, input: Record<string, unknown>) { return request<ModelRecord>(`/api/settings/models/${encodeURIComponent(id)}`, json(input, "PUT")); }
+export function deleteModel(id: string) { return request<null>(`/api/settings/models/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+export function getModelDefaults() { return request<ModelDefaults>("/api/settings/model-defaults"); }
+export function saveModelDefaults(input: Partial<ModelDefaults>) { return request<ModelDefaults>("/api/settings/model-defaults", json(input, "PUT")); }
+export function probeProvider(input: Record<string, unknown>) { return request<ModelConnectionCheck>("/api/settings/providers/probe", json(input)); }
+export function readProviderCatalog(input: Record<string, unknown>) { return request<Array<{ modelKey: string; displayName: string }>>("/api/settings/providers/catalog", json(input)); }
+export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
+export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
+export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }
+export function cancelMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/cancel`, json({})); }
+
 export function setWorkspace(root: string) {
   return request<{ root: string; name: string }>("/api/workspace", json({ root }, "PUT"));
 }
@@ -140,7 +182,11 @@ export function getProduction(projectId: string) {
   return request<ProductionState | null>(`/api/projects/${encodeURIComponent(projectId)}/production`);
 }
 
-export function updateProduction(projectId: string, input: { canvasId?: string; action: "start" | "pause" | "resume" | "retry" | "merge" | "stop" }) {
+export function updateProduction(projectId: string, input: {
+  canvasId?: string;
+  shotId?: string;
+  action: "start" | "pause" | "resume" | "retry" | "merge" | "remix" | "regenerate" | "stop";
+}) {
   return request<ProductionState>(`/api/projects/${encodeURIComponent(projectId)}/production`, json(input));
 }
 

@@ -1,0 +1,135 @@
+import { z } from "zod";
+import { modelError, normalizeBaseUrl, type ResolvedModel } from "./modelStore";
+
+export function redact(message: string, values: string[]) {
+  let result = message;
+  for (const value of values.filter(Boolean)) result = result.replaceAll(value, "••••••");
+  return result.replace(/Bearer\s+\S+/gi,"Bearer ••••••").replace(/([?&](?:key|token|api_key)=)[^&\s]+/gi,"$1••••••").slice(0,2000);
+}
+export function connectionHeaders(model: ResolvedModel) {
+  const headers: Record<string,string> = { ...model.headers, "Content-Type":"application/json" };
+  if (model.provider.authType === "bearer" && model.credential) headers.Authorization="Bearer "+model.credential;
+  if (model.provider.authType === "anthropic-api-key" && model.credential) { headers["x-api-key"]=model.credential; headers["anthropic-version"]="2023-06-01"; }
+  return headers;
+}
+export async function modelRequest(model: ResolvedModel, path: string, body?: unknown, options: {method?:string;signal?:AbortSignal;timeoutMs?:number} = {}) {
+  const base = normalizeBaseUrl(model.baseUrl);
+  const url = base+"/"+path.replace(/^\/+/,"");
+  const controller = AbortSignal.timeout(options.timeoutMs || model.provider.timeoutMs);
+  const init: RequestInit = {method:options.method || (body===undefined?"GET":"POST"),headers:connectionHeaders(model),body:body===undefined?undefined:JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error"};
+  let response: Response | undefined;
+  // 连接被对端重置（Bun 报 socket connection was closed）时重试一次：这类失败发生在拿到响应之前，不会重复生成。
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { response = await fetch(url, init); break; }
+    catch (error) {
+      const retryable = attempt === 0 && isConnectionReset(error) && !options.signal?.aborted && !controller.aborted;
+      if (retryable) { await new Promise(resolve => setTimeout(resolve, 300)); continue; }
+      throw modelError("CONNECTION_FAILED", redact(connectionErrorMessage(error),[model.credential,...Object.values(model.headers)]),502);
+    }
+  }
+  if (!response) throw modelError("CONNECTION_FAILED", "模型服务连接失败", 502);
+  const text = await response.text();
+  if(text.length>16*1024*1024)throw modelError("RESPONSE_TOO_LARGE","模型响应过大",502);
+  let result: Record<string,any>; try { result=JSON.parse(text); } catch { result={message:text}; }
+  if (!response.ok) {
+    const code = response.status===401||response.status===403?"AUTH_FAILED":response.status===429?"RATE_LIMITED":response.status===402?"INSUFFICIENT_BALANCE":"PROVIDER_ERROR";
+    throw modelError(code,redact("模型服务 HTTP "+response.status+"："+String(result.error?.message||result.message||text.slice(0,500)),[model.credential,...Object.values(model.headers)]),response.status>=500?502:response.status);
+  }
+  return result;
+}
+function isConnectionReset(error: unknown) {
+  const message = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /ECONNRESET|ECONNREFUSED|EPIPE|socket connection was closed|connection closed|other side closed/i.test(message);
+}
+function connectionErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/ECONNRESET|socket connection was closed|connection closed|other side closed/i.test(message)) return "模型服务连接被重置（已自动重试 1 次），请稍后重试";
+  if (/ECONNREFUSED/i.test(message)) return "模型服务拒绝连接，请检查服务地址与端口";
+  return "模型服务连接失败：" + message;
+}
+export function executionSource(model: ResolvedModel, stage: string) {
+  return {textMode:"model",providerId:model.provider.id,providerName:model.provider.name,modelId:model.model.id,modelKey:model.model.modelKey,adapterType:model.route.adapterType,stage};
+}
+function modelTextValue(value: unknown, depth = 0): string {
+  if (value == null) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (depth >= 4) return "";
+  if (Array.isArray(value)) return value.map(item => modelTextValue(item, depth + 1)).filter(Boolean).join("；");
+  if (typeof value === "object") return Object.entries(value)
+    .map(([key, item]) => {
+      const text = modelTextValue(item, depth + 1);
+      return text ? key + "：" + text : "";
+    })
+    .filter(Boolean)
+    .join("；");
+  return "";
+}
+const modelString = z.preprocess(value => modelTextValue(value), z.string());
+const modelStringArray = z.preprocess(value => {
+  const items = Array.isArray(value) ? value : [value];
+  return items.map(item => modelTextValue(item)).filter(Boolean);
+}, z.array(z.string()));
+export function structuredOutputError(stage: string, issues: z.ZodError["issues"]) {
+  const fields = [...new Set(issues.map(issue => issue.path.map(String).join(".") || "根对象"))].slice(0, 5);
+  return modelError("STRUCTURED_OUTPUT_INVALID", "模型返回的" + stage + "数据无法识别，请重试。请检查返回字段：" + fields.join("、"), 502);
+}
+export const generatedAnalysisSchema = z.object({
+  detected: z.object({
+    title: modelString.optional(),
+    targetDuration: z.preprocess(value => typeof value === "string" ? Number.parseFloat(value) : value, z.number().positive().max(120)).optional(),
+    shotCount: z.coerce.number().int().min(1).max(24).optional(),
+    ratio: modelString.optional(),
+    style: modelString.optional(),
+    pace: modelString.optional(),
+    characters: modelString.optional(),
+    bgm: modelString.optional(),
+    ambience: modelString.optional(),
+    voice: modelString.optional(),
+    subtitleStyle: modelString.optional(),
+    paceDetail: modelString.optional(),
+    visualInstructions: modelStringArray.optional(),
+  }),
+  storyBible: z.object({
+    premise: modelString,
+    characters: modelString,
+    setting: modelString,
+    visualRules: modelString,
+  }).optional(),
+});
+export async function generateStructuredText(model: ResolvedModel, instruction: string, input: unknown) {
+  const settings=model.route.params;
+  const system="你是专业的视频创作助手。只输出一个完整 JSON 对象，不输出 Markdown、解释或推理。用户明确写出的分镜、时长、画面文字和字幕必须保留。"+instruction;
+  let text = "";
+  if(model.route.adapterType==="anthropic-messages"){
+    const result=await modelRequest(model,"messages",{model:model.model.modelKey,max_tokens:Number(settings.maxTokens)||4096,system,messages:[{role:"user",content:JSON.stringify(input)}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{})});
+    text=(result.content||[]).filter((block:any)=>block.type==="text").map((block:any)=>block.text).join("");
+  } else if(model.route.adapterType==="openai-chat"){
+    const result=await modelRequest(model,"chat/completions",{model:model.model.modelKey,stream:false,messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{}),...(settings.maxTokens?{max_tokens:settings.maxTokens}:{}),...(settings.jsonMode?{response_format:{type:"json_object"}}:{})});
+    const content=result.choices?.[0]?.message?.content;
+    text=typeof content==="string"?content:Array.isArray(content)?content.map((part:any)=>part.text||"").join(""):"";
+  } else throw modelError("ADAPTER_UNSUPPORTED","当前模型不能通过通用文本接口调用");
+  try { const data=JSON.parse(text.trim().replace(/^~~~(?:json)?\s*|~~~$/g,"").replace(/^```(?:json)?\s*|```$/g,"")); if(!data||Array.isArray(data)||typeof data!=="object")throw Error();return data as Record<string,any>; }
+  catch {throw modelError("STRUCTURED_OUTPUT_INVALID","模型未返回有效 JSON，请重试或手动更换模型",502);}
+}
+export const generatedShotSchema=z.object({
+  title:modelString.default("镜头"),script:modelString.optional(),prompt:modelString.optional(),videoPrompt:modelString.optional(),
+  duration:z.coerce.number().positive().max(120).optional(),camera:modelString.default("中景"),narration:modelString.default(""),
+  startState:modelString.optional(),endState:modelString.optional(),action:modelString.optional(),
+  narrationRole:modelString.optional(),subtitle:modelString.optional(),overlayText:modelString.optional(),
+  audioCue:modelString.optional(),transition:modelString.optional(),screenText:modelString.optional(),
+  location:modelString.optional(),storyBeat:modelString.optional(),continuityFrom:modelString.optional(),continuityNotes:modelString.optional(),
+}).passthrough().refine(shot=>!!(shot.script||shot.videoPrompt||shot.prompt),"镜头必须包含脚本或提示词");
+const modelShots = z.preprocess(value => {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const looksLikeShot = ["script", "prompt", "videoPrompt", "title"].some(key => key in record);
+    return looksLikeShot ? [record] : Object.values(record);
+  }
+  return value;
+}, z.array(generatedShotSchema).min(1).max(24));
+export const generatedPlanSchema=z.object({title:modelString.default("分镜规划"),shots:modelShots,storyBible:z.object({premise:modelString,characters:modelString,setting:modelString,visualRules:modelString}).optional()}).passthrough();
+export const planningInstruction='用户输入可以是任意自然语言、列表或表格，不得因其写法而拒绝。输出一个 JSON 对象：{title,storyBible:{premise,characters,setting,visualRules},shots:[{title,script,videoPrompt,duration,camera,narration,startState,action,endState}]}。文本语义字段可以使用字符串或字符串数组；script 为可读脚本，videoPrompt 为生成视频的画面描述。按要求的镜头数量返回；duration 为成片秒数。';
+export const analysisInstruction='理解任意形式的用户创作文字、列表或表格，不得因其写法而拒绝。输出一个 JSON 对象：{detected:{title,targetDuration,shotCount,ratio,style,pace,characters,bgm,ambience,voice,subtitleStyle,visualInstructions},storyBible:{premise,characters,setting,visualRules}}。文本语义字段可以使用字符串或字符串数组；targetDuration 是总秒数，shotCount 为1到24的整数，ratio 为16:9/9:16/1:1/4:3/3:4，pace 为快节奏/标准/舒缓。';
+

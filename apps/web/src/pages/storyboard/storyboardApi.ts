@@ -11,7 +11,7 @@ export type StoryboardShot = {
   prompt: string;
   duration: number;
   targetDuration?: number;
-  modelDuration?: 5 | 10 | 15;
+  modelDuration?: number;
   durationSource?: "user" | "ai";
   subtitle?: string;
   overlayText?: string;
@@ -65,6 +65,11 @@ export function buildEffectiveStoryboardPrompt(shot: StoryboardContinuityFields,
 }
 
 export type StoryboardPlan = {
+  textMode?: "model" | "rules";
+  textModelId?: string;
+  videoModelId?: string;
+  executionSource?: Record<string, unknown>;
+  analysisSource?: Record<string, unknown>;
   id?: string;
   title: string;
   source: string;
@@ -95,6 +100,7 @@ export type StoryboardPlan = {
 };
 
 export type StoryboardAnalysis = {
+  executionSource?: Record<string, unknown>;
   detected: NonNullable<StoryboardPlan["detected"]>;
   explicitShots: Array<{ title: string; startTime: number; endTime: number; duration: number; scene: string; subtitle: string; screenText: string; overlayText: string; narration: string; narrationRole: string; voiceType: "旁白" | "台词" | ""; audioCue: string; transition: string }>;
   audioPlan: NonNullable<StoryboardPlan["audioPlan"]>;
@@ -129,6 +135,10 @@ export function normalizeStoryboardContinuity(plan: StoryboardPlan, originalProm
 }
 
 export async function planStoryboard(input: {
+  textMode?: "model" | "rules";
+  textModelId?: string;
+  draftId?: string;
+  confirmedBrief?: StoryboardAnalysis;
   prompt: string;
   duration?: number;
   shots?: number;
@@ -153,13 +163,13 @@ export async function planStoryboard(input: {
   return payload.data;
 }
 
-export async function analyzeStoryboard(prompt: string) {
+export async function analyzeStoryboard(prompt: string, selection?: { textMode: "model" | "rules"; textModelId?: string; draftId?: string }) {
   let response: Response;
   try {
     response = await fetch("/api/storyboard/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, ...selection }),
     });
   } catch {
     throw new Error(backendUnavailableMessage);

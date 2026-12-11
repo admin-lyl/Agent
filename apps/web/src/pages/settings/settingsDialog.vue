@@ -1,188 +1,107 @@
 <template>
-  <el-dialog v-model="visible" class="settingsDialog" width="min(960px, calc(100vw - 24px))" top="5vh" append-to-body :show-close="false" :close-on-click-modal="false" destroy-on-close @open="load">
+  <el-dialog v-model="visible" class="settingsDialog" width="min(1040px, calc(100vw - 24px))" top="4vh" append-to-body :show-close="false" :close-on-click-modal="false" destroy-on-close @open="load">
     <div class="settingsLayout">
       <aside class="settingsSidebar">
         <div class="settingsNavTitle"><IconSettings :size="16" /><strong>通用设置</strong></div>
-        <span class="settingsNavGroup">模型</span>
-        <nav class="settingsNav" aria-label="设置分类">
-          <button v-for="item in categories" :key="item.key" type="button" :class="{ active: activeCategory === item.key }" @click="selectCategory(item.key)">
-            <component :is="item.icon" :size="17" /><span>{{ item.label }}</span>
-          </button>
-        </nav>
-        <div class="settingsSidebarFoot">XiaoF Video<br /><span>端云协同配置</span></div>
+        <nav class="settingsNav" aria-label="设置分类"><button v-for="item in categories" :key="item.key" type="button" :class="{active: category === item.key}" @click="selectCategory(item.key)"><component :is="item.icon" :size="17" />{{ item.label }}</button></nav>
+        <div class="settingsSidebarFoot">XiaoF Video<br /><span>本地与云端模型</span></div>
       </aside>
-
       <main class="settingsContent">
-        <header class="settingsTopbar">
-          <div class="topbarTitle">
-            <button v-if="viewMode === 'edit'" class="backButton" type="button" @click="backToList()"><IconChevronLeft :size="17" />{{ pageTitle }}</button>
-            <h2 v-else>{{ pageTitle }}</h2>
-            <p>{{ viewMode === "edit" ? editTitle : pageDescription }}</p>
-          </div>
-          <button class="closeButton" type="button" aria-label="关闭设置" @click="visible = false"><IconX :size="20" /></button>
-        </header>
-
-        <section v-if="viewMode === 'list' && activeCategory === 'text'" class="settingsSection">
-          <article class="providerCard">
-            <div><h3>qwen3b</h3><p>qwen3b</p></div>
-            <footer>
-              <span>1 个模型</span>
-              <div>
-                <button type="button" @click="openEditor('text')"><IconEdit :size="14" />编辑</button>
-                <button class="dangerText" type="button" @click="showTextModelNotice"><IconTrash :size="14" />删除</button>
+        <header class="settingsTopbar"><div><button v-if="editing" class="backButton" @click="back">‹ 返回供应商列表</button><h2>{{ title }}</h2><p>{{ editing ? '连接配置跨项目复用，模型按能力选择执行接口。' : '先配置供应商，再在创作台和画布中选择模型。' }}</p></div><button class="closeButton" aria-label="关闭设置" @click="visible = false"><IconX :size="20" /></button></header>
+        <section v-loading="loading" class="settingsSection">
+          <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+          <template v-if="!editing">
+            <div class="defaultRow"><span>应用默认模型</span><el-select v-model="defaults[taskType]" clearable placeholder="请选择默认模型" @change="setDefault"><el-option v-for="model in selectableModels" :key="model.id" :label="modelLabel(model)" :value="model.id" /></el-select></div>
+            <article v-for="provider in filteredProviders" :key="provider.id" class="providerCard"><div class="providerHeading"><div><h3>{{ provider.name }}</h3><p>{{ provider.baseUrl }}</p></div><span class="connectionBadge">{{ locationLabel(provider.location) }} · {{ provider.enabled ? '已启用' : '已停用' }}</span></div><footer><span>{{ provider.models.filter(m => m.routes.some(r => r.taskType === taskType)).length }} 个模型</span><div><button @click="edit(provider)"><IconEdit :size="14" />编辑</button><button @click="toggleProvider(provider)">{{ provider.enabled ? '停用' : '启用' }}</button><button class="dangerText" @click="removeProvider(provider)"><IconTrash :size="14" />删除</button></div></footer></article>
+            <p v-if="!filteredProviders.length" class="fieldHint">此分类尚未添加供应商。可新建连接，或复用已有连接。</p>
+            <button class="addProviderButton" @click="addVisible = true"><IconPlus :size="15" />添加供应商 / 复用连接</button>
+          </template>
+          <template v-else>
+            <div class="editorCard">
+              <div class="formGrid">
+                <label>名称<el-input v-model="form.name" /></label><label>部署位置<el-select v-model="form.location"><el-option label="本地" value="local" /><el-option label="自建服务" value="self-hosted" /><el-option label="云端" value="cloud" /></el-select></label>
+                <label class="wide">API Base URL<el-input v-model="form.baseUrl" placeholder="https://api.siliconflow.cn/v1" /></label>
+                <label>认证方式<el-select v-model="form.authType"><el-option label="无需认证" value="none" /><el-option label="Bearer API Key" value="bearer" /><el-option label="Anthropic API Key" value="anthropic-api-key" /></el-select></label>
+                <label>API Key<el-input v-model="credential" type="password" show-password :placeholder="form.credentialConfigured ? '已保存；不输入则保留' : '输入你的 API Key'" autocomplete="new-password" /></label>
+                <label>超时（秒）<el-input-number v-model="timeoutSeconds" :min="1" :max="1200" /></label><label>连接状态<el-switch v-model="form.enabled" active-text="启用" /></label>
+                <label class="wide">自定义请求头（JSON，可选）<el-input v-model="headersText" type="textarea" :rows="2" placeholder='{"X-Custom-Header":"value"}' /></label>
               </div>
-            </footer>
-          </article>
-          <button class="addProviderButton" type="button" @click="showTextModelNotice"><IconPlus :size="15" />添加供应商</button>
-        </section>
-
-        <section v-else-if="viewMode === 'list' && activeCategory === 'image'" class="settingsSection">
-          <button class="addProviderButton" type="button" @click="openEditor('image')"><IconPlus :size="15" />添加供应商</button>
-        </section>
-
-        <section v-else-if="viewMode === 'list' && activeCategory === 'media'" class="settingsSection">
-          <article class="providerCard">
-            <div class="providerHeading"><div><h3>本地 H3 / ComfyUI</h3><p>{{ baseUrl || "http://127.0.0.1:8188" }}</p></div><span class="connectionBadge" :class="healthClass">{{ healthLabel }}</span></div>
-            <footer>
-              <span>MiniMax H3 · 1 个模型</span>
-              <div>
-                <button type="button" @click="openEditor('media')"><IconEdit :size="14" />编辑</button>
-                <button class="dangerText" type="button" @click="resetMediaSettings"><IconTrash :size="14" />重置</button>
-              </div>
-            </footer>
-          </article>
-          <button class="addProviderButton" type="button" @click="openEditor('media')"><IconPlus :size="15" />添加供应商</button>
-        </section>
-
-        <section v-else-if="viewMode === 'edit' && activeCategory === 'media'" class="settingsSection editorSection">
-          <div class="editorCard">
-            <div class="sectionTitle"><div><h3>媒体模型供应商</h3><p>该服务供视频生成节点和项目后台制作队列使用。</p></div><span class="connectionBadge" :class="healthClass">{{ healthLabel }}</span></div>
-            <label class="fieldLabel" for="h3-base-url">服务地址</label>
-            <div class="urlRow">
-              <el-input id="h3-base-url" v-model="baseUrl" size="large" placeholder="http://127.0.0.1:8188" :disabled="busy" @keyup.enter="save"><template #prefix><IconLink :size="17" /></template></el-input>
-              <el-button size="large" :loading="testing" :disabled="busy || !baseUrl.trim()" @click="testConnection">测试连接</el-button>
+              <el-checkbox v-if="form.credentialConfigured" v-model="clearCredential">清除已保存密钥</el-checkbox>
+              <p class="fieldHint">本地地址相对于后端运行环境。密钥只保存在后端；测试连接不会自动生成图片或视频。</p>
+              <div class="toolbar"><el-select v-model="probeAdapter"><el-option v-for="adapter in adapters" :key="adapter.id" :label="adapter.label" :value="adapter.id" /></el-select><el-button :loading="testing" @click="probe">测试连接</el-button><el-button type="primary" :loading="saving" @click="save">保存连接</el-button></div>
+              <el-alert v-if="check" :title="check.message || '测试完成'" :type="check.endpoint === 'failed' ? 'warning' : 'info'" :closable="false" show-icon />
             </div>
-            <p class="fieldHint">默认地址：{{ defaultBaseUrl || "http://127.0.0.1:8188" }}。支持本地、自托管及兼容 ComfyUI API 的服务。</p>
-            <div v-if="currentHealth" class="healthCard" :class="{ ready: currentHealth.ready, failed: !currentHealth.ready }">
-              <div class="healthIcon"><IconCircleCheck v-if="currentHealth.ready" :size="20" /><IconAlertCircle v-else :size="20" /></div>
-              <div class="healthText"><strong>{{ currentHealth.ready ? "服务已就绪" : currentHealth.reachable ? "服务可访问，但尚未就绪" : "无法连接服务" }}</strong><span>{{ currentHealth.error || (currentHealth.ready ? currentHealth.model + " · " + currentHealth.baseUrl : "请检查地址、服务进程和 ComfyUI 模型文件") }}</span></div>
+            <div class="modelCard">
+              <div class="sectionTitle"><div><h3>模型列表</h3><p>{{ allModels ? '该供应商所有模型' : '当前分类模型' }}</p></div><el-switch v-model="allModels" active-text="查看全部" /></div>
+              <p v-if="!form.id" class="fieldHint">先保存连接，再添加或读取模型。</p>
+              <div v-for="model in editorModels" :key="model.id" class="modelRow"><div><strong>{{ model.displayName }}</strong><small>{{ model.modelKey }} · {{ model.routes.map(r => r.taskType).join(' / ') }}{{ model.enabled ? '' : ' · 已停用' }}</small></div><el-button size="small" @click="editModel(model)">编辑</el-button><el-button size="small" @click="setModelDefault(model)">设为默认</el-button><el-button size="small" type="danger" text @click="removeModel(model)">删除</el-button></div>
+              <div class="toolbar"><el-button :disabled="!form.id" @click="editModel()">添加模型</el-button><el-button :disabled="!form.id" :loading="catalogLoading" @click="catalog">从服务读取模型</el-button></div>
             </div>
-            <div class="infoGrid"><div><span>供应商类型</span><strong>本地 / 自托管</strong></div><div><span>模型</span><strong>MiniMax H3</strong></div><div><span>调用范围</span><strong>视频节点、后台制作、首帧上传</strong></div></div>
-          </div>
+          </template>
         </section>
-
-        <section v-else-if="viewMode === 'edit' && activeCategory === 'text'" class="settingsSection editorSection">
-          <div class="editorCard"><div class="sectionTitle"><div><h3>qwen3b</h3><p>文本模型供应商配置</p></div><span class="connectionBadge neutral">本地服务</span></div><div class="readOnlyModel"><span>模型名称</span><strong>qwen3b</strong><span>服务管理</span><p>当前文本规划服务由本机的 Qwen 分镜服务提供，地址和密钥由服务端运行配置管理。</p></div></div>
-        </section>
-
-        <section v-else-if="viewMode === 'edit' && activeCategory === 'image'" class="settingsSection editorSection">
-          <div class="editorCard"><div class="sectionTitle"><div><h3>图片模型供应商</h3><p>图片生成模型配置</p></div></div><div class="emptySettings compactEmpty"><IconPhoto :size="28" /><h3>图片模型接口尚未接入</h3><p>当前项目还没有图片生成服务配置。此分类先保留独立编辑页面，接入供应商后即可在这里填写地址与密钥。</p></div></div>
-        </section>
-
-        <footer class="settingsFooter"><span v-if="saveMessage" class="saveMessage">{{ saveMessage }}</span><el-button v-if="viewMode === 'edit'" @click="backToList()">返回列表</el-button><el-button v-else @click="visible = false">关闭</el-button><el-button v-if="viewMode === 'edit' && activeCategory === 'media'" type="primary" :loading="saving" @click="save">保存设置</el-button></footer>
+        <footer class="settingsFooter"><el-button @click="editing ? back() : visible = false">{{ editing ? '返回列表' : '关闭' }}</el-button></footer>
       </main>
     </div>
+    <el-dialog v-model="addVisible" title="添加模型供应商" width="min(660px,90vw)" append-to-body>
+      <div class="presetGrid"><el-button v-for="preset in presets" :key="preset.id" @click="newProvider(preset.id)">{{ preset.label }}</el-button><el-button disabled>Codex（待支持）</el-button></div>
+      <p>复用已有连接</p><el-select placeholder="选择已保存供应商" @change="reuse"><el-option v-for="provider in providers" :key="provider.id" :label="provider.name" :value="provider.id" /></el-select>
+    </el-dialog>
+    <el-dialog v-model="modelVisible" :title="modelForm.id ? '编辑模型' : '添加模型'" width="min(700px,90vw)" append-to-body :close-on-click-modal="false">
+      <div class="formGrid"><label>显示名称<el-input v-model="modelForm.displayName" /></label><label>模型 ID<el-input v-model="modelForm.modelKey" /></label><label>启用<el-switch v-model="modelForm.enabled" /></label></div>
+      <div v-for="route in modelForm.routes" :key="route.taskType" class="routeRow"><label>接口<el-select v-model="route.adapterType"><el-option v-for="adapter in adapters.filter(a => a.taskType === route.taskType)" :key="adapter.id" :label="adapter.label + (adapter.implemented ? '' : '（执行器尚未接入）')" :value="adapter.id" /></el-select></label><label>参数（JSON）<el-input v-model="route.paramsText" type="textarea" :rows="3" /></label><label>端点覆盖（可选）<el-input v-model="route.baseUrlOverride" /></label></div>
+      <p class="fieldHint">文本可设置 maxTokens；视频可设置 durations 和 firstFrame；本地图片设置 checkpoint 文件名。实际能力以适配器和模型共同支持为准。</p>
+      <template #footer><el-button @click="modelVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveModel">保存模型</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="catalogVisible" title="选择要添加的模型" width="min(700px,90vw)" append-to-body><el-input v-model="catalogQuery" placeholder="搜索模型 ID" /><div class="catalogList"><label v-for="item in catalogItems.filter(i => i.modelKey.toLowerCase().includes(catalogQuery.toLowerCase()))" :key="item.modelKey"><el-checkbox v-model="item.selected" :disabled="form.models.some(m => m.modelKey === item.modelKey)" />{{ item.modelKey }}</label></div><template #footer><el-button @click="catalogVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="importCatalog">添加所选模型</el-button></template></el-dialog>
   </el-dialog>
 </template>
-
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconAlertCircle, IconChevronLeft, IconCircleCheck, IconEdit, IconLink, IconMessage, IconMovie, IconPhoto, IconPlus, IconSettings, IconTrash, IconX } from "@tabler/icons-vue";
-import { getModelSettings, saveModelSettings, testModelConnection, type ModelHealth } from "../workspace/workspaceApi";
-
-type SettingsCategory = "text" | "image" | "media";
-const props = withDefaults(defineProps<{ initialCategory?: SettingsCategory }>(), { initialCategory: "text" });
+import { IconSettings, IconX, IconPlus, IconEdit, IconTrash, IconMessage, IconMovie, IconPhoto } from "@tabler/icons-vue";
+import { listModelAdapters, listModelProviders, createModelProvider, updateModelProvider, deleteModelProvider, addProviderModel, updateModel, deleteModel, getModelDefaults, saveModelDefaults, probeProvider, readProviderCatalog, type ModelProvider, type ModelRecord, type ModelAdapterInfo, type ModelTaskType, type ModelConnectionCheck, type ModelDefaults } from "../workspace/workspaceApi";
+type Category = "text" | "image" | "media";
+const props = withDefaults(defineProps<{ initialCategory?: Category }>(), { initialCategory: "text" });
 const visible = defineModel<boolean>({ required: true });
-const activeCategory = ref<SettingsCategory>("text");
-const viewMode = ref<"list" | "edit">("list");
-const baseUrl = ref("");
-const defaultBaseUrl = ref("");
-const configured = ref(false);
-const health = ref<ModelHealth>();
-const loading = ref(false);
-const saving = ref(false);
-const testing = ref(false);
-const saveMessage = ref("");
-const categories = [
-  { key: "text" as const, label: "文本模型", icon: IconMessage },
-  { key: "image" as const, label: "图片模型", icon: IconPhoto },
-  { key: "media" as const, label: "媒体模型", icon: IconMovie },
-];
-const busy = computed(() => loading.value || saving.value || testing.value);
-const pageTitle = computed(() => activeCategory.value === "text" ? "文本模型" : activeCategory.value === "image" ? "图片模型" : "媒体模型");
-const pageDescription = computed(() => activeCategory.value === "text"
-  ? "管理用于分镜规划和文本处理的模型供应商。"
-  : activeCategory.value === "image"
-    ? "管理用于图片生成与编辑的模型供应商。"
-    : "配置视频生成服务，项目中的节点和后台制作会复用此地址。");
-const editTitle = computed(() => activeCategory.value === "text"
-  ? "编辑供应商 · qwen3b"
-  : activeCategory.value === "image"
-    ? "添加图片模型供应商"
-    : "编辑供应商 · 本地 H3 / ComfyUI");
-const currentHealth = computed(() => health.value?.baseUrl.replace(/\/+$/, "") === baseUrl.value.replace(/\/+$/, "") ? health.value : undefined);
-const healthLabel = computed(() => testing.value ? "测试中…" : currentHealth.value?.ready ? "已连接" : currentHealth.value ? "未就绪" : configured.value ? "未测试" : "使用默认");
-const healthClass = computed(() => currentHealth.value?.ready ? "ok" : currentHealth.value ? "warning" : "neutral");
-
-async function load() {
-  activeCategory.value = props.initialCategory;
-  viewMode.value = "list";
-  loading.value = true; saveMessage.value = ""; health.value = undefined;
-  try { const settings = await getModelSettings(); baseUrl.value = settings.baseUrl; defaultBaseUrl.value = settings.defaultBaseUrl; configured.value = settings.configured; }
-  catch (error) { ElMessage.error(error instanceof Error ? error.message : "读取设置失败"); }
-  finally { loading.value = false; }
-}
-async function save() {
-  if (activeCategory.value !== "media" || saving.value) return;
-  saving.value = true; saveMessage.value = "";
-  try { const result = await saveModelSettings(baseUrl.value.trim()); baseUrl.value = result.baseUrl; configured.value = result.configured; saveMessage.value = "设置已保存"; ElMessage.success("模型服务设置已保存"); backToList(true); }
-  catch (error) { ElMessage.error(error instanceof Error ? error.message : "保存设置失败"); }
-  finally { saving.value = false; }
-}
-function selectCategory(category: SettingsCategory) {
-  activeCategory.value = category;
-  viewMode.value = "list";
-  saveMessage.value = "";
-}
-function openEditor(category: SettingsCategory) {
-  activeCategory.value = category;
-  viewMode.value = "edit";
-  saveMessage.value = "";
-}
-function backToList(keepHealth = false) {
-  viewMode.value = "list";
-  if (!keepHealth) health.value = undefined;
-}
-async function resetMediaSettings() {
-  try {
-    await ElMessageBox.confirm("恢复为默认 H3 服务地址？项目后续任务将使用默认地址。", "重置媒体模型", { confirmButtonText: "恢复默认", cancelButtonText: "取消", type: "warning" });
-  } catch {
-    return;
-  }
-  saving.value = true;
-  try {
-    const result = await saveModelSettings("");
-    baseUrl.value = result.baseUrl;
-    configured.value = result.configured;
-    health.value = undefined;
-    ElMessage.success("已恢复默认媒体模型设置");
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "重置设置失败");
-  } finally {
-    saving.value = false;
-  }
-}
-function showTextModelNotice() {
-  ElMessage.info("qwen3b 当前由本地分镜服务提供，网页编辑将在文本模型配置接入后开放");
-}
-async function testConnection() {
-  if (testing.value || !baseUrl.value.trim()) return;
-  testing.value = true; health.value = undefined;
-  try { health.value = await testModelConnection(baseUrl.value.trim()); if (health.value.ready) ElMessage.success("H3 服务连接成功"); else ElMessage.warning(health.value.error || "服务已连接，但尚未就绪"); }
-  catch (error) { ElMessage.error(error instanceof Error ? error.message : "连接测试失败"); }
-  finally { testing.value = false; }
-}
+const categories = [{key:"text" as Category,label:"文本模型",icon:IconMessage},{key:"image" as Category,label:"图片模型",icon:IconPhoto},{key:"media" as Category,label:"媒体模型",icon:IconMovie}];
+const category=ref<Category>("text"), providers=ref<ModelProvider[]>([]), adapters=ref<ModelAdapterInfo[]>([]);
+const taskType=computed<ModelTaskType>(()=>category.value==="media"?"video":category.value);
+const title=computed(()=>categories.find(c=>c.key===category.value)!.label);
+const loading=ref(false),saving=ref(false),testing=ref(false),catalogLoading=ref(false),editing=ref(false),error=ref("");
+const defaults=ref<ModelDefaults>({text:"",image:"",video:"",textMode:"model"});
+const addVisible=ref(false),modelVisible=ref(false),catalogVisible=ref(false),allModels=ref(false);
+const credential=ref(""),clearCredential=ref(false),headersText=ref("{}"),timeoutSeconds=ref(120),probeAdapter=ref("openai-chat"),check=ref<ModelConnectionCheck>();
+const blank=():ModelProvider=>({id:"",name:"",providerType:"custom",location:"cloud",baseUrl:"",authType:"bearer",headers:{},timeoutMs:120000,enabled:true,credentialConfigured:false,credentialMasked:"",models:[]});
+const form=ref<ModelProvider>(blank());
+const modelForm=ref({id:"",displayName:"",modelKey:"",enabled:true,routes:[] as Array<{taskType:ModelTaskType;adapterType:string;enabled:boolean;paramsText:string;baseUrlOverride:string}>});
+const catalogItems=ref<Array<{modelKey:string;displayName:string;selected:boolean}>>([]),catalogQuery=ref("");
+const filteredProviders=computed(()=>providers.value.filter(p=>!p.models.length||p.models.some(m=>m.routes.some(r=>r.taskType===taskType.value))));
+const selectableModels=computed(()=>providers.value.filter(p=>p.enabled).flatMap(p=>p.models.filter(m=>m.enabled&&m.routes.some(r=>r.taskType===taskType.value&&r.enabled&&adapters.value.some(a=>a.id===r.adapterType&&a.implemented))).map(m=>({...m,providerName:p.name,location:p.location}))));
+const editorModels=computed(()=>form.value.models.filter(m=>allModels.value||m.routes.some(r=>r.taskType===taskType.value)));
+const presets=[{id:"siliconflow",label:"硅基流动",url:"https://api.siliconflow.cn/v1"},{id:"deepseek",label:"DeepSeek",url:"https://api.deepseek.com/v1"},{id:"moonshot",label:"Kimi / Moonshot",url:"https://api.moonshot.cn/v1"},{id:"anthropic",label:"Claude",url:"https://api.anthropic.com/v1"},{id:"openai",label:"OpenAI API",url:"https://api.openai.com/v1"},{id:"xiaomi",label:"Xiaomi MiMo",url:"https://api.xiaomimimo.com/v1"},{id:"local",label:"本地服务",url:"http://127.0.0.1:8188"},{id:"custom",label:"自定义 API",url:""}];
+function locationLabel(value?:string){return value==="local"?"本地":value==="self-hosted"?"自建":"云端";}
+function modelLabel(model:ModelRecord){return locationLabel(model.location)+" · "+(model.providerName||form.value.name)+" · "+model.displayName;}
+function fail(e:unknown){error.value=e instanceof Error?e.message:"操作失败";ElMessage.error(error.value);}
+async function load(){category.value=props.initialCategory;editing.value=false;error.value="";loading.value=true;try{await refresh();adapters.value=await listModelAdapters();}catch(e){fail(e);}finally{loading.value=false;}}
+async function refresh(){[providers.value,defaults.value]=await Promise.all([listModelProviders(),getModelDefaults()]);if(form.value.id)form.value=providers.value.find(p=>p.id===form.value.id)||form.value;window.dispatchEvent(new Event("model-settings-changed"));}
+function selectCategory(value:Category){category.value=value;editing.value=false;error.value="";}
+function back(){editing.value=false;check.value=undefined;error.value="";}
+function edit(provider:ModelProvider){form.value=JSON.parse(JSON.stringify(provider));credential.value="";clearCredential.value=false;headersText.value=JSON.stringify(provider.headers,null,2);timeoutSeconds.value=provider.timeoutMs/1000;probeAdapter.value=provider.models.flatMap(m=>m.routes).find(r=>r.taskType===taskType.value)?.adapterType||defaultAdapter();editing.value=true;check.value=undefined;error.value="";}
+function defaultAdapter(){return taskType.value==="text"?(form.value.providerType==="anthropic"?"anthropic-messages":"openai-chat"):form.value.location==="local"?(taskType.value==="image"?"comfyui-checkpoint-image":"comfyui-h3-video"):(taskType.value==="image"?"siliconflow-image":"siliconflow-video");}
+function newProvider(id:string){const preset=presets.find(p=>p.id===id)!;form.value={...blank(),name:preset.label,providerType:id,baseUrl:preset.url,location:id==="local"?"local":"cloud",authType:id==="local"?"none":id==="anthropic"?"anthropic-api-key":"bearer"};credential.value="";clearCredential.value=false;headersText.value="{}";timeoutSeconds.value=120;probeAdapter.value=defaultAdapter();editing.value=true;addVisible.value=false;check.value=undefined;}
+function reuse(id:string){const provider=providers.value.find(p=>p.id===id);if(provider){edit(provider);addVisible.value=false;editModel();}}
+function payload(){return {...form.value,models:undefined,headers:JSON.parse(headersText.value),timeoutMs:timeoutSeconds.value*1000,credentialAction:clearCredential.value?"clear":credential.value?"replace":"keep",credential:credential.value||undefined};}
+async function save(){saving.value=true;error.value="";try{const body=payload();form.value=form.value.id?await updateModelProvider(form.value.id,body):await createModelProvider(body);credential.value="";clearCredential.value=false;await refresh();ElMessage.success("连接已保存");}catch(e){fail(e);}finally{saving.value=false;}}
+async function probe(){testing.value=true;check.value=undefined;try{check.value=await probeProvider({providerId:form.value.id||undefined,draft:payload(),adapterType:probeAdapter.value});}catch(e){fail(e);}finally{testing.value=false;}}
+async function catalog(){catalogLoading.value=true;try{const items=await readProviderCatalog({providerId:form.value.id,draft:payload(),adapterType:probeAdapter.value});catalogItems.value=items.map(item=>({...item,selected:false}));if(!items.length)ElMessage.info("服务未提供模型目录，请手动添加");else catalogVisible.value=true;}catch(e){fail(e);}finally{catalogLoading.value=false;}}
+function editModel(model?:ModelRecord){modelForm.value={id:model?.id||"",displayName:model?.displayName||"",modelKey:model?.modelKey||"",enabled:model?.enabled??true,routes:(model?.routes||[{taskType:taskType.value,adapterType:defaultAdapter(),params:{},enabled:true}]).map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,paramsText:JSON.stringify(r.params,null,2),baseUrlOverride:r.baseUrlOverride||""}))};modelVisible.value=true;}
+async function saveModel(){saving.value=true;try{const data={...modelForm.value,routes:modelForm.value.routes.map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,params:JSON.parse(r.paramsText||"{}"),baseUrlOverride:r.baseUrlOverride||undefined}))};if(modelForm.value.id)await updateModel(modelForm.value.id,data);else await addProviderModel(form.value.id,data);await refresh();modelVisible.value=false;ElMessage.success("模型已保存");}catch(e){fail(e);}finally{saving.value=false;}}
+async function importCatalog(){saving.value=true;try{for(const item of catalogItems.value.filter(i=>i.selected)){await addProviderModel(form.value.id,{displayName:item.displayName,modelKey:item.modelKey,routes:[{taskType:taskType.value,adapterType:probeAdapter.value,params:probeAdapter.value==="comfyui-checkpoint-image"?{checkpoint:item.modelKey}:{},enabled:true}]});}await refresh();catalogVisible.value=false;}catch(e){fail(e);}finally{saving.value=false;}}
+async function setDefault(){try{defaults.value=await saveModelDefaults({[taskType.value]:defaults.value[taskType.value]});window.dispatchEvent(new Event("model-settings-changed"));}catch(e){fail(e);}}
+async function setModelDefault(model:ModelRecord){try{await saveModelDefaults({[taskType.value]:model.id});await refresh();ElMessage.success("默认模型已保存");}catch(e){fail(e);}}
+async function toggleProvider(provider:ModelProvider){try{await updateModelProvider(provider.id,{enabled:!provider.enabled});await refresh();}catch(e){fail(e);}}
+async function removeProvider(provider:ModelProvider){try{await ElMessageBox.confirm("删除连接「"+provider.name+"」？有引用时只能停用。","删除供应商",{type:"warning"});await deleteModelProvider(provider.id);await refresh();}catch(e){if(e!=="cancel"&&e!=="close")fail(e);}}
+async function removeModel(model:ModelRecord){try{await ElMessageBox.confirm("删除模型「"+model.displayName+"」？有引用时请停用。","删除模型",{type:"warning"});await deleteModel(model.id);await refresh();}catch(e){if(e!=="cancel"&&e!=="close")fail(e);}}
 </script>
 
 <style>
@@ -215,4 +134,8 @@ async function testConnection() {
 .emptySettings { display: grid; max-width: 450px; margin: 60px auto; place-items: center; text-align: center; color: #687169; }.emptySettings h3 { margin: 15px 0 8px; color: #dfe6df; font-size: 15px; }.emptySettings p { margin: 0; color: #818b83; font-size: 12px; line-height: 1.7; }
 .settingsFooter { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 16px 34px; border-top: 1px solid #2c302e; }.saveMessage { margin-right: auto; color: #b8ff45; font-size: 11px; }.settingsFooter .el-button { min-width: 82px; }.settingsFooter .el-button--primary { color: #182015; }
 @media (max-width: 680px) { .settingsLayout { flex-direction: column; }.settingsSidebar { flex: 0 0 auto; padding: 16px 12px 10px; border-right: 0; border-bottom: 1px solid #2c302e; }.settingsNavTitle { padding: 0 8px 12px; }.settingsNavGroup, .settingsSidebarFoot { display: none; }.settingsNav { flex-direction: row; }.settingsNav button { justify-content: center; }.settingsTopbar, .settingsSection { padding-left: 20px; padding-right: 20px; }.settingsFooter { padding-left: 20px; padding-right: 20px; }.infoGrid { grid-template-columns: 1fr; }.urlRow { flex-direction: column; } }
+</style>
+<style scoped>
+.settingsSection{max-height:70vh;display:flex;flex-direction:column;gap:16px}.providerCard{flex-shrink:0}.formGrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.formGrid label,.routeRow label{display:flex;flex-direction:column;gap:7px;font-size:12px}.formGrid .wide{grid-column:1/-1}.toolbar{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.toolbar>.el-select{min-width:220px;flex:1}.defaultRow{display:flex;align-items:center;gap:12px;font-size:12px}.defaultRow>.el-select{flex:1}.modelRow{display:flex;align-items:center;gap:8px;padding:14px 0;border-bottom:1px solid #343b35}.modelRow>div{min-width:0;flex:1}.modelRow small{display:block;margin-top:6px;color:#919b94;overflow-wrap:anywhere}.presetGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.presetGrid .el-button{margin:0}.routeRow{display:grid;gap:12px;padding:16px 0}.catalogList{max-height:50vh;overflow:auto;display:flex;flex-direction:column;margin-top:16px}.catalogList label{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}.modelCard{margin:0}.editorCard{max-width:none}
+@media(max-width:680px){.formGrid{grid-template-columns:1fr}.defaultRow{align-items:stretch;flex-direction:column}.presetGrid{grid-template-columns:1fr 1fr}.modelRow{flex-wrap:wrap}.modelRow>div{flex-basis:100%}}
 </style>

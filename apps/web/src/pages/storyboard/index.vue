@@ -17,7 +17,7 @@
         <div>
           <span class="eyebrow">SCRIPT STUDIO</span>
           <h1>把想法拆成<br /><strong>可生成的镜头。</strong></h1>
-          <p>本地 Qwen 会扩写画面、动作与运镜。确认后，每个分镜都会创建一个独立的视频生成卡。</p>
+          <p>所选文本模型会扩写画面、动作与运镜。确认后，每个分镜都会创建一个独立的视频生成卡。</p>
         </div>
         <div class="briefCard">
           <span>原始创意</span>
@@ -42,7 +42,7 @@
         <p v-if="!plan && analysis?.explicitShots.length" class="timelineDetected">
           已从原文识别到 {{ analysis.explicitShots.length }} 个时间段：{{ analysis.explicitShots.map((shot) => shot.duration + '秒').join(' / ') }}，分镜合计 {{ analyzedTimelineDuration }} 秒。
           <template v-if="analyzedTimelineMismatch">与目标 {{ duration }} 秒不一致时仍会保留原时间段，不会自动拉伸。</template>
-          生成时将逐条保留原画面、字幕和旁白，再由 Qwen 补充运镜与连续性。
+          生成时将逐条保留原画面、字幕和旁白，再由所选文本模型补充运镜与连续性。
         </p>
         <div v-if="!plan && analysis?.explicitShots.length" class="detectedShotList">
           <article v-for="shot in analysis.explicitShots" :key="shot.title + shot.startTime" class="detectedShot">
@@ -71,17 +71,17 @@
           <div><span>STORYBOARD</span><h2>分镜脚本</h2></div>
           <p v-if="plan"><i /> {{ plan.model }} · {{ plan.shots.length }} 个镜头 · 成片 {{ totalDuration }} 秒 / 目标 {{ duration }} 秒</p>
         </div>
-        <div v-if="plan && durationMismatch" class="durationNotice"><span><strong>时长差异</strong>当前分镜合计 {{ totalDuration }} 秒，与目标 {{ duration }} 秒相差 {{ Math.round(Math.abs(totalDuration - duration) * 10) / 10 }} 秒。</span><button type="button" :disabled="duration > plan.shots.length * 15" @click="fitTargetDuration">按目标时长平均调整</button></div>
-        <div v-if="hasUnsupportedDuration" class="durationNotice error"><span><strong>需要调整</strong>H3 单镜最多生成 15 秒。请增加分镜数量，或把超长镜头拆开后再开始生成。</span></div>
+        <div v-if="plan && durationMismatch" class="durationNotice"><span><strong>时长差异</strong>当前分镜合计 {{ totalDuration }} 秒，与目标 {{ duration }} 秒相差 {{ Math.round(Math.abs(totalDuration - duration) * 10) / 10 }} 秒。</span><button type="button" @click="fitTargetDuration">按目标时长平均调整</button></div>
+        <div v-if="plan" class="durationNotice"><span>这里保存成片目标时长；实际生成档位会在画布选择视频模型后校验。</span></div>
         <div v-if="plan" class="continuityStatus" :class="{ warning: continuityIssues.length }">
           <span>{{ continuityIssues.length ? continuityIssues.join('；') : '连续性检查通过：所有镜头已按开始/结束状态串联' }}</span>
           <button v-if="continuityIssues.length" type="button" @click="realignContinuity">重新对齐</button>
         </div>
-        <div v-if="plan?.model === '本地规则'" class="durationNotice fallback"><span><strong>Qwen 本次未返回结果</strong>已逐条保留原始分镜、时间、字幕和旁白，并用本地规则补充运镜与连续性；可点击“重新规划”再次尝试 Qwen。</span></div>
+        <div v-if="plan?.textMode === 'rules'" class="durationNotice fallback"><span><strong>本地规则模式</strong>本次未调用模型，已按原文整理分镜。</span></div>
 
         <div v-if="loading" class="planningState">
           <span class="spinner" />
-          <strong>本地 Qwen 正在扩充脚本</strong>
+          <strong>{{ props.textMode === "rules" ? "正在整理本地规则分镜" : "所选文本模型正在扩充脚本" }}</strong>
           <p>{{ analysis?.explicitShots.length ? '正在逐条补充景别、运镜、动作细节与连续性，不会重拆已有分镜。' : '正在理解情节、拆分镜头并补充画面与运镜，这可能需要一些时间。' }}</p>
         </div>
         <div v-else-if="errorMessage" class="errorState"><strong>脚本暂未生成</strong><p>{{ errorMessage }}</p><button @click="generate">重试</button></div>
@@ -92,9 +92,9 @@
               <div class="shotHeader">
                 <input v-model="shot.title" aria-label="镜头标题" />
                 <span v-if="shot.startTime !== undefined && shot.endTime !== undefined" class="authoredRange">原稿 {{ shot.startTime }}–{{ shot.endTime }}s</span>
-                <label class="durationEditor">成片保留 <input v-model.number="shot.targetDuration" type="number" min="0.1" max="15" step="0.1" @change="syncShotDuration(shot)" /> 秒</label>
+                <label class="durationEditor">成片保留 <input v-model.number="shot.targetDuration" type="number" min="0.1" max="120" step="0.1" @change="syncShotDuration(shot)" /> 秒</label>
               </div>
-              <div class="durationHint"><span>模型实际生成 {{ shot.modelDuration || modelDurationFor(Number(shot.targetDuration || shot.duration)) }} 秒</span><span v-if="shot.durationSource === 'user'" class="userAuthored">用户明确指定</span><span v-else class="aiAdded">AI 推荐时长</span><small>生成完成后自动裁剪到成片时长</small></div>
+              <div class="durationHint"><span>成片目标 {{ shot.targetDuration || shot.duration }} 秒</span><span v-if="shot.durationSource === 'user'" class="userAuthored">用户明确指定</span><span v-else class="aiAdded">AI 推荐时长</span><small>生成档位由所选视频模型决定</small></div>
               <label class="fieldLabel">镜头脚本<textarea v-model="shot.script" rows="2" aria-label="镜头脚本正文" @input="refreshContinuity(shot)" /></label>
               <div class="dialogueGrid">
                 <label class="fieldLabel">字幕<textarea v-model="shot.subtitle" rows="2" placeholder="无字幕" /></label>
@@ -131,7 +131,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { IconArrowLeft, IconArrowRight, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-vue";
 import { analyzeStoryboard, normalizeStoryboardContinuity, planStoryboard, type StoryBible, type StoryboardAnalysis, type StoryboardPlan } from "./storyboardApi";
 
-const props = defineProps<{ prompt: string; submitting?: boolean }>();
+const props = withDefaults(defineProps<{ prompt: string; submitting?: boolean; textMode?: "model" | "rules"; textModelId?: string }>(), { textMode: "rules", textModelId: "" });
 const emit = defineEmits<{ cancel: []; confirm: [plan: StoryboardPlan, options: { autoGenerate: boolean }] }>();
 const normalizedPrompt = props.prompt.replace(/\*\*/g, "");
 const explicitMinutes = Number(normalizedPrompt.match(/(\d+(?:\.\d+)?)\s*(?:分钟|分)/)?.[1] || 0);
@@ -162,7 +162,7 @@ const totalDuration = computed(() => plan.value?.shots.reduce((total, shot) => t
 const analyzedTimelineDuration = computed(() => Math.round((analysis.value?.explicitShots.reduce((total, shot) => total + Number(shot.duration || 0), 0) || 0) * 10) / 10);
 const analyzedTimelineMismatch = computed(() => Math.abs(analyzedTimelineDuration.value - duration.value) > 0.1);
 const durationMismatch = computed(() => !!plan.value && Math.abs(totalDuration.value - duration.value) > 0.1);
-const hasUnsupportedDuration = computed(() => !!plan.value && (duration.value > plan.value.shots.length * 15 || plan.value.shots.some((shot) => Number(shot.targetDuration ?? shot.duration ?? 0) > 15)));
+const hasUnsupportedDuration = computed(() => false);
 const detected = computed(() => plan.value?.detected || analysis.value?.detected);
 const detectedChips = computed(() => detected.value ? [
   { key: "duration", label: "目标时长", value: duration.value + " 秒" },
@@ -182,7 +182,8 @@ async function generate() {
   planningStarted.value = true;
   loading.value = true; errorMessage.value = "";
   try {
-    const result = await planStoryboard({ prompt: props.prompt, duration: duration.value, shots: shotCount.value, ratio: ratio.value, style: style.value, pace: pace.value });
+    const result = await planStoryboard({ prompt: props.prompt, textMode: props.textMode, textModelId: props.textMode === "model" ? props.textModelId : undefined, confirmedBrief: analysis.value, duration: duration.value, shots: shotCount.value, ratio: ratio.value, style: style.value, pace: pace.value });
+    result.analysisSource = analysis.value?.executionSource;
     result.shots = result.shots.map((shot) => ({ ...shot, script: shot.script || shot.prompt, videoPrompt: shot.videoPrompt || shot.prompt, targetDuration: Number(shot.targetDuration ?? shot.duration ?? 5), duration: Number(shot.targetDuration ?? shot.duration ?? 5), modelDuration: shot.modelDuration || modelDurationFor(Number(shot.targetDuration ?? shot.duration ?? 5)) }));
     result.detected && (result.detected.shotCount = result.shots.length);
     duration.value = result.detected?.targetDuration || result.duration || duration.value;
@@ -207,7 +208,7 @@ async function generate() {
 async function analyze() {
   analyzing.value = true; analysisError.value = "";
   try {
-    const result = await analyzeStoryboard(props.prompt);
+    const result = await analyzeStoryboard(props.prompt, { textMode: props.textMode, textModelId: props.textMode === "model" ? props.textModelId : undefined });
     if (result.detected.contentType === "advertisement" && !result.detected.title) result.detected.title = `${result.detected.targetDuration}秒动态海报广告`;
     analysis.value = result;
     audioPlan.value = { ...result.audioPlan, bgm: result.detected.bgm || result.audioPlan.bgm, ambience: result.detected.ambience || result.audioPlan.ambience, voice: result.detected.voice || result.audioPlan.voice, subtitleStyle: result.detected.subtitleStyle || result.audioPlan.subtitleStyle };
@@ -222,7 +223,7 @@ async function analyze() {
   } catch (error) { analysisError.value = error instanceof Error ? error.message : "创作要求识别失败"; }
   finally { analyzing.value = false; }
 }
-function modelDurationFor(value: number): 5 | 10 | 15 { return value <= 5 ? 5 : value <= 10 ? 10 : 15; }
+function modelDurationFor(value: number): number { return Math.max(0.1, Math.round(value * 10) / 10); }
 function applyStoryBibleToPlan() {
   if (!plan.value || !storyBible.value) return;
   plan.value = normalizeStoryboardContinuity({ ...plan.value, storyBible: { ...storyBible.value } }, props.prompt);
@@ -254,12 +255,12 @@ function syncVisualSettings() {
   applyStoryBibleToPlan();
 }
 function syncShotDuration(shot: StoryboardPlan["shots"][number]) {
-  const target = Math.max(0.1, Math.min(15, Number(shot.targetDuration ?? shot.duration ?? 5)));
+  const target = Math.max(0.1, Math.min(120, Number(shot.targetDuration ?? shot.duration ?? 5)));
   shot.targetDuration = target; shot.duration = target; shot.modelDuration = modelDurationFor(target); shot.durationSource = "user";
 }
 function fitTargetDuration() {
   if (!plan.value?.shots.length) return;
-  if (duration.value > plan.value.shots.length * 15) return;
+  if (duration.value > 120) return;
   const weights = plan.value.shots.map((shot) => Math.max(0.1, Number(shot.targetDuration ?? shot.duration ?? 1)));
   const weightTotal = weights.reduce((sum, value) => sum + value, 0);
   let remaining = duration.value;

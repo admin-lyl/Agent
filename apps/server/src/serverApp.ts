@@ -16,7 +16,12 @@ import {
 import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./projectAssets";
 import { createH3Client, type VideoJobState } from "./h3Client";
 import { createProductionManager } from "./production";
+import { createModelStore, modelError } from "./modelStore";
+import { installModelSettings } from "./modelSettings";
+import { createModelMedia } from "./modelMedia";
+import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
 import { composeVideoPrompt } from "./videoPrompt";
+import { assistantRequestSchema, assistantShotSchema, modelShotProposal, shotPlanningPrompt } from "./agentProposal";
 import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "./storyboardBrief";
 export { composeVideoPrompt } from "./videoPrompt";
 import {
@@ -76,6 +81,9 @@ const videoInputSchema = z.object({
 });
 
 const storyboardPlanSchema = z.object({
+  textMode: z.enum(["model", "rules"]).optional(),
+  textModelId: z.string().min(1).optional(),
+  draftId: z.string().optional(),
   prompt: z.string().trim().min(1).max(12_000),
   duration: z.number().int().min(5).max(120).optional(),
   shots: z.number().int().min(1).max(24).optional(),
@@ -85,6 +93,11 @@ const storyboardPlanSchema = z.object({
 });
 
 const confirmedStoryboardSchema = z.object({
+  textMode: z.enum(["model", "rules"]).optional(),
+  textModelId: z.string().optional(),
+  videoModelId: z.string().optional(),
+  executionSource: z.record(z.string(), z.unknown()).optional(),
+  analysisSource: z.record(z.string(), z.unknown()).optional(),
   id: z.string().min(1),
   title: z.string().min(1),
   source: z.string(),
@@ -144,7 +157,7 @@ const confirmedStoryboardSchema = z.object({
     audioCue: z.string().optional(),
     transition: z.string().optional(),
     targetDuration: z.number().positive().optional(),
-    modelDuration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
+    modelDuration: z.number().positive().max(120).optional(),
     durationSource: z.enum(["user", "ai"]).optional(),
   })).min(1).max(24),
 });
@@ -296,9 +309,16 @@ function heuristicStoryboard(input: z.infer<typeof storyboardPlanSchema>) {
   };
 }
 
-async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) {
-  const baseUrl = (process.env.H3_STORYBOARD_URL || "http://127.0.0.1:8399").replace(/\/$/, "");
+async function storyboardServiceError(response: Response, fallback: string) {
+  const body = await response.json().catch(() => null) as { error?: string; message?: string } | null;
+  const detail = typeof body?.error === "string" ? body.error : typeof body?.message === "string" ? body.message : "";
+  return modelError("STORYBOARD_SERVICE_ERROR", detail || `${fallback}（HTTP ${response.status}）`, 502);
+}
+
+async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>, timeoutMs = 20 * 60_000, connection?: { baseUrl: string; credential: string }, strict = false) {
+  const baseUrl = (connection?.baseUrl || process.env.H3_STORYBOARD_URL || "http://127.0.0.1:8399").replace(/\/$/, "");
   const keyCandidates = [
+    connection?.credential,
     process.env.H3_STORYBOARD_KEY,
     "lenovo",
     ...[
@@ -309,7 +329,7 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
     }),
   ].filter((value, index, values): value is string => !!value && values.indexOf(value) === index);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20 * 60_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const planningBrief = buildStoryboardPlanningBrief(input.prompt, input);
     let key = keyCandidates[0] || "";
@@ -325,22 +345,23 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
       if (response.status !== 401) break;
     }
     if (!response) return null;
-    if (!response.ok) return null;
+    if (!response.ok) throw await storyboardServiceError(response, "本地分镜服务拒绝了这次规划");
     const started = await response.json() as { planning_id?: string };
-    if (!started.planning_id) return null;
+    if (!started.planning_id) throw modelError("STORYBOARD_SERVICE_ERROR", "本地分镜服务没有返回 planning_id", 502);
     let payload: { status?: string; message?: string; result?: { title?: string; source?: string; durationSeconds?: number; shots?: Array<Record<string, unknown>> } } | undefined;
     while (!controller.signal.aborted) {
       const status = await fetch(`${baseUrl}/api/storyboard/${encodeURIComponent(started.planning_id)}?key=${encodeURIComponent(key)}`, {
         headers: { Authorization: `Bearer ${key}` }, signal: controller.signal,
       });
-      if (!status.ok) return null;
+      if (!status.ok) throw await storyboardServiceError(status, "本地分镜服务在查询进度时返回错误");
       payload = await status.json();
       if (payload?.status === "complete") break;
-      if (payload?.status === "error") return null;
+      if (payload?.status === "error") throw modelError("STORYBOARD_SERVICE_ERROR", payload.message || "本地分镜服务报告规划失败", 502);
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
+    if (controller.signal.aborted) throw modelError("STORYBOARD_TIMEOUT", `本地分镜服务在 ${Math.round(timeoutMs / 1000)} 秒内没有完成规划，请调大该模型的超时时间后重试`, 504);
     const result = payload?.result;
-    if (!result?.shots?.length) return null;
+    if (!result?.shots?.length) throw modelError("STORYBOARD_SERVICE_ERROR", "本地分镜服务返回了完成状态，但没有镜头数据", 502);
     const rawShots = result.shots;
     const shots = rawShots.map((shot, index) => {
       const videoPrompt = typeof shot.videoPrompt === "string" ? shot.videoPrompt : typeof shot.prompt === "string" ? shot.prompt : [shot.startState, shot.action, shot.endState, shot.camera].filter((item) => typeof item === "string").join("。") || input.prompt;
@@ -365,7 +386,10 @@ async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>) 
       };
     });
     return { title: result.title || input.prompt.slice(0, 40), source: result.source || "本地 Qwen", model: "Qwen2.5 本地", duration: Number(result.durationSeconds) || input.duration || 15, shots, ratio: input.ratio || "16:9", style: input.style || "电影感" };
-  } catch {
+  } catch (error) {
+    // 连不上/超时仍然返回 null，让调用方回退到本地规则规划；
+    // 但服务端明确给出的错误必须原样抛出，否则会被吞成「未返回分析结果」。
+    if (strict && error && typeof error === "object" && "errorCode" in error) throw error;
     return null;
   } finally {
     clearTimeout(timer);
@@ -397,6 +421,7 @@ type CanvasRow = {
 
 export function createApp(database: Database, options: { dataDirectory: string }) {
   const app = express();
+  const modelStore = createModelStore(database, options.dataDirectory);
   const uploadsDirectory = resolve(options.dataDirectory, "uploads");
   mkdirSync(uploadsDirectory, { recursive: true });
 
@@ -424,7 +449,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
 
   const workspaceRoot = () => getWorkspaceRoot(database, options.dataDirectory);
   const defaultH3BaseUrl = () => (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/+$/, "");
-  const h3BaseUrl = () => (getSetting(database, "h3BaseUrl") || defaultH3BaseUrl()).replace(/\/+$/, "");
+  const h3BaseUrl = () => modelStore.provider("local-h3-provider").baseUrl;
   const h3Client = () => createH3Client({ baseUrl: h3BaseUrl() });
   let production: ReturnType<typeof createProductionManager>;
 
@@ -551,12 +576,27 @@ export function createApp(database: Database, options: { dataDirectory: string }
     return { ...input, firstFrame: await h3Client().uploadImage(image.content, image.name) };
   }
 
+  const modelMedia = createModelMedia({
+    store: modelStore,
+    findProject: (id) => findProject.get(id) ?? null,
+    readReference: async (projectId, reference) => resolveVideoReference(reference, projectId),
+    writeAsset: (project, canvasId, nodeId, name, content) => writeProjectAsset(project.directory, canvasId, nodeId, name, content),
+  });
+
   production = createProductionManager({
     findProject: (id) => findProject.get(id) ?? null,
     findCanvas: (id) => findCanvas.get(id) ?? null,
     touch: (projectId, canvasId, now) => { touchProject.run(now, projectId); touchCanvas.run(now, canvasId); },
     readReference: async (project, url, name) => resolveVideoReference({ url, name }, project.id),
     createClient: h3Client,
+    media: modelMedia,
+    resolveModel: (modelId, projectId, targetDuration, requestedDuration) => {
+      const selected = modelStore.resolve(modelId, "video", projectId);
+      const allowed = (Array.isArray(selected.route.params.durations) ? selected.route.params.durations.map(Number).filter(Number.isFinite) : selected.route.adapterType === "comfyui-h3-video" ? [5, 10, 15] : []).sort((a, b) => a - b);
+      const duration = allowed.length ? allowed.find(value => value >= Math.max(targetDuration, requestedDuration || 0)) : Math.max(targetDuration, requestedDuration || Number(selected.route.params.duration || 5));
+      if (!duration) throw modelError("PARAMETER_UNSUPPORTED", "所选视频模型无法覆盖镜头成片时长，请缩短时长或更换模型");
+      return { id: selected.model.id, duration };
+    },
   });
   // Restarting the API resumes saved jobs using their existing ComfyUI task IDs.
   queueMicrotask(() => {
@@ -568,6 +608,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   app.use(express.json({ limit: "64mb" }));
+  installModelSettings(app, modelStore);
   app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", immutable: true, fallthrough: false }));
 
   app.get("/api/settings/model", (_req, res) => {
@@ -591,7 +632,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
       }, "请输入有效的 HTTP 或 HTTPS 服务地址"),
     }).parse(req.body);
     const normalized = baseUrl.replace(/\/+$/, "");
-    setSetting(database, "h3BaseUrl", normalized);
+    modelStore.saveProvider({ ...modelStore.provider("local-h3-provider"), baseUrl: normalized || defaultH3BaseUrl() }, "local-h3-provider");
     res.json({ code: 200, data: { baseUrl: normalized || defaultH3BaseUrl(), configured: Boolean(normalized) }, message: "已保存" });
   });
 
@@ -690,6 +731,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const project = findProject.get(meta.id) as ProjectRow;
     const canvas = createCanvasRecord(project, "画布 1");
     if (storyboard) {
+      const videoModelId = storyboard.videoModelId || modelStore.defaults().video || undefined;
       const nodes: Array<Record<string, unknown>> = [];
       storyboard.shots.forEach((shot, index) => {
         const x = 80;
@@ -732,9 +774,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
             storyBeat: shot.storyBeat, startState: shot.startState, action: shot.action, endState: shot.endState,
             continuityFrom: shot.continuityFrom, continuityNotes: shot.continuityNotes,
             storyBible: storyboard.storyBible,
-            sourcePrompt: originalPrompt || "", model: "minimax-h3-local",
+            sourcePrompt: originalPrompt || "", modelId: videoModelId, model: videoModelId,
             targetDuration: shot.targetDuration || shot.duration,
-            modelDuration: shot.modelDuration || modelDurationFor(shot.duration),
+            modelDuration: shot.targetDuration || shot.duration,
             durationSource: shot.durationSource || "ai",
             startTime: shot.startTime, endTime: shot.endTime,
             subtitle: shot.subtitle,
@@ -745,7 +787,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
             narration: shot.narration,
             narrationRole: shot.narrationRole,
             voiceType: shot.voiceType,
-            params: { ratio: storyboard.ratio, duration: shot.modelDuration || modelDurationFor(shot.duration), fps: 24 },
+            params: { ratio: storyboard.ratio, duration: shot.targetDuration || shot.duration },
           },
         });
       });
@@ -756,6 +798,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           label: storyboard.shots.length === 1 ? "成片输出" : "合并成片", status: "idle",
           projectId: project.id, canvasId: canvas.id, totalShots: storyboard.shots.length,
           shotOrder: storyboard.shots.map((shot) => shot.id), audioPlan: storyboard.audioPlan,
+          timelineTargetDuration: storyboard.duration,
         },
       });
       writeCanvasDocument(canvas.file, {
@@ -788,7 +831,11 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.post("/api/projects/:id/production", (req, res) => {
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ message: "项目不存在" });
-    const { canvasId, action } = z.object({ canvasId: z.string().optional(), action: z.enum(["start", "pause", "resume", "retry", "merge", "stop"]) }).parse(req.body);
+    const { canvasId, action, shotId } = z.object({
+      canvasId: z.string().optional(),
+      shotId: z.string().trim().min(1).max(160).optional(),
+      action: z.enum(["start", "pause", "resume", "retry", "merge", "remix", "regenerate", "stop"]),
+    }).parse(req.body);
     const state = production.read(project);
     let result;
     if (action === "stop") result = production.stop(project);
@@ -798,6 +845,11 @@ export function createApp(database: Database, options: { dataDirectory: string }
       if (state?.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请等待取消确认后再继续"), { status: 409 });
       if (action === "pause" || action === "resume") result = production.pause(project, action === "pause");
     else if (action === "retry") result = production.retry(project);
+    else if (action === "regenerate") {
+      if (!shotId) return res.status(400).json({ message: "请选择要生成新版本的镜头" });
+      result = production.regenerateShot(project, canvas, shotId);
+    }
+    else if (action === "remix") result = production.remix(project, canvas);
     else if (action === "merge") {
       if (!state || state.shots.some((shot) => shot.status !== "done")) return res.status(409).json({ message: "请先完成所有分镜视频" });
       state.status = "queued";
@@ -917,7 +969,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     writeCanvasDocument(canvas.file, document);
     const project = findProject.get(canvas.projectId);
     const state = project ? production.read(project) : null;
-    if (state && state.canvasId === canvas.id) production.syncCanvas(canvas, state);
+    // 运行中的任务以制作状态为准；任务结束后则保留用户刚保存的选片和时间线，
+    // 避免旧 production.json 把 selectedVersionId / shotOrder 覆盖回去。
+    if (state && state.canvasId === canvas.id && production.isActive(project!.id)) production.syncCanvas(canvas, state);
     const now = Date.now();
     touchCanvas.run(now, canvas.id);
     touchProject.run(now, canvas.projectId);
@@ -1097,14 +1151,39 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   // ---------- 本地 MiniMax H3 / Agent ----------
-  app.post("/api/storyboard/analyze", (req, res, next) => {
+  app.post("/api/storyboard/analyze", async (req, res, next) => {
     try {
       const { prompt } = z.object({ prompt: z.string().trim().min(1).max(12_000) }).parse(req.body);
       const brief = parseStoryboardBrief(prompt);
+      let selectedAnalysis: Record<string, any> | undefined;
+      let analysisSource: Record<string, unknown> = { textMode: "rules", stage: "analyze" };
+      if (req.body.textMode !== "rules" && (req.body.textMode === "model" || req.body.textModelId)) {
+        const selected = modelStore.resolve(req.body.textModelId, "text");
+        const release = modelStore.lockText(selected.provider.id);
+        try {
+          analysisSource = executionSource(selected, "analyze");
+          if (selected.route.adapterType === "local-qwen-storyboard") {
+            const planned = await requestH3Storyboard({ prompt }, selected.provider.timeoutMs, selected, true);
+            if (!planned) throw modelError("MODEL_NOT_READY", "本地 Qwen 未返回分析结果，请检查服务或更换模型", 502);
+            selectedAnalysis = { detected: { ...brief.settings, title: planned.title, shotCount: planned.shots.length }, storyBible: undefined };
+          } else {
+            const response = await generateStructuredText(selected, analysisInstruction, { prompt, explicitShots: brief.explicitShots });
+            const validated = generatedAnalysisSchema.safeParse(response);
+            if (!validated.success) throw structuredOutputError("创作分析", validated.error.issues);
+            selectedAnalysis = validated.data;
+          }
+          if (!selectedAnalysis.detected || typeof selectedAnalysis.detected !== "object") throw modelError("STRUCTURED_OUTPUT_INVALID", "模型分析缺少 detected 结构", 502);
+          const detected = { ...brief.settings, ...selectedAnalysis.detected };
+          if (brief.explicitShots.length) { detected.shotCount = brief.explicitShots.length; detected.explicitShotDurations = true; }
+          if (/时长|\d+\s*秒/.test(prompt)) detected.targetDuration = brief.settings.targetDuration;
+          brief.settings = { ...brief.settings, ...confirmedStoryboardSchema.shape.detected.unwrap().parse(detected) };
+        } finally { release(); }
+      }
       const advertisement = brief.settings.contentType === "advertisement";
       res.json({
         code: 200,
         data: {
+          executionSource: analysisSource,
           detected: brief.settings,
           explicitShots: brief.explicitShots,
           audioPlan: {
@@ -1113,7 +1192,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
             voice: brief.settings.voice || (brief.explicitShots.some((shot) => shot.narration) ? "按分镜旁白和角色台词生成配音" : ""),
             subtitleStyle: brief.settings.subtitleStyle,
           },
-          storyBible: {
+          storyBible: selectedAnalysis?.storyBible || {
             premise: brief.settings.title,
             characters: advertisement
               ? "保持产品主体、海报主视觉、LOGO、品牌标识和关键元素造型一致；没有明确人物时不要虚构固定角色"
@@ -1138,9 +1217,27 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.post("/api/storyboard/plan", async (req, res, next) => {
     try {
       const input = storyboardPlanSchema.parse(req.body);
-      const planned = await requestH3Storyboard(input);
+      const selected = input.textMode !== "rules" && (input.textMode === "model" || input.textModelId) ? modelStore.resolve(input.textModelId, "text") : undefined;
+      let planned: Awaited<ReturnType<typeof requestH3Storyboard>> = null;
+      if (selected) {
+        const release = modelStore.lockText(selected.provider.id);
+        try {
+          if (selected.route.adapterType === "local-qwen-storyboard") planned = await requestH3Storyboard(input, selected.provider.timeoutMs, selected);
+          else {
+            const response = await generateStructuredText(selected, planningInstruction, { ...input, brief: parseStoryboardBrief(input.prompt, input), confirmedBrief: req.body.confirmedBrief });
+            const validated = generatedPlanSchema.safeParse(response);
+            if (!validated.success) throw structuredOutputError("分镜", validated.error.issues);
+            const data = validated.data;
+            planned = { title: data.title, source: selected.provider.name, model: selected.model.displayName, duration: input.duration || 15, ratio: input.ratio || "16:9", style: input.style || "电影感", shots: data.shots.map((shot) => ({ ...shot, id: randomUUID(), script: shot.script || shot.videoPrompt || shot.prompt || "", videoPrompt: shot.videoPrompt || shot.prompt || shot.script || "", prompt: shot.videoPrompt || shot.prompt || shot.script || "", duration: shot.duration || (input.duration || 15) / data.shots.length, camera: shot.camera || "中景", narration: shot.narration || "", narrationRole: String(shot.narrationRole || ""), overlayText: String(shot.overlayText || ""), audioCue: String(shot.audioCue || ""), transition: String(shot.transition || ""), characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [], location: String(shot.location || ""), startState: shot.startState || "", action: shot.action || shot.script || "", endState: shot.endState || "", storyBeat: String(shot.storyBeat || shot.script || ""), subtitle: String(shot.subtitle || ""), screenText: String(shot.screenText || ""), continuityFrom: String(shot.continuityFrom || ""), continuityNotes: String(shot.continuityNotes || ""), effectiveVideoPrompt: "" })) };
+          }
+          if (!planned) throw modelError("MODEL_NOT_READY", "所选文本模型未返回分镜结果，请重试或主动更换模型", 502);
+          planned.model = selected.model.displayName;
+          planned.source = selected.provider.name;
+        } finally { release(); }
+      } else if (input.textMode !== "rules") planned = await requestH3Storyboard(input);
       const brief = parseStoryboardBrief(input.prompt, input);
       const base = planned ?? heuristicStoryboard(input);
+      if (input.textMode === "rules") base.source = "本地规则规划（用户选择）";
       if (brief.explicitShots.length) {
         const fallbackShots = heuristicStoryboard({ ...input, shots: brief.explicitShots.length }).shots;
         base.shots = brief.explicitShots.map((authored, index) => {
@@ -1194,6 +1291,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
         });
       } else {
         if (base.shots.length !== (input.shots || base.shots.length)) {
+          if (selected) throw modelError("STRUCTURED_OUTPUT_INVALID", "模型返回的镜头数量与要求不一致，请重新规划", 502);
           base.shots = heuristicStoryboard(input).shots;
         }
         const distributedDurations = distributeShotDurations(brief.settings.targetDuration, base.shots.length);
@@ -1210,6 +1308,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
         code: 200,
         data: {
           ...continuous,
+          textMode: selected ? "model" : input.textMode || "rules",
+          textModelId: selected?.model.id,
+          executionSource: selected ? executionSource(selected, "plan") : { textMode: planned ? "model" : "rules", stage: "plan" },
           title: brief.settings.title || continuous.title,
           duration: brief.settings.targetDuration,
           ratio: brief.settings.ratio,
@@ -1222,7 +1323,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
             subtitleStyle: brief.settings.subtitleStyle,
           },
         },
-        message: planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
+        message: selected ? selected.model.displayName + " 分镜规划完成" : planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
       });
     } catch (error) {
       next(error);
@@ -1238,6 +1339,25 @@ export function createApp(database: Database, options: { dataDirectory: string }
     });
     return { ...state, url: `/api/model/output?${query}` };
   };
+
+  app.post("/api/model/jobs", async (req, res, next) => {
+    try {
+      const canvas = findCanvas.get(String(req.body.canvasId || ""));
+      if (!canvas || canvas.projectId !== req.body.projectId) throw modelError("CANVAS_NOT_FOUND", "画布不属于当前项目", 404);
+      const document = JSON.parse(readFileSync(canvas.file, "utf8"));
+      if (!document.nodes?.some((node: { id: string; type: string }) => node.id === req.body.nodeId && node.type === (req.body.taskType === "image" ? "imageGeneration" : "videoGeneration"))) throw modelError("NODE_NOT_FOUND", "请先保存生成节点，再提交任务", 409);
+      const data = await modelMedia.submit({ ...req.body, prompt: req.body.taskType === "video" ? composeVideoPrompt(req.body) : req.body.prompt });
+      res.status(202).json({ code: 202, data, message: "生成任务已提交" });
+    } catch (error) { next(error); }
+  });
+  app.get("/api/model/jobs/:jobId", async (req, res, next) => {
+    try { res.json({ code: 200, data: await modelMedia.refresh(req.params.jobId), message: "成功" }); }
+    catch (error) { next(error); }
+  });
+  app.post("/api/model/jobs/:jobId/cancel", async (req, res, next) => {
+    try { res.json({ code: 200, data: await modelMedia.cancel(req.params.jobId), message: "任务状态已更新" }); }
+    catch (error) { next(error); }
+  });
 
   app.post("/api/model/video", async (req, res, next) => {
     try {
@@ -1293,19 +1413,30 @@ export function createApp(database: Database, options: { dataDirectory: string }
     }
   });
 
-  app.post("/api/agent/chat", (req, res) => {
-    const { message, canvasId } = z
-      .object({ message: z.string().trim().min(1).max(8000), canvasId: z.string().min(1).optional() })
-      .parse(req.body);
-    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-    res.write(`data: ${JSON.stringify({ type: "message", text: `已收到：${message}` })}\n\n`);
-    res.write(
-      `data: ${JSON.stringify({
-        type: "notice",
-        text: canvasId ? "规划模型尚未配置；你可以直接在画布中编辑节点。" : "请先打开一个画布。",
-      })}\n\n`,
-    );
-    res.end("data: [DONE]\n\n");
+  app.post("/api/agent/chat", async (req, res, next) => {
+    try {
+      const { message, canvasId, shot: snapshot } = assistantRequestSchema.parse(req.body);
+      const canvas = findCanvas.get(canvasId);
+      if (!canvas) return res.status(404).json({ message: "画布不存在" });
+      const project = requireProject(canvas.projectId);
+      if (!project) return res.status(404).json({ message: "项目不存在" });
+      if (production.isActive(project.id)) return res.status(409).json({ message: "请等待当前制作结束后再生成修改建议" });
+      const document = JSON.parse(readFileSync(canvas.file, "utf8")) as {
+        nodes?: Array<{ type?: string; data?: Record<string, unknown> }>;
+        meta?: { storyboard?: { storyBible?: unknown; ratio?: string; style?: string } };
+      };
+      if (!document.nodes?.some((node) => node.type === "videoGeneration" && node.data?.shotId === snapshot.shotId)) {
+        return res.status(400).json({ message: "选中的镜头不属于此画布" });
+      }
+      // 正文使用用户当前未保存的编辑，人物与环境约束使用正式故事设定。
+      const storyboard = document.meta?.storyboard;
+      const shot = assistantShotSchema.parse({ ...snapshot, storyBible: storyboard?.storyBible ?? snapshot.storyBible });
+      const prompt = shotPlanningPrompt(shot, message);
+      const result = await requestH3Storyboard({ prompt, shots: 1, duration: Math.max(5, Math.min(15, Math.ceil(shot.targetDuration || 5))),
+        style: storyboard?.style }, 60_000);
+      const proposal = modelShotProposal(shot, result, message);
+      res.json({ code: 200, data: { proposal }, message: "建议已生成，确认后才会修改画布" });
+    } catch (error) { next(error); }
   });
 
   app.get("/api/model/health", async (_req, res, next) => {
@@ -1333,6 +1464,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     res.status(status).json({
       code: status,
       data: null,
+      errorCode: (error as { errorCode?: string })?.errorCode,
       message:
         error instanceof z.ZodError
           ? error.issues.map((issue) => issue.message).join("；")

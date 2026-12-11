@@ -140,7 +140,13 @@
         aria-label="断开连接"
         @click="disconnectEdge" />
 
-      <agentPanel v-if="agentVisible" :canvas-id="canvasId" @close="agentVisible = false" />
+      <agentPanel
+        v-if="agentVisible"
+        :canvas-id="canvasId"
+        :selected-shot="selectedAssistantShot"
+        :disabled="productionIsWorking(production)"
+        @apply="applyAssistantProposal"
+        @close="agentVisible = false" />
 
       <assetLibrary
         v-if="assetsVisible"
@@ -211,7 +217,7 @@ import {
   type MenuSpec,
   type NodeType,
 } from "./nodeSpecs";
-import { createNode, documentSnapshot, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
+import { createNode, documentSnapshot, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
 import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { loadCanvas, renameCanvas, saveCanvas, snapshotImageReference, uploadMedia } from "./canvasApi";
@@ -220,6 +226,8 @@ import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
 import { createProjectCanvas, deleteCanvas, getProduction, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
+import { applyShotProposal, type AssistantProposal, type AssistantShot } from "./shotEditing";
+import { productionIsWorking, syncProductionNodes } from "./productionSync";
 
 const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan }>();
 const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas] }>();
@@ -245,6 +253,8 @@ const showEdges = ref(true);
 const agentVisible = ref(!!props.initialStoryboard);
 const assetsVisible = ref(false);
 const production = ref<ProductionState | null>(null);
+let productionAppliedAt = 0;
+let productionRefreshing = false;
 const projectCanvases = ref<ProjectCanvas[]>([{ id: props.canvasId, name: props.canvasName, updatedAt: Date.now() }]);
 const loadingCanvases = ref(false);
 // 画布元数据中包含可恢复制作任务所需的 storyboard；保存时必须保留这些字段。
@@ -295,23 +305,56 @@ const defaultEdgeOptions = markRaw({
   class: (edge: GraphEdge) => {
     const source = (edge as unknown as { sourceNode?: GraphNode }).sourceNode;
     const target = (edge as unknown as { targetNode?: GraphNode }).targetNode;
-    return source && target && (source.selected || source.dragging || target.selected || target.dragging) ? "edgeActive" : "";
+    const active = source && target && (source.selected || source.dragging || target.selected || target.dragging);
+    return [isStoryboardAssociationEdge(edge) ? "storyboardAssociation" : "", active ? "edgeActive" : ""].filter(Boolean).join(" ");
   },
 });
 
 type StoryboardMeta = {
+  duration?: number;
   shots?: Array<{ id?: unknown; shotId?: unknown }>;
   audioPlan?: H3NodeData["audioPlan"];
 };
+
+const selectedAssistantShot = computed<AssistantShot | undefined>(() => {
+  const selected = flow.getSelectedNodes.value.filter((node) => ["storyboardShot", "videoGeneration"].includes(node.type || ""));
+  const ids = uniqueShotIds(selected.map((node) => node.data.shotId));
+  if (ids.length !== 1) return;
+  const video = nodes.value.find((node) => node.type === "videoGeneration" && node.data.shotId === ids[0]);
+  if (!video) return;
+  const script = nodes.value.find((node) => node.type === "storyboardShot" && node.data.shotId === ids[0]);
+  const data = video.data;
+  return { shotId: ids[0]!, title: script?.data.label || data.label, script: script?.data.script ?? data.script ?? "",
+    videoPrompt: data.videoPrompt ?? data.prompt ?? "", camera: data.camera, transition: data.transition,
+    targetDuration: data.targetDuration ?? data.duration, storyBeat: data.storyBeat, startState: data.startState,
+    action: data.action, endState: data.endState, continuityNotes: data.continuityNotes, storyBible: data.storyBible };
+});
+
+function applyAssistantProposal(proposal: AssistantProposal, before: AssistantShot) {
+  if (productionIsWorking(production.value)) return void ElMessage.warning("请等待当前制作结束后再应用修改");
+  if (JSON.stringify(selectedAssistantShot.value) !== JSON.stringify(before)) return void ElMessage.warning("镜头内容已变化，请重新生成提案");
+  try {
+    history.commit();
+    applyShotProposal(nodes.value, selectedAssistantShot.value?.shotId || "", proposal);
+    history.commit();
+    ElMessage.success("修改已应用，后续镜头的承接状态已对齐；可手动生成新版本");
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "应用修改失败"); }
+}
 
 function uniqueShotIds(values: unknown[]) {
   return [...new Set(values.map((value) => typeof value === "string" ? value.trim() : "").filter(Boolean))];
 }
 
 function orderedShotIds() {
+  const canvasShotIds = uniqueShotIds(nodes.value
+    .filter((node) => node.type === "videoGeneration" && node.data.shotId)
+    .map((node) => node.data.shotId));
+  const storedOrder = uniqueShotIds(nodes.value
+    .find((node) => node.type === "videoMerge")?.data.shotOrder ?? []);
+  if (storedOrder.length === canvasShotIds.length && storedOrder.every((id) => canvasShotIds.includes(id))) return storedOrder;
   const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
   const formalOrder = uniqueShotIds((storyboard?.shots ?? []).map((shot) => shot.id ?? shot.shotId));
-  if (formalOrder.length) return formalOrder;
+  if (formalOrder.length && formalOrder.length === canvasShotIds.length && formalOrder.every((id) => canvasShotIds.includes(id))) return formalOrder;
   return uniqueShotIds(nodes.value
     .map((node, index) => ({ node, index }))
     .filter(({ node }) => node.type === "videoGeneration" && node.data.shotId)
@@ -333,6 +376,7 @@ function syncMergeNodeData(node: CanvasNode, shotOrder = orderedShotIds()) {
   set("shotOrder", shotOrder);
   const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
   if (storyboard?.audioPlan) set("audioPlan", storyboard.audioPlan);
+  if (node.data.timelineTargetDuration === undefined && storyboard?.duration) set("timelineTargetDuration", storyboard.duration);
   return changed;
 }
 
@@ -379,38 +423,14 @@ provide(canvasNodeActionsKey, {
 });
 
 async function refreshProduction() {
+  if (!loaded.value || productionRefreshing) return;
+  productionRefreshing = true;
   try {
-    production.value = await getProduction(props.projectId);
-    if (!production.value) return;
-    const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
-    if (mergeNode) {
-      mergeNode.data.status = production.value.merge.status === "pending" ? "idle" : production.value.merge.status === "running" ? "running" : production.value.merge.status === "done" ? "done" : "failed";
-      mergeNode.data.url = production.value.merge.output;
-      mergeNode.data.message = production.value.merge.error || production.value.stage;
-      mergeNode.data.progress = production.value.progress;
-    }
-    const orderedProductionShots = [...production.value.shots].sort((left, right) => left.number - right.number);
-    for (const node of nodes.value) {
-      if (node.type !== "videoGeneration" || !node.data.shotId) continue;
-      const shot = production.value.shots.find((item) => item.id === node.data.shotId);
-      if (!shot) continue;
-      node.data.productionManaged = true;
-      node.data.status = shot.status === "pending" ? "idle" : shot.status;
-      node.data.url = shot.url;
-      node.data.tailFrameUrl = shot.tailFrameUrl;
-      node.data.tailFrameCreatedAt = shot.tailFrameCreatedAt;
-      node.data.tailFrameError = shot.tailFrameError;
-      const shotIndex = orderedProductionShots.findIndex((item) => item.id === shot.id);
-      const previous = shotIndex > 0 ? orderedProductionShots[shotIndex - 1] : undefined;
-      node.data.tailFrameCandidateUrl = previous?.tailFrameUrl;
-      node.data.tailFrameCandidateName = previous?.tailFrameUrl ? `镜头 ${previous.number} 尾帧候选` : undefined;
-      node.data.tailFrameCandidateFromShotId = previous?.tailFrameUrl ? previous.id : undefined;
-      node.data.tailFrameCandidateFromShotNumber = previous?.tailFrameUrl ? previous.number : undefined;
-      node.data.tailFrameCandidateCreatedAt = previous?.tailFrameCreatedAt;
-      node.data.tailFrameCandidateError = previous?.tailFrameError;
-      node.data.message = shot.error || (shot.status === "done" ? "后台生成完成" : production.value.stage);
-    }
-  } catch {}
+    const state = await getProduction(props.projectId);
+    production.value = state?.canvasId === props.canvasId ? state : null;
+    productionAppliedAt = syncProductionNodes(nodes.value, production.value, productionAppliedAt);
+  } catch { /* 短暂断线保留当前结果，等待下次轮询。 */ }
+  finally { productionRefreshing = false; }
 }
 
 async function refreshProjectCanvases() {
@@ -468,8 +488,8 @@ async function onCanvasCommand(command: string) {
   }
 }
 
-async function startProductionAction(action: "start" | "resume" | "merge" | "retry") {
-  production.value = await updateProduction(props.projectId, { canvasId: props.canvasId, action });
+async function startProductionAction(action: "start" | "resume" | "merge" | "remix" | "retry" | "regenerate", shotId?: string) {
+  production.value = await updateProduction(props.projectId, { canvasId: props.canvasId, action, shotId });
   await refreshProduction();
 }
 
@@ -482,15 +502,23 @@ async function mergeOrStart() {
   await save(true);
   if (saveStatus.value === "error") throw new Error("画布尚未保存，无法开始制作");
   if (!production.value) return startProductionAction("start");
-  if (production.value.status === "failed") return startProductionAction("retry");
-  if (production.value.status === "paused") return startProductionAction("resume");
-  return startProductionAction("merge");
+  if (production.value.status === "failed" || production.value.status === "paused") return startProductionAction("remix");
+  return startProductionAction("remix");
+}
+
+async function regenerateShot(shotId: string) {
+  if (!shotId) throw new Error("当前视频节点没有关联镜头");
+  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+  await save(true);
+  if (saveStatus.value === "error") throw new Error("画布尚未保存，无法生成新版本");
+  await startProductionAction("regenerate", shotId);
 }
 
 provide(productionContextKey, {
   state: production,
   merge: mergeOrStart,
   retry: () => startProductionAction("retry"),
+  regenerate: regenerateShot,
 });
 
 onMounted(async () => {
@@ -515,15 +543,15 @@ onMounted(async () => {
     const document = await loadCanvas(props.canvasId);
     documentMeta.value = { ...(document.meta ?? {}) };
     nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
+    productionAppliedAt = Number(nodes.value.find((node) => node.type === "videoMerge")?.data.productionUpdatedAt) || 0;
     if (document.meta?.storyboard && documentMeta.value.storyboardCanvasLayoutVersion !== 1) {
       seeded = true;
       requiresStoryboardLayout = true;
     }
     const loadedEdges = (document.edges ?? []) as CanvasEdge[];
     edges.value = normalizeStoryboardEdges(nodes.value, loadedEdges);
-    if (edges.value.length !== loadedEdges.length) {
+    if (JSON.stringify(edges.value.map(toStoredEdge)) !== JSON.stringify(loadedEdges.map(toStoredEdge))) {
       seeded = true;
-      requiresStoryboardLayout = true;
     }
     for (const node of nodes.value) {
       if (node.type !== "videoGeneration" || !node.data.referenceImageUrl || node.data.referenceSourceType) continue;
@@ -547,10 +575,12 @@ onMounted(async () => {
     }
     const shotOrder = orderedShotIds();
     for (const node of nodes.value) {
-      if (node.type === "videoGeneration") {
-        if (node.data.referenceLockPending) { node.data.referenceLockPending = false; seeded = true; }
+      if (node.type === "videoGeneration" || node.type === "imageGeneration") {
         if (node.data.projectId !== props.projectId) { node.data.projectId = props.projectId; seeded = true; }
         if (node.data.canvasId !== props.canvasId) { node.data.canvasId = props.canvasId; seeded = true; }
+      }
+      if (node.type === "videoGeneration") {
+        if (node.data.referenceLockPending) { node.data.referenceLockPending = false; seeded = true; }
       }
       if (node.type !== "videoMerge") continue;
       const hadShotOrder = Array.isArray(node.data.shotOrder) && node.data.shotOrder.length > 0;
@@ -632,13 +662,14 @@ onMounted(async () => {
         videoNode.data.duration = shot.targetDuration || shot.duration;
         videoNode.data.targetDuration = shot.targetDuration || shot.duration;
         const targetDuration = Number(shot.targetDuration || shot.duration);
-        videoNode.data.modelDuration = shot.modelDuration || (targetDuration <= 5 ? 5 : targetDuration <= 10 ? 10 : 15);
+        videoNode.data.modelDuration = shot.modelDuration || targetDuration;
         videoNode.data.storyBible = props.initialStoryboard?.storyBible;
         videoNode.data.promptSyncStatus = "synced";
         videoNode.data.visualContinuity = "text";
         videoNode.data.sourcePrompt = props.initialPrompt;
-        videoNode.data.model = "minimax-h3-local";
-        videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: videoNode.data.modelDuration, fps: 24 };
+        videoNode.data.modelId = props.initialStoryboard?.videoModelId;
+        videoNode.data.model = props.initialStoryboard?.videoModelId;
+        videoNode.data.params = { ratio: props.initialStoryboard?.ratio || "16:9", duration: videoNode.data.modelDuration };
         createdNodes.push(scriptNode, videoNode);
       });
       const mergeNode = createNode("videoMerge", { x: 830, y: 80 + props.initialStoryboard.shots.length * 492 });
@@ -648,9 +679,10 @@ onMounted(async () => {
       mergeNode.data.totalShots = props.initialStoryboard.shots.length;
       mergeNode.data.shotOrder = props.initialStoryboard.shots.map((shot) => shot.id);
       mergeNode.data.audioPlan = props.initialStoryboard.audioPlan;
+      mergeNode.data.timelineTargetDuration = props.initialStoryboard.duration;
       createdNodes.push(mergeNode);
       nodes.value = createdNodes;
-      edges.value = [];
+      edges.value = normalizeStoryboardEdges(nodes.value, []);
       seeded = true;
       initializedFromProps = true;
       requiresStoryboardLayout = true;
@@ -930,7 +962,7 @@ function onContextSelect(key: string) {
 function imageSource(nodeId: string): FrameReferenceSource | undefined {
   const source = flow.findNode(nodeId);
   const url = typeof source?.data?.url === "string" ? source.data.url.trim() : "";
-  if (source?.type !== "image" || !url) return undefined;
+  if (!source || !["image", "imageGeneration"].includes(source.type || "") || !url) return undefined;
   return { type: "imageNode", nodeId: source.id, url, name: String(source.data.mediaName || source.data.label || "参考图片") };
 }
 
@@ -959,7 +991,7 @@ function onConnect(connection: Connection) {
   if (exists) return;
   const target = flow.findNode(connection.target);
   const remaining = edges.value.filter((edge) =>
-    edge.target !== connection.target || edge.targetHandle !== connection.targetHandle);
+    isStoryboardAssociationEdge(edge) || edge.target !== connection.target || edge.targetHandle !== connection.targetHandle);
   if (target?.type === "videoGeneration" && connection.targetHandle === "image") {
     const source = imageSource(connection.source);
     if (source && target.data.referenceImageUrl) {
@@ -969,7 +1001,7 @@ function onConnect(connection: Connection) {
     if (source && !target.data.referenceImageUrl) void lockNewImageReference(target.id, source);
     return;
   }
-  edges.value = [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
+  edges.value = normalizeStoryboardEdges(nodes.value, [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge]);
 }
 
 function onConnectEnd(event?: MouseEvent | TouchEvent) {
@@ -1000,7 +1032,7 @@ async function createFromMenu(type: NodeType) {
   const { position, handle } = addMenu;
   closeAddMenu();
   const node = createNode(type, position);
-  if (type === "videoGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
+  if (type === "videoGeneration" || type === "imageGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
   node.selected = true;
   deselectAll();
   node.selected = true;
@@ -1040,7 +1072,7 @@ function createAtCenter(type: NodeType) {
     ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
     : { x: 240, y: 240 };
   const node = createNode(type, { x: position.x - 120, y: position.y - 80 });
-  if (type === "videoGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
+  if (type === "videoGeneration" || type === "imageGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
   deselectAll();
   node.selected = true;
   flow.addNodes(node);
@@ -1207,6 +1239,7 @@ function undo() { void history.undo(); }
 function redo() { void history.redo(); }
 
 function onEdgeClick({ event, edge }: EdgeMouseEvent) {
+  if (isStoryboardAssociationEdge(edge)) { edgeMenu.value = undefined; return; }
   const point = event as MouseEvent;
   edgeMenu.value = { id: edge.id, x: point.clientX, y: point.clientY };
 }
@@ -1214,7 +1247,7 @@ function onEdgeClick({ event, edge }: EdgeMouseEvent) {
 function disconnectEdge() {
   if (!edgeMenu.value) return;
   const edge = edges.value.find((item) => item.id === edgeMenu.value?.id);
-  flow.removeEdges(edgeMenu.value.id);
+  if (edge && !isStoryboardAssociationEdge(edge)) flow.removeEdges(edge.id);
   edgeMenu.value = undefined;
 }
 
@@ -1545,6 +1578,12 @@ function resetTemporaryHand() {
 .canvasWorkspace :deep(.vue-flow__edge-path) {
   stroke: var(--el-border-color-darker);
   stroke-width: 1.5;
+}
+
+.canvasWorkspace :deep(.vue-flow__edge.storyboardAssociation .vue-flow__edge-path) {
+  stroke: var(--el-color-success);
+  stroke-width: 1.8;
+  stroke-dasharray: 6 4;
 }
 
 .canvasWorkspace :deep(.vue-flow__edge.edgeActive .vue-flow__edge-path) {

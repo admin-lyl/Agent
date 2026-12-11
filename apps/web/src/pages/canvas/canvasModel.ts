@@ -8,6 +8,8 @@ export type StoredNode = {
   parentNode?: string;
 };
 
+export type CanvasEdgeData = { kind?: string; [key: string]: unknown };
+
 export type StoredEdge = {
   id: string;
   source: string;
@@ -15,6 +17,7 @@ export type StoredEdge = {
   sourceHandle?: string | null;
   targetHandle?: string | null;
   type?: string;
+  data?: CanvasEdgeData;
 };
 
 export type CanvasDocument = {
@@ -95,6 +98,7 @@ export type CanvasEdge = {
   sourceHandle?: string | null;
   targetHandle?: string | null;
   type?: string;
+  data?: CanvasEdgeData;
   animated?: boolean;
   selected?: boolean;
   label?: string;
@@ -108,6 +112,7 @@ export type EdgeLike = {
   sourceHandle?: string | null;
   targetHandle?: string | null;
   type?: string;
+  data?: CanvasEdgeData;
 };
 
 export function toStoredEdge(edge: EdgeLike): StoredEdge {
@@ -118,24 +123,65 @@ export function toStoredEdge(edge: EdgeLike): StoredEdge {
     sourceHandle: edge.sourceHandle ?? null,
     targetHandle: edge.targetHandle ?? null,
     type: edge.type ?? "simplebezier",
+    ...(edge.data ? { data: JSON.parse(JSON.stringify(edge.data)) as CanvasEdgeData } : {}),
   };
 }
 
+export function isStoryboardAssociationEdge(edge: { data?: CanvasEdgeData }) {
+  return edge.data?.kind === "storyboardAssociation";
+}
+
 /**
- * 画布边只表达真实的数据依赖。旧版本曾把镜头连续性和合并关系都画成普通边，
- * 脚本、连续性和成片顺序现在分别由 shotId、continuityFrom 和 shotOrder 表达，
- * 因此打开旧画布时删除对应的装饰性边，只保留图片首帧等实际模型输入。
+ * 根据 shotId 恢复脚本与视频的可视关联，但不把脚本当作普通提示词输入。
+ * 连续性和成片顺序仍由 continuityFrom、shotOrder 表达，清理对应的旧装饰边。
  */
-export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[]) {
-  const nodeTypes = new Map(nodes.map((node) => [node.id, node.type]));
-  return edges.filter((edge) => {
-    const sourceType = nodeTypes.get(edge.source);
-    const targetType = nodeTypes.get(edge.target);
-    if (sourceType === "storyboardShot" && targetType === "storyboardShot" && edge.targetHandle === "continuity") return false;
-    if (targetType === "videoGeneration" && edge.targetHandle === "prompt") return false;
-    if (sourceType === "videoGeneration" && targetType === "videoMerge") return false;
-    return true;
-  });
+export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasEdge[] {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const scriptsByShot = new Map<string, CanvasNode[]>();
+  const videosByShot = new Map<string, CanvasNode[]>();
+  for (const node of nodes) {
+    const shotId = node.data.shotId;
+    if (!shotId?.trim() || (node.type !== "storyboardShot" && node.type !== "videoGeneration")) continue;
+    const groupedNodes = node.type === "storyboardShot" ? scriptsByShot : videosByShot;
+    groupedNodes.set(shotId, [...(groupedNodes.get(shotId) ?? []), node]);
+  }
+  const associatedVideos = new Set<string>();
+  const associatedScripts = new Set<string>();
+  const normalized: CanvasEdge[] = [];
+  for (const edge of edges) {
+    const source = nodesById.get(edge.source);
+    const target = nodesById.get(edge.target);
+    if (source?.type === "storyboardShot" && target?.type === "storyboardShot" && edge.targetHandle === "continuity") continue;
+    if (source?.type === "videoGeneration" && target?.type === "videoMerge") continue;
+    if (source?.type === "storyboardShot" && target?.type === "videoGeneration" && edge.targetHandle === "prompt"
+      && source.data.shotId?.trim() && source.data.shotId === target.data.shotId) {
+      if (associatedVideos.has(target.id)) continue;
+      associatedVideos.add(target.id);
+      associatedScripts.add(source.id);
+      normalized.push({ ...edge, sourceHandle: "text", data: { ...edge.data, kind: "storyboardAssociation" } });
+      continue;
+    }
+    // 关联元数据失效后删除该派生边，不能让它变成真实提示词输入。
+    if (!isStoryboardAssociationEdge(edge)) normalized.push(edge);
+  }
+  for (const [shotId, videos] of videosByShot) {
+    const unmatchedVideos = videos.filter((video) => !associatedVideos.has(video.id));
+    const unmatchedScripts = (scriptsByShot.get(shotId) ?? []).filter((script) => !associatedScripts.has(script.id));
+    if (unmatchedVideos.length !== 1 || unmatchedScripts.length !== 1) continue;
+    const [video] = unmatchedVideos;
+    const [script] = unmatchedScripts;
+    if (!video || !script) continue;
+    normalized.push({
+      id: crypto.randomUUID(),
+      source: script.id,
+      target: video.id,
+      sourceHandle: "text",
+      targetHandle: "prompt",
+      type: "simplebezier",
+      data: { kind: "storyboardAssociation" },
+    });
+  }
+  return normalized;
 }
 
 /** 历史与保存共用的规范化快照，去掉选中态、尺寸缓存等运行时字段。 */

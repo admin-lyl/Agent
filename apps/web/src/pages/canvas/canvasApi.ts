@@ -51,10 +51,18 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error(backendUnavailableMessage);
   }
+  // 先留一份原始文本：后端不可达时（Vite 代理 / nginx）返回的往往不是 JSON，
+  // 这时至少要把状态码和响应片段带给用户，而不是只显示“请求失败”。
+  const raw = response.clone();
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
     | undefined;
-  if (!response.ok) throw new Error(payload?.message || `请求失败（HTTP ${response.status}）`);
+  if (!response.ok) {
+    if (payload?.message) throw new Error(payload.message);
+    const text = await raw.text().catch(() => "");
+    const snippet = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    throw new Error(`请求失败（HTTP ${response.status}）${snippet ? `：${snippet}` : "，响应不是 JSON，通常是后端不可达或网关拦截"}`);
+  }
   return payload?.data as T;
 }
 

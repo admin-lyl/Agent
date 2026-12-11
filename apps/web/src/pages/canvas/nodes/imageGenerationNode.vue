@@ -11,13 +11,14 @@
         class="genPrompt nodrag nowheel"
         placeholder="描述画面主体、场景与风格…"
         aria-label="图片生成提示词"
+        :disabled="Boolean(connectedPrompt)"
         @pointerdown.stop
         @dblclick.stop
         @wheel.stop />
+      <div v-if="connectedPrompt" class="inputHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点{{ connectedPrompt.text.trim() ? '' : '，请先填写文本' }}</div>
       <div class="paramRow">
         <el-select v-model="model" size="small" class="paramSelect" aria-label="图片模型">
-          <el-option label="H3 Image Pro" value="h3-image-pro" />
-          <el-option label="H3 Image Turbo" value="h3-image-turbo" />
+          <el-option v-for="item in imageModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" />
         </el-select>
         <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例">
           <el-option label="16:9" value="16:9" />
@@ -35,54 +36,94 @@
       </div>
     </div>
     <div class="nodeFooter">
-      <span class="footerHint">{{ data.message || "尚未接入模型执行器" }}</span>
+      <span class="footerHint">{{ data.message || '输入提示词后生成图片' }}</span>
       <el-button type="primary" size="small" :loading="data.status === 'running'" @click.stop="generate">生成</el-button>
     </div>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useVueFlow } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { IconWand } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import { getModelDefaults, listModels, submitMediaJob, readMediaJob, type MediaJob, type ModelRecord } from "../../workspace/workspaceApi";
+import { resolveConnectedPrompt } from "../connectedInputs";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const flow = useVueFlow();
 const running = ref(false);
+const imageModels = ref<ModelRecord[]>([]);
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
+onMounted(() => {
+  void Promise.all([listModels("image", true), getModelDefaults()]).then(([items, defaults]) => { imageModels.value = items; if (!props.data.modelId) props.data.modelId = defaults.image; }).catch(() => undefined);
+  if (props.data.status === "running" && props.data.jobId) void resume();
+});
+const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
 const prompt = computed({
-  get: () => props.data.prompt ?? "",
-  set: (value: string) => { props.data.prompt = value; },
+  get: () => connectedPrompt.value?.text ?? props.data.prompt ?? "",
+  set: (value: string) => { if (!connectedPrompt.value) props.data.prompt = value; },
 });
 const model = computed({
-  get: () => props.data.model ?? "h3-image-pro",
-  set: (value: string) => { props.data.model = value; },
+  get: () => props.data.modelId || "",
+  set: (value: string) => { props.data.modelId = value; props.data.model = value; },
 });
 const ratio = computed({
   get: () => String(props.data.params?.ratio ?? "16:9"),
   set: (value: string) => { props.data.params = { ...props.data.params, ratio: value }; },
 });
 
+function applyJob(job: MediaJob) {
+  props.data.jobId = job.jobId;
+  if (job.status === "succeeded") {
+    const asset = job.assets[0];
+    if (!asset) throw new Error("任务已完成，但没有返回图片");
+    props.data.url = asset.url; props.data.resultAssets = job.assets; props.data.status = "done"; props.data.message = "图片生成完成";
+    return true;
+  }
+  if (["failed", "submission_unknown", "detached", "cancelled"].includes(job.status)) {
+    props.data.status = "failed"; props.data.message = job.error || "图片任务失败"; return true;
+  }
+  props.data.status = "running"; props.data.message = job.status === "materializing" ? "正在保存图片…" : "所选模型正在生成图片…";
+  return false;
+}
+async function poll(job: MediaJob) {
+  const started = Date.now();
+  while (!disposed && !applyJob(job)) {
+    if (Date.now() - started > 20 * 60_000) throw new Error("等待超过 20 分钟，可稍后点击生成按钮继续查询");
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    job = await readMediaJob(job.jobId);
+  }
+}
+async function resume() {
+  if (!props.data.jobId || running.value) return;
+  running.value = true;
+  try { await poll(await readMediaJob(props.data.jobId)); }
+  catch (error) { props.data.message = error instanceof Error ? error.message : "查询图片任务失败"; ElMessage.warning(props.data.message); }
+  finally { running.value = false; }
+}
 async function generate() {
   if (running.value) return;
+  if (props.data.status === "running" && props.data.jobId) return resume();
+  if (!prompt.value.trim()) return void ElMessage.warning("请先填写图片提示词");
+  if (!model.value) return void ElMessage.warning("请先在设置中配置可用的图片模型");
+  if (!props.data.projectId || !props.data.canvasId) return void ElMessage.warning("请先保存当前项目画布");
   running.value = true;
   props.data.status = "running";
-  props.data.message = "";
+  props.data.message = "正在提交图片任务…";
+  props.data.jobId = undefined;
+  props.data.clientRequestId = crypto.randomUUID();
   try {
-    const response = await fetch("/api/model/health").then((res) => res.json());
-    const health = response?.data as { configured?: boolean; reachable?: boolean } | undefined;
-    if (!health?.configured) {
-      props.data.status = "idle";
-      props.data.message = "尚未配置 H3 服务，参数已保存";
-      ElMessage.warning("尚未配置 H3 模型服务（H3_BASE_URL），节点参数已保存。");
-      return;
-    }
-    props.data.status = "idle";
-    props.data.message = "本版本暂未实现生成执行器";
-    ElMessage.info("H3 服务已连接，但本版本暂未实现生成执行器。");
-  } catch {
+    const job = await submitMediaJob({ clientRequestId: props.data.clientRequestId, taskType: "image", modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim(), params: { ...props.data.params, ratio: ratio.value } });
+    props.data.jobId = job.jobId;
+    await poll(job);
+  } catch (error) {
     props.data.status = "failed";
-    props.data.message = "无法连接 H3 服务";
+    props.data.message = error instanceof Error ? error.message : "图片生成失败";
+    ElMessage.error(props.data.message);
   } finally {
     running.value = false;
   }
@@ -115,6 +156,17 @@ async function generate() {
 
 .genPrompt:focus {
   border-color: var(--el-color-primary);
+}
+
+.genPrompt:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.inputHint {
+  color: var(--el-color-primary);
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 .genPrompt::placeholder {

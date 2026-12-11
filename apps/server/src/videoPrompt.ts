@@ -9,6 +9,7 @@ export type VideoContinuity = {
   overlayText?: string;
   audioCue?: string;
   transition?: string;
+  camera?: string;
 };
 
 export function composeVideoPrompt(input: { prompt: string; continuity?: VideoContinuity }) {
@@ -29,6 +30,7 @@ export function composeVideoPrompt(input: { prompt: string; continuity?: VideoCo
     continuity.overlayText ? "请为后期叠加文案预留安全区域，不要在视频画面中直接生成这些文字：" + continuity.overlayText.replace(/\n/g, " / ") : "",
     continuity.audioCue ? "声音设计提示（后期音轨）：" + continuity.audioCue : "",
     continuity.transition ? "剪辑转场交接点：" + continuity.transition : "",
+    continuity.camera ? "运镜：" + continuity.camera : "",
     "生成内容：" + input.prompt,
   ].filter(Boolean).join("。") + "。";
 }

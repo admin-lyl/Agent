@@ -16,13 +16,47 @@ export type DataType = "text" | "image" | "video";
 export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
 
+export type VideoVersion = {
+  id: string;
+  url: string;
+  promptId?: string;
+  modelId?: string;
+  jobId?: string;
+  clientRequestId?: string;
+  resultAssets?: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>;
+  createdAt: number;
+  prompt: string;
+  effectivePrompt?: string;
+  model: string;
+  params: Record<string, string | number>;
+  referenceImageUrl?: string;
+  source: "single" | "production";
+};
+
+export type PendingVideoVersion = {
+  prompt: string;
+  effectivePrompt: string;
+  model: string;
+  params: Record<string, string | number>;
+  referenceImageUrl?: string;
+};
+
 export type H3NodeData = {
   label: string;
+  modelId?: string;
+  jobId?: string;
+  clientRequestId?: string;
+  resultAssets?: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>;
   status?: NodeStatus;
   text?: string;
   prompt?: string;
   url?: string;
   promptId?: string;
+  /** 单镜头的全部已完成结果；url 始终指向当前选中的最终版本。 */
+  videoVersions?: VideoVersion[];
+  selectedVideoVersionId?: string;
+  /** 单镜任务提交时的参数快照，用于任务完成后生成可追溯的历史版本。 */
+  pendingVideoVersion?: PendingVideoVersion;
   mediaName?: string;
   model?: string;
   params?: Record<string, string | number>;
@@ -43,7 +77,7 @@ export type H3NodeData = {
   voiceType?: "旁白" | "台词" | "";
   duration?: number;
   targetDuration?: number;
-  modelDuration?: 5 | 10 | 15;
+  modelDuration?: number;
   durationSource?: "user" | "ai";
   subtitle?: string;
   screenText?: string;
@@ -66,6 +100,10 @@ export type H3NodeData = {
   totalShots?: number;
   /** 成片镜头的稳定顺序；不再用多条视频连线推断。 */
   shotOrder?: string[];
+  /** 分镜规划时的全片目标时长，用于时间线偏差提示。 */
+  timelineTargetDuration?: number;
+  /** 最近一次已同步到画布的制作状态时间，防止轮询覆盖用户之后的本地选片。 */
+  productionUpdatedAt?: number;
   audioPlan?: { bgm: string; ambience: string; voice: string; subtitleStyle: string };
   progress?: number;
   productionManaged?: boolean;
@@ -82,6 +120,7 @@ export type H3NodeData = {
   /** 当前镜头输出视频提取出的尾帧，供后一镜作为候选。 */
   tailFrameUrl?: string;
   tailFrameCreatedAt?: number;
+  tailFrameSourceUrl?: string;
   tailFrameError?: string;
   tailFrameCandidateUrl?: string;
   tailFrameCandidateName?: string;
@@ -181,7 +220,6 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
       label: "图片生成",
       status: "idle",
       prompt: "",
-      model: "h3-image-pro",
       params: { ratio: "16:9", count: 1 },
     }),
     width: 280,
@@ -190,16 +228,18 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
   },
   videoGeneration: {
     label: "视频生成",
-    description: "用节点内提示词和可选首帧生成视频",
+    description: "用文本提示词和可选首帧生成视频",
     category: "生成",
     icon: markRaw(IconMovie),
-    inputs: [{ id: "image", label: "首帧图", dataType: "image" }],
+    inputs: [
+      { id: "prompt", label: "提示词", dataType: "text" },
+      { id: "image", label: "首帧图", dataType: "image" },
+    ],
     outputs: [{ id: "video", label: "视频", dataType: "video" }],
     defaults: () => ({
       label: "视频生成",
       status: "idle",
       prompt: "",
-      model: "minimax-h3-local",
       params: { ratio: "16:9", duration: 5, fps: 24 },
     }),
     width: 300,

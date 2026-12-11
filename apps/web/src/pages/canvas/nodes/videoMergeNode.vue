@@ -13,9 +13,25 @@
         <span v-if="data.audioPlan.subtitleStyle"><b>字幕节奏</b>{{ data.audioPlan.subtitleStyle }}</span>
       </div>
       <div v-if="state" class="mergeProgress"><span><i :style="{ width: `${state.progress}%` }" /></span><small>{{ state.completedShots }}/{{ state.totalShots }} 个镜头 · {{ state.progress }}%</small></div>
-      <el-button v-if="data.totalShots !== 1 || state?.status !== 'done'" type="primary" size="small" :loading="busy || working" :disabled="working" @click="merge">{{ displayButtonLabel }}</el-button>
+      <small class="timelineSummary">时间线 {{ totalDuration.toFixed(1) }} 秒<template v-if="data.timelineTargetDuration"> / 目标 {{ data.timelineTargetDuration }} 秒 · {{ durationDifference }}</template> · 选中节点可编辑</small>
+      <small v-if="timelineError" class="timelineError" role="alert">{{ timelineError }}</small>
+      <el-button type="primary" size="small" :loading="busy || working" :disabled="working || !!timelineError" @click="merge">{{ displayButtonLabel }}</el-button>
       <a v-if="data.url" :href="`${data.url}?download=true`" download>下载成片</a>
     </div>
+    <template #bottom>
+      <section class="timelineEditor" aria-label="成片时间线">
+        <header><strong>成片时间线</strong><span>{{ totalDuration.toFixed(1) }} 秒</span></header>
+        <label class="targetDuration">全片目标（秒）<el-input-number :model-value="data.timelineTargetDuration" :min="0.1" :max="360" :step="1" :precision="1" :disabled="working" size="small" @update:model-value="setTarget" /></label>
+        <p>调整顺序仅影响成片剪辑，不改变剧情承接。保留时长从每个视频开头计时，不会暗改模型生成档位。</p>
+        <article v-for="(shot, index) in shots" :key="shot.shotId" class="timelineShot">
+          <div class="timelineTitle"><strong>{{ index + 1 }}. {{ shot.title }}</strong><el-button-group><el-button size="small" :disabled="working || index === 0" aria-label="镜头上移" @click="move(index, -1)">↑</el-button><el-button size="small" :disabled="working || index === shots.length - 1" aria-label="镜头下移" @click="move(index, 1)">↓</el-button></el-button-group></div>
+          <small>{{ shot.version }} · 可用 / 生成 {{ shot.available }} 秒</small>
+          <label>成片保留（秒）<el-input-number :model-value="shot.duration" :min="0.1" :max="15" :step="0.1" :precision="1" :disabled="working" size="small" @update:model-value="(value: number | undefined) => editDuration(shot.shotId, value)" /></label>
+          <label>转场说明<el-input :model-value="shot.transition" :disabled="working" size="small" maxlength="500" placeholder="仅保留剪辑说明，当前不渲染转场" @update:model-value="(value: string) => editTransition(shot.shotId, value)" /></label>
+          <small v-if="shot.error" class="timelineError">{{ shot.error }}</small>
+        </article>
+      </section>
+    </template>
   </nodeSkeleton>
 </template>
 
@@ -26,10 +42,31 @@ import { ElMessage } from "element-plus";
 import nodeSkeleton from "../nodeSkeleton.vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { productionContextKey } from "../productionContext";
+import { useVueFlow } from "@vue-flow/core";
+import { timelineShots, updateTimelineShot } from "../timeline";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const production = inject(productionContextKey, undefined);
 const busy = ref(false);
+const flow = useVueFlow();
+const shots = computed(() => timelineShots(flow.getNodes.value, props.data.shotOrder));
+const totalDuration = computed(() => shots.value.reduce((total, shot) => total + (Number.isFinite(shot.duration) ? shot.duration : 0), 0));
+const timelineError = computed(() => { const shot = shots.value.find((item) => item.error); return shot ? shot.title + "：" + shot.error : ""; });
+const durationDifference = computed(() => {
+  const delta = totalDuration.value - Number(props.data.timelineTargetDuration || 0);
+  return Math.abs(delta) < 0.05 ? "时长一致" : (delta > 0 ? "超出 " : "还差 ") + Math.abs(delta).toFixed(1) + " 秒";
+});
+function setTarget(value: number | undefined) { if (!working.value) props.data.timelineTargetDuration = value; }
+function move(index: number, offset: number) {
+  if (working.value) return;
+  const order = shots.value.map((shot) => shot.shotId);
+  const target = index + offset;
+  if (target < 0 || target >= order.length) return;
+  [order[index], order[target]] = [order[target]!, order[index]!];
+  props.data.shotOrder = order;
+}
+function editDuration(id: string, value: number | undefined) { if (!working.value && value !== undefined) updateTimelineShot(flow.getNodes.value, id, { duration: value }); }
+function editTransition(id: string, value: string) { if (!working.value) updateTimelineShot(flow.getNodes.value, id, { transition: value }); }
 const state = computed(() => production?.state.value ?? null);
 const working = computed(() => !!state.value && ["queued", "generating", "merging", "stopping"].includes(state.value.status));
 const buttonLabel = computed(() => {
@@ -49,7 +86,7 @@ const displayButtonLabel = computed(() => {
   return "后台生成中";
 });
 async function merge() {
-  if (!production) return;
+  if (!production || timelineError.value) return;
   busy.value = true;
   try { await production.merge(); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "视频合并失败"); }
@@ -58,5 +95,6 @@ async function merge() {
 </script>
 
 <style scoped>
+.timelineSummary,.timelineEditor p{color:var(--el-text-color-secondary);font-size:11px;line-height:1.6}.timelineError{color:var(--el-color-danger);font-size:11px}.timelineEditor{display:grid;gap:10px;width:360px;max-height:560px;overflow:auto;padding:12px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color-overlay)}.timelineEditor header,.timelineTitle{display:flex;align-items:center;justify-content:space-between;gap:8px}.timelineEditor header{font-size:13px}.timelineEditor p{margin:0}.timelineShot{display:grid;gap:7px;padding:9px;border:1px solid var(--el-border-color-lighter);border-radius:6px;font-size:11px}.timelineTitle strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.timelineShot>small{color:var(--el-text-color-secondary)}.timelineEditor label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px}.timelineShot .el-input{width:240px}.timelineShot .timelineError{color:var(--el-color-danger)}
 .mergeBody{display:grid;gap:10px}.mergeBody video{width:100%;border-radius:6px}.mergePlaceholder{display:grid;min-height:130px;place-items:center;align-content:center;gap:8px;border:1px dashed var(--el-border-color);border-radius:7px;background:var(--el-fill-color-light);color:var(--el-color-primary)}.mergePlaceholder span,.mergeBody p{margin:0;color:var(--el-text-color-secondary);font-size:11px;line-height:1.6}.mergeCapability{padding:7px 8px;border-radius:6px;background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px;line-height:1.5}.audioPlan{display:grid;gap:5px;padding:8px;border:1px solid var(--el-border-color-lighter);border-radius:7px;background:var(--el-fill-color-light);font-size:10px;line-height:1.45}.audioPlan>strong{color:var(--el-color-primary);font-size:10px}.audioPlan span{color:var(--el-text-color-secondary);white-space:pre-wrap;word-break:break-word}.audioPlan b{display:inline-block;min-width:54px;color:var(--el-text-color-regular);font-weight:600}.mergeBody a{color:var(--el-color-primary);font-size:11px;text-align:center}.mergeProgress{display:grid;gap:5px}.mergeProgress>span{height:5px;overflow:hidden;border-radius:5px;background:var(--el-fill-color-dark)}.mergeProgress i{display:block;height:100%;border-radius:inherit;background:var(--el-color-primary);transition:width .3s ease}.mergeProgress small{color:var(--el-text-color-secondary);font-size:10px}
 </style>

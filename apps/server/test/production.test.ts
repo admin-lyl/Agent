@@ -65,30 +65,34 @@ describe("project production", () => {
     });
     const state = manager.create(project, canvas);
 
-    expect(state.shots.map((shot) => shot.id)).toEqual(["shot-1", "shot-2"]);
-    expect(state.shots[0]?.input).toMatchObject({ ratio: "9:16", duration: 5, fps: 24 });
-    expect(state.shots[0]?.input.prompt).toContain("人物统一设定：当前人物设定");
-    expect(state.shots[0]?.input.prompt).toContain("本镜头动作：最新动作");
-    expect(state.shots[0]?.input.prompt).toContain("生成内容：第一镜头的最新画布提示词");
-    expect(state.shots[0]?.input.prompt).toContain("声音设计提示（后期音轨）：清脆提示音");
-    expect(state.shots[0]?.input.prompt).not.toContain("旧人物设定");
-    expect(state.shots[0]?.targetDuration).toBe(3);
-    expect(state.shots[0]).toMatchObject({ referenceImageUrl: "/uploads/character.png", referenceImageName: "角色定妆.png" });
-    expect(state.shots[1]).toMatchObject({
+    expect(state.shots.map((shot) => shot.id)).toEqual(["shot-2", "shot-1"]);
+    const shot1 = state.shots.find((shot) => shot.id === "shot-1")!;
+    const shot2 = state.shots.find((shot) => shot.id === "shot-2")!;
+    expect(shot1.input).toMatchObject({ ratio: "9:16", duration: 5, fps: 24 });
+    expect(shot1.input.prompt).toContain("人物统一设定：当前人物设定");
+    expect(shot1.input.prompt).toContain("本镜头动作：最新动作");
+    expect(shot1.input.prompt).toContain("生成内容：第一镜头的最新画布提示词");
+    expect(shot1.input.prompt).toContain("声音设计提示（后期音轨）：清脆提示音");
+    expect(shot1.input.prompt).not.toContain("旧人物设定");
+    expect(shot1.targetDuration).toBe(3);
+    expect(shot1).toMatchObject({ referenceImageUrl: "/uploads/character.png", referenceImageName: "角色定妆.png" });
+    expect(shot2).toMatchObject({
       referenceImageUrl: "/uploads/second-locked.png", referenceSourceType: "imageNode",
       referenceImageSourceNodeId: "image-second", referenceImageSourceUrl: "/uploads/second-source.png", referenceImageLockedAt: 123,
     });
-    expect(state.shots[1]).toMatchObject({ status: "done", file: { filename: "second.mp4", subfolder: "H3-Video" } });
+    expect(shot2).toMatchObject({ status: "done", file: { filename: "second.mp4", subfolder: "H3-Video" } });
     expect(state.progress).toBe(43);
     expect(manager.summary(project)).toMatchObject({ completedShots: 1, totalShots: 2, progress: 43 });
 
     const saved = JSON.parse(readFileSync(canvas.file, "utf8")) as { nodes: Array<{ type: string; data: Record<string, unknown> }> };
     const videoNodes = saved.nodes.filter((node) => node.type === "videoGeneration");
     expect(videoNodes.every((node) => node.data.productionManaged === true)).toBe(true);
-    expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ status: "idle", progress: 43, shotOrder: ["shot-1", "shot-2"] });
+    expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ status: "idle", progress: 43, shotOrder: ["shot-2", "shot-1"] });
 
-    state.shots[0]!.tailFrameUrl = "/api/projects/project-1/production/shots/shot-1/tail-frame?v=456";
-    state.shots[0]!.tailFrameCreatedAt = 456;
+    shot1.tailFrameUrl = "/api/projects/project-1/production/shots/shot-1/tail-frame?v=456";
+    shot1.tailFrameCreatedAt = 456;
+    shot1.url = "/api/model/output?filename=first.mp4&subfolder=H3-Video&type=output";
+    shot1.tailFrameSourceUrl = shot1.url;
     manager.syncCanvas(canvas, state);
     const withCandidate = JSON.parse(readFileSync(canvas.file, "utf8")) as { nodes: Array<{ type: string; data: Record<string, unknown> }> };
     const second = withCandidate.nodes.find((node) => node.data.shotId === "shot-2")?.data;
@@ -99,7 +103,7 @@ describe("project production", () => {
     });
 
     const recovered = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined }).read(project);
-    expect(recovered?.shots[1]).toMatchObject({
+    expect(recovered?.shots.find((shot) => shot.id === "shot-2")).toMatchObject({
       referenceImageUrl: "/uploads/second-locked.png", referenceImageSourceNodeId: "image-second",
     });
   });
@@ -154,11 +158,124 @@ describe("project production", () => {
     const canvas = { id: "canvas-1", file: join(directory, "canvas.json") };
     const project = { id: "project-1", name: "错误时长", directory };
     writeFileSync(canvas.file, JSON.stringify({
-      nodes: [{ type: "videoGeneration", data: { shotId: "shot-1", shotNumber: 1, videoPrompt: "单镜头画面", targetDuration: 10, params: { duration: 5 } } }],
+      nodes: [{ type: "videoGeneration", data: { shotId: "shot-1", shotNumber: 1, videoPrompt: "单镜头画面", targetDuration: 8, params: { duration: 5 } } }],
       meta: { storyboard: { title: "错误时长", ratio: "16:9", shots: [] } },
     }), "utf8");
     const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined });
     expect(() => manager.create(project, canvas)).toThrow("成片时长超过模型生成时长");
+  });
+
+  test("accepts an eight-second final cut when the selected history version is ten seconds", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-history-duration-"));
+    temporaryDirectories.push(directory);
+    const canvas = { id: "canvas-1", file: join(directory, "canvas.json") };
+    const project = { id: "project-1", name: "历史选片", directory };
+    const shortUrl = "/api/model/output?filename=short.mp4&subfolder=H3-Video&type=output";
+    const longUrl = "/api/model/output?filename=long.mp4&subfolder=H3-Video&type=output";
+    writeFileSync(canvas.file, JSON.stringify({
+      nodes: [{ type: "videoGeneration", data: {
+        shotId: "shot-1", shotNumber: 1, status: "done", videoPrompt: "单镜头画面", targetDuration: 8,
+        params: { duration: 5 }, url: longUrl, selectedVideoVersionId: "long",
+        videoVersions: [
+          { id: "short", url: shortUrl, createdAt: 1, prompt: "短版", model: "minimax-h3-local", params: { duration: 5 }, source: "production" },
+          { id: "long", url: longUrl, createdAt: 2, prompt: "长版", model: "minimax-h3-local", params: { duration: 10 }, source: "production" },
+        ],
+      } }],
+      meta: { storyboard: { title: "历史选片", ratio: "16:9", shots: [] } },
+    }), "utf8");
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined });
+    const state = manager.create(project, canvas);
+    expect(state.shots[0]).toMatchObject({ status: "done", targetDuration: 8, selectedVersionId: "long", url: longUrl });
+    expect(state.shots[0]?.input.duration).toBe(5);
+    const saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    saved.nodes[0].data.selectedVideoVersionId = "short";
+    saved.nodes[0].data.url = shortUrl;
+    writeFileSync(canvas.file, JSON.stringify(saved), "utf8");
+    expect(() => manager.create(project, canvas)).toThrow("成片保留时长超过所选历史版本的生成时长");
+  });
+
+  test("regenerates only the requested shot, preserves old takes, and does not merge automatically", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-regenerate-shot-"));
+    temporaryDirectories.push(directory);
+    const canvas = { id: "canvas-1", file: join(directory, "canvas.json") };
+    const project = { id: "project-1", name: "单镜重生成", directory };
+    const firstUrl = "/api/model/output?filename=first-old.mp4&subfolder=H3-Video&type=output";
+    const secondUrl = "/api/model/output?filename=second-old.mp4&subfolder=H3-Video&type=output";
+    const take = (id: string, url: string, prompt: string) => ({ id, url, createdAt: 1, prompt, model: "minimax-h3-local", params: { duration: 5 }, source: "production" });
+    writeFileSync(canvas.file, JSON.stringify({
+      nodes: [
+        { type: "videoGeneration", data: { shotId: "shot-1", shotNumber: 1, status: "done", videoPrompt: "只重新生成第一镜", params: { duration: 5 }, url: firstUrl, selectedVideoVersionId: "first-old", videoVersions: [take("first-old", firstUrl, "第一镜旧版")] } },
+        { type: "videoGeneration", data: { shotId: "shot-2", shotNumber: 2, status: "done", videoPrompt: "不要重新生成第二镜", params: { duration: 5 }, url: secondUrl, selectedVideoVersionId: "second-old", videoVersions: [take("second-old", secondUrl, "第二镜旧版")] } },
+        { type: "videoMerge", data: { shotOrder: ["shot-1", "shot-2"] } },
+      ],
+      meta: { storyboard: { title: "单镜重生成", ratio: "16:9", shots: [] } },
+    }), "utf8");
+    const submitted: string[] = [];
+    let sequence = 0;
+    const client = {
+      submitVideo: async (input: { prompt: string }, _signal?: AbortSignal, promptId?: string) => {
+        submitted.push(input.prompt);
+        return { promptId: promptId || `new-take-${++sequence}` };
+      },
+      videoStatus: async (promptId: string) => ({ promptId, status: "done" as const, file: { filename: `${promptId}.mp4`, subfolder: "H3-Video", type: "output" } }),
+      output: async () => new Response(new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])),
+    } as never;
+    const manager = createProductionManager({
+      findProject: () => project, findCanvas: () => canvas, touch: () => undefined,
+      createClient: () => client,
+      extractTailFrame: async (_source, target) => writeFileSync(target, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])),
+    });
+    manager.regenerateShot(project, canvas, "shot-1");
+    const deadline = Date.now() + 4_500;
+    while (manager.read(project)?.status !== "done" && Date.now() < deadline) await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+    const state = manager.read(project)!;
+    const first = state.shots.find((shot) => shot.id === "shot-1")!;
+    const second = state.shots.find((shot) => shot.id === "shot-2")!;
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toContain("只重新生成第一镜");
+    expect(first.versions?.some((version) => version.id === "first-old" && version.url === firstUrl)).toBe(true);
+    expect(first.versions).toHaveLength(2);
+    expect(first.selectedVersionId).not.toBe("first-old");
+    expect(second).toMatchObject({ status: "done", selectedVersionId: "second-old", url: secondUrl });
+    expect(second.versions).toHaveLength(1);
+    expect(state).toMatchObject({ status: "done", regenerateShotId: "shot-1", merge: { status: "pending" } });
+    expect(state.stage).toContain("新版本已完成");
+    expect(existsSync(join(directory, "production", "final.mp4"))).toBe(false);
+  });
+
+  test("recovers a failed shot with an accepted prompt ID by querying instead of submitting again", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-recover-failed-shot-"));
+    temporaryDirectories.push(directory);
+    const canvas = { id: "canvas-1", file: join(directory, "canvas.json") };
+    const project = { id: "project-1", name: "恢复已提交任务", directory };
+    writeFileSync(canvas.file, JSON.stringify({
+      nodes: [{ type: "videoGeneration", data: { shotId: "shot-1", shotNumber: 1, status: "failed", promptId: "accepted-job", videoPrompt: "恢复原任务", params: { duration: 5 } } }],
+      meta: { storyboard: { title: "恢复任务", ratio: "16:9", shots: [] } },
+    }), "utf8");
+    let submitCalls = 0;
+    const queries: string[] = [];
+    const client = {
+      submitVideo: async () => { submitCalls += 1; return { promptId: "unexpected-duplicate" }; },
+      videoStatus: async (promptId: string) => {
+        queries.push(promptId);
+        return { promptId, status: "done" as const, file: { filename: "recovered.mp4", subfolder: "H3-Video", type: "output" } };
+      },
+      output: async () => new Response(new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])),
+    } as never;
+    const manager = createProductionManager({
+      findProject: () => project, findCanvas: () => canvas, touch: () => undefined, createClient: () => client,
+      extractTailFrame: async (_source, target) => writeFileSync(target, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])),
+    });
+    const state = manager.create(project, canvas);
+    state.status = "failed";
+    state.shots[0]!.status = "failed";
+    writeFileSync(join(directory, "production.json"), JSON.stringify(state), "utf8");
+    manager.retry(project);
+    const deadline = Date.now() + 2_000;
+    while (manager.read(project)?.status !== "done" && Date.now() < deadline) await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+    expect(submitCalls).toBe(0);
+    expect(queries).toEqual(["accepted-job"]);
+    expect(manager.read(project)).toMatchObject({ status: "done", shots: [{ status: "done", promptId: "accepted-job" }] });
   });
 
   test("continues the same accepted task through a temporary ComfyUI lock and SQLite busy error", async () => {

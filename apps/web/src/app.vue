@@ -9,6 +9,8 @@
     <storyboardPage
       v-else-if="page === 'storyboard'"
       :prompt="draftPrompt"
+      :text-mode="draftTextMode"
+      :text-model-id="draftTextModelId"
       :submitting="storyboardSubmitting"
       @cancel="goHome"
       @confirm="createFromStoryboard" />
@@ -51,6 +53,8 @@ const canvas = ref<ProjectCanvas | null>(null);
 const initialPrompt = ref("");
 const initialStoryboard = ref<StoryboardPlan>();
 const draftPrompt = ref("");
+const draftTextMode = ref<"model" | "rules">("rules");
+const draftTextModelId = ref("");
 const storyboardSubmitting = ref(false);
 const settingsVisible = ref(false);
 const settingsCategory = ref<"text" | "image" | "media">("text");
@@ -69,8 +73,11 @@ function syncUrl(projectId?: string, canvasId?: string) {
   window.history.replaceState(null, "", url);
 }
 
-function createFromPrompt(payload: { name: string; prompt: string }) {
+function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string }) {
   draftPrompt.value = payload.prompt;
+  draftTextMode.value = payload.textMode || "rules";
+  draftTextModelId.value = payload.textModelId || "";
+  localStorage.setItem("h3-creation-draft-v1", JSON.stringify({ version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value }));
   page.value = "storyboard";
 }
 
@@ -90,6 +97,7 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
   storyboardSubmitting.value = true;
   try {
     const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate });
+    localStorage.removeItem("h3-creation-draft-v1");
     project.value = { id: detail.id, name: detail.name };
     if (detail.firstCanvas) {
       initialPrompt.value = draftPrompt.value;
@@ -154,6 +162,7 @@ function openCanvas(target: ProjectCanvas) {
 }
 
 function goHome() {
+  if (page.value === "storyboard") localStorage.removeItem("h3-creation-draft-v1");
   page.value = "home";
   project.value = null;
   canvas.value = null;
@@ -167,7 +176,15 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.search);
   const projectId = params.get("project");
   const canvasId = params.get("canvas");
-  if (!projectId) return;
+  if (!projectId) {
+    try {
+      const draft = JSON.parse(localStorage.getItem("h3-creation-draft-v1") || "null");
+      if (draft?.version === 1 && typeof draft.prompt === "string" && draft.prompt.trim()) {
+        draftPrompt.value = draft.prompt; draftTextMode.value = draft.textMode === "model" ? "model" : "rules"; draftTextModelId.value = String(draft.textModelId || ""); page.value = "storyboard";
+      }
+    } catch { /* Ignore obsolete or damaged local drafts. */ }
+    return;
+  }
   try {
     const detail = await getProject(projectId);
     project.value = { id: detail.id, name: detail.name };

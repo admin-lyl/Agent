@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type { Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/serverApp";
+import { generatedAnalysisSchema, generatedPlanSchema } from "../src/modelText";
 
 const originalStoryboardUrl = process.env.H3_STORYBOARD_URL;
 let apiServer: Server | undefined;
@@ -90,7 +91,127 @@ const example = [
   "竖屏 9:16，前段暖金色调，反转后剪辑节奏加快。",
 ].join("\n");
 
+function assistantFixture() {
+  const file = join(dataDirectory, "assistant-canvas.json");
+  const storyBible = { premise: "朋友重逢", characters: "正式人物：白色外套女孩", setting: "正式环境：黄昏海边", visualRules: "暖色电影感" };
+  const shot = {
+    shotId: "shot-1", title: "回头", script: "尚未保存的当前脚本", videoPrompt: "当前编辑中的画面",
+    camera: "近景", transition: "硬切", targetDuration: 3, startState: "女孩背对镜头", endState: "女孩看向朋友",
+    storyBible: { premise: "旧主线", characters: "旧快照人物", setting: "旧快照环境", visualRules: "旧视觉规则" },
+  };
+  writeFileSync(file, JSON.stringify({
+    nodes: [
+      { id: "video-1", type: "videoGeneration", data: { shotId: "shot-1", script: "磁盘中的原脚本", videoPrompt: "磁盘中的原提示词" } },
+      { id: "script-1", type: "storyboardShot", data: { shotId: "shot-1", script: "磁盘中的原脚本" } },
+    ],
+    meta: { storyboard: { storyBible, style: "电影感" } },
+  }), "utf8");
+  database!.query("INSERT INTO projects (id, name, directory, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)").run("project-1", "助手测试", dataDirectory, 1, 1);
+  database!.query("INSERT INTO canvases (id, projectId, name, file, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)").run("canvas-1", "project-1", "画布", file, 1, 1);
+  return { file, storyBible, shot, body: { canvasId: "canvas-1", message: "动作更克制", shot } };
+}
+
+async function requestAssistant(body: unknown) {
+  return fetch(baseUrl + "/api/agent/chat", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+describe("single-shot assistant API", () => {
+  test("returns a proposal without writing the canvas and uses the official story bible with current edits", async () => {
+    const fixture = assistantFixture();
+    const before = readFileSync(fixture.file, "utf8");
+    plannerResult = { shots: [{ script: "女孩轻轻回头", videoPrompt: "黄昏海边轻轻回头", camera: "特写", endState: "女孩目光停在朋友身上", shotId: "unknown", targetDuration: 15 }] };
+    const response = await requestAssistant(fixture.body);
+    const payload = await response.json() as { data: { proposal: Record<string, unknown> } };
+    expect(response.status).toBe(200);
+    expect(payload.data.proposal).toMatchObject({ shotId: "shot-1", source: "qwen", script: "女孩轻轻回头" });
+    expect(payload.data.proposal).not.toHaveProperty("targetDuration");
+    expect(receivedPlanningBrief).toContain(fixture.shot.script);
+    expect(receivedPlanningBrief).toContain(fixture.storyBible.characters);
+    expect(receivedPlanningBrief).toContain(fixture.storyBible.setting);
+    expect(receivedPlanningBrief).not.toContain("旧快照人物");
+    expect(receivedPlanningBrief).not.toContain("旧快照环境");
+    expect(readFileSync(fixture.file, "utf8")).toBe(before);
+    expect(database!.query("SELECT updatedAt FROM canvases WHERE id = ?").get("canvas-1")).toEqual({ updatedAt: 1 });
+  });
+
+  test("returns an explicitly labeled rule proposal when the planner is unavailable", async () => {
+    const fixture = assistantFixture();
+    const response = await requestAssistant(fixture.body);
+    const payload = await response.json() as { data: { proposal: Record<string, unknown> } };
+    expect(response.status).toBe(200);
+    expect(payload.data.proposal).toMatchObject({ source: "rules", shotId: "shot-1" });
+    expect(payload.data.proposal.script).toBe(fixture.shot.script + "\n修改要求（待生成时执行）：动作更克制");
+  });
+
+  test("rejects unknown canvases, unknown shots, and missing projects", async () => {
+    const fixture = assistantFixture();
+    expect((await requestAssistant({ ...fixture.body, canvasId: "unknown" })).status).toBe(404);
+    const wrongShot = await requestAssistant({ ...fixture.body, shot: { ...fixture.shot, shotId: "unknown" } });
+    expect(wrongShot.status).toBe(400);
+    expect((await wrongShot.json() as { message: string }).message).toBe("选中的镜头不属于此画布");
+    database!.query("DELETE FROM projects WHERE id = ?").run("project-1");
+    const missingProject = await requestAssistant(fixture.body);
+    expect(missingProject.status).toBe(404);
+    expect((await missingProject.json() as { message: string }).message).toBe("项目不存在");
+  });
+
+  test("rejects oversized combined context before calling the planner", async () => {
+    const fixture = assistantFixture();
+    const response = await requestAssistant({ ...fixture.body, shot: { ...fixture.shot, script: "长".repeat(6000), videoPrompt: "长".repeat(6000) } });
+    expect(response.status).toBe(400);
+    expect((await response.json() as { message: string }).message).toContain("当前镜头与故事设定过长");
+    expect(receivedPlanningBrief).toBe("");
+  });
+});
+
 describe("storyboard analyze and plan APIs", () => {
+  test("normalizes Kimi string arrays in structured storyboard output", () => {
+    const analysis = generatedAnalysisSchema.parse({
+      detected: {
+        title: "海边散步", targetDuration: "15", shotCount: "3", ratio: "16:9", style: "电影感", pace: "标准",
+        characters: [{ name: "人物 A", clothes: ["白衣", "草帽"] }, { name: "人物 B" }],
+        bgm: ["舒缓钢琴", "海浪声"], ambience: "海风",
+        visualInstructions: [{ color: "暖色黄昏", camera: ["稳定", "缓慢"] }],
+      },
+      storyBible: {
+        premise: "两个人在海边散步",
+        characters: ["人物 A 穿白衣", "人物 B 穿蓝衣"],
+        setting: "黄昏海边",
+        visualRules: ["暖色电影感", "人物服装保持一致"],
+      },
+    });
+    expect(analysis.detected).toMatchObject({
+      targetDuration: 15, shotCount: 3, characters: "name：人物 A；clothes：白衣；草帽；name：人物 B", bgm: "舒缓钢琴；海浪声",
+      visualInstructions: ["color：暖色黄昏；camera：稳定；缓慢"],
+    });
+    expect(analysis.storyBible).toMatchObject({
+      characters: "人物 A 穿白衣；人物 B 穿蓝衣",
+      visualRules: "暖色电影感；人物服装保持一致",
+    });
+
+    const plan = generatedPlanSchema.parse({
+      title: "海边分镜",
+      storyBible: {
+        premise: "散步", characters: ["A", "B"], setting: "海边", visualRules: ["统一服装", "暖色"],
+      },
+      shots: [{ title: "同行", script: ["两人并肩", "沿海岸散步"], camera: ["中景", "缓慢跟拍"], narration: [] }],
+    });
+    expect(plan.storyBible?.characters).toBe("A；B");
+    expect(plan.shots[0]).toMatchObject({ script: "两人并肩；沿海岸散步", camera: "中景；缓慢跟拍", narration: "" });
+
+    const keyedShots = generatedPlanSchema.parse({
+      title: "对象形式分镜",
+      shots: {
+        first: { title: "开始", script: { scene: "海边", action: ["相遇", "挥手"] } },
+        second: { title: "结束", videoPrompt: ["夕阳", "两人离开"] },
+      },
+    });
+    expect(keyedShots.shots).toHaveLength(2);
+    expect(keyedShots.shots[0]?.script).toBe("scene：海边；action：相遇；挥手");
+  });
+
   test("analyzes the complete authored timeline before planning", async () => {
     const response = await fetch(baseUrl + "/api/storyboard/analyze", {
       method: "POST",

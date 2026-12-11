@@ -6,7 +6,8 @@
     node-type="videoGeneration"
     :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']">
     <div class="generationBody">
-      <p v-if="data.videoPrompt || data.prompt" class="promptPreview">{{ data.videoPrompt || data.prompt }}</p>
+      <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
+      <div v-if="connectedPrompt" class="promptSourceHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点</div>
       <div class="resultArea" :class="{ empty: !data.url }">
         <video v-if="data.url" :src="data.url" controls preload="metadata" />
         <template v-else>
@@ -18,6 +19,13 @@
       <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '已锁定上一镜尾帧' : '已锁定首帧') : '仅文字连续性' }}</span></div>
       <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
+      <section v-if="data.shotId && versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
+        <label :for="`version-${id}`">版本</label>
+        <el-select :id="`version-${id}`" :model-value="data.selectedVideoVersionId || versions[versions.length - 1]?.id" :disabled="data.productionManaged || running" size="small" aria-label="选择最终镜头版本" @change="selectVersion">
+          <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="`V${index + 1} · ${new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(version.createdAt)}${version.id === data.selectedVideoVersionId ? ' · 最终' : ''}`" />
+        </el-select>
+        <el-button size="small" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button>
+      </section>
     </div>
       <div class="nodeFooter">
       <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
@@ -26,7 +34,7 @@
     <template #bottom>
       <section class="generationPanel">
         <header class="panelHeader">
-          <div><strong>{{ data.label }}</strong><span>MiniMax H3 本地生成</span></div>
+          <div><strong>{{ data.label }}</strong><span>所选视频模型</span></div>
           <span :class="['syncState', data.promptSyncStatus === 'stale' ? 'stale' : 'synced']">{{ data.promptSyncStatus === 'stale' ? '提示词待同步' : '脚本已同步' }}</span>
         </header>
         <div v-if="data.script" class="scriptReference">
@@ -38,8 +46,9 @@
           </div>
         </div>
         <label class="promptLabel">基础视频提示词
-          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" @pointerdown.stop @dblclick.stop @wheel.stop />
+          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="Boolean(connectedPrompt)" @pointerdown.stop @dblclick.stop @wheel.stop />
         </label>
+        <div v-if="connectedPrompt" class="promptSourceHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点{{ connectedPrompt.text.trim() ? '，编辑请返回上游节点' : '，请先填写文本' }}</div>
         <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? firstFrameStatusText : '仅文字连续性' }}</small></div>
         <div class="storyboardDetails">
           <div v-if="data.startState || data.endState" class="continuityStates">
@@ -54,7 +63,7 @@
           <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
         </div>
         <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>实际提交的首帧快照 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
-        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，或确认上一镜尾帧候选。仅当前锁定的单张快照会作为首帧提交给 MiniMax H3。</div>
+        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，或确认上一镜尾帧候选。仅当前锁定的单张快照会作为首帧提交给所选视频模型。</div>
         <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
         <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
           <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">{{ firstFrame ? '将已连接图片更新为首帧' : '锁定已连接图片为首帧' }}</el-button>
@@ -65,10 +74,10 @@
           <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧" />
           <span><strong>{{ data.tailFrameUrl ? '本镜头尾帧候选已生成' : '尾帧候选暂不可用' }}</strong><small>{{ data.tailFrameError || '可供下一镜确认，不会自动替换下一镜已锁定的首帧。' }}</small></span>
         </div>
-        <div class="paramRow">
-          <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option label="MiniMax H3（本地）" value="minimax-h3-local" /></el-select>
+      <div class="paramRow">
+          <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
           <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
-          <el-select v-model="duration" size="small" class="paramSelect" aria-label="视频时长"><el-option :value="5" label="5 秒" /><el-option :value="10" label="10 秒" /><el-option :value="15" label="15 秒" /></el-select>
+          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="0.1" :max="120" :step="0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
@@ -79,7 +88,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { userFacingApiError } from "../../../lib/apiErrors";
@@ -87,10 +96,16 @@ import { snapshotImageReference } from "../canvasApi";
 import { clearFrameReference, frameReferenceHealth, lockFrameReference, type FrameReferenceSource } from "../frameReferences";
 import { IconMovie } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
+import type { VideoVersion } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import { productionContextKey } from "../productionContext";
+import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
+import { resolveConnectedPrompt } from "../connectedInputs";
+import { getModelDefaults, listModels, type ModelRecord } from "../../workspace/workspaceApi";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
+const production = inject(productionContextKey, undefined);
 const running = ref(false);
 const lockingReference = ref(false);
 const snapshotUnavailable = ref(false);
@@ -100,9 +115,16 @@ onBeforeUnmount(() => {
   disposed = true;
   lifetime.abort();
 });
-const connectionHint = ref("本地 ComfyUI · MiniMax H3");
+const connectionHint = ref("状态按所选视频模型检查");
+const videoModels = ref<ModelRecord[]>([]);
 onMounted(() => {
-  void updateHealth();
+  void Promise.all([listModels("video", true), getModelDefaults()]).then(([items, defaults]) => {
+    videoModels.value = items;
+    if (!props.data.modelId) props.data.modelId = props.data.model === "minimax-h3-local" ? "local-h3-model" : props.data.model || defaults.video;
+    const selected = items.find(item => item.id === props.data.modelId);
+    if (selected?.providerName) connectionHint.value = `${selected.providerName} · ${selected.displayName}`;
+    if (selected?.routes.some(route => route.taskType === "video" && route.adapterType === "comfyui-h3-video")) void updateHealth();
+  }).catch(() => undefined);
   if (props.data.status === "running" && !props.data.productionManaged) void resume();
 });
 async function updateHealth() {
@@ -114,9 +136,11 @@ async function updateHealth() {
     connectionHint.value = "无法连接项目后端";
   }
 }
+const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
 const prompt = computed({
-  get: () => props.data.videoPrompt ?? props.data.prompt ?? "",
+  get: () => connectedPrompt.value?.text ?? props.data.videoPrompt ?? props.data.prompt ?? "",
   set: (value: string) => {
+    if (connectedPrompt.value) return;
     props.data.videoPrompt = value;
     // effectiveVideoPrompt 仅保存当前界面预览；服务端提交任务时会用正式字段重新组装。
     props.data.effectiveVideoPrompt = buildEffectivePrompt(value.trim());
@@ -125,7 +149,7 @@ const prompt = computed({
 const connectedImageSource = computed<FrameReferenceSource | undefined>(() => {
   const edge = flow.getEdges.value.find((item) => item.target === props.id && item.targetHandle === "image");
   const source = edge ? flow.findNode(edge.source) : undefined;
-  if (source?.type !== "image" || typeof source.data?.url !== "string" || !source.data.url.trim()) return undefined;
+  if (!source || !["image", "imageGeneration"].includes(source.type || "") || typeof source.data?.url !== "string" || !source.data.url.trim()) return undefined;
   return { type: "imageNode", nodeId: source.id, url: source.data.url.trim(), name: String(source.data.mediaName || source.data.label || "参考图片") };
 });
 const tailFrameCandidate = computed<FrameReferenceSource | undefined>(() => props.data.tailFrameCandidateUrl ? ({
@@ -198,30 +222,43 @@ function keepPrompt() {
   ElMessage.success("已保留当前视频提示词。");
 }
 const model = computed({
-  get: () => "minimax-h3-local",
-  set: (value: string) => { props.data.model = value; },
+  get: () => props.data.modelId || props.data.model || "",
+  set: (value: string) => { props.data.modelId = value; props.data.model = value; },
 });
 const ratio = computed({
   get: () => ["16:9", "9:16", "1:1"].includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
   set: (value: string) => setParam("ratio", value),
 });
 const duration = computed({
-  get: () => [5, 10, 15].includes(Number(props.data.params?.duration)) ? Number(props.data.params?.duration) : 5,
-  set: (value: number) => { setParam("duration", value); props.data.modelDuration = value as 5 | 10 | 15; },
+  get: () => Number(props.data.params?.duration || props.data.targetDuration || 5),
+  set: (value: number) => { setParam("duration", value); props.data.modelDuration = value; },
 });
 const fps = computed({
   get: () => 24,
   set: (value: number) => setParam("fps", value),
 });
+const versions = computed(() => props.data.videoVersions ?? []);
+
+function selectVersion(id: string) {
+  if (props.data.productionManaged || running.value) return;
+  selectShotVideoVersion(flow.getNodes.value, String(props.data.shotId || ""), id);
+}
+
+async function regenerateVersion() {
+  if (!production || !props.data.shotId) return;
+  try { await production.regenerate(props.data.shotId); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : "生成新版本失败"); }
+}
 
 function setParam(key: string, value: string | number) {
   props.data.params = { ...props.data.params, [key]: value };
 }
 
 type Job = {
-  promptId: string;
-  status: "pending" | "running" | "done" | "failed" | "unknown";
-  url?: string;
+  jobId: string;
+  status: string;
+  assets?: Array<{ url: string }>;
+  remoteJobId?: string;
   error?: string;
 };
 
@@ -241,6 +278,7 @@ function buildEffectivePrompt(basePrompt: string) {
     props.data.overlayText ? "请为后期叠加文案预留安全区域，不要在视频画面中直接生成这些文字：" + props.data.overlayText.replace(/\n/g, " / ") : "",
     props.data.audioCue ? "声音设计提示（后期音轨）：" + props.data.audioCue : "",
     props.data.transition ? "剪辑转场交接点：" + props.data.transition : "",
+    props.data.camera ? "运镜：" + props.data.camera : "",
     "生成内容：" + basePrompt,
   ].filter(Boolean).join("。") + "。" : basePrompt;
 }
@@ -248,7 +286,7 @@ function buildEffectivePrompt(basePrompt: string) {
 function input() {
   const basePrompt = prompt.value.trim();
   const effectivePrompt = buildEffectivePrompt(basePrompt);
-  props.data.prompt = basePrompt;
+  if (!connectedPrompt.value) props.data.prompt = basePrompt;
   props.data.effectiveVideoPrompt = effectivePrompt;
   return {
     prompt: basePrompt,
@@ -256,6 +294,7 @@ function input() {
     ratio: ratio.value,
     duration: duration.value,
     fps: fps.value,
+    params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value },
     firstFrame: firstFrame.value,
     continuity: {
       storyBible: props.data.storyBible,
@@ -268,6 +307,7 @@ function input() {
       overlayText: props.data.overlayText,
       audioCue: props.data.audioCue,
       transition: props.data.transition,
+      camera: props.data.camera,
     },
   };
 }
@@ -278,30 +318,42 @@ function request(url: string, init?: RequestInit) {
 
 async function readJob(response: Response): Promise<Job> {
   const payload = await response.json().catch(() => undefined) as { data?: Job; message?: string } | undefined;
-  if (!response.ok || !payload?.data?.promptId) {
+  if (!response.ok || !payload?.data?.jobId) {
     throw new Error(payload?.message || "请求失败（HTTP " + response.status + "）");
   }
   return payload.data;
 }
 
 function applyJob(job: Job) {
-  props.data.promptId = job.promptId;
-  if (job.status === "done") {
-    if (!job.url) throw new Error("任务已完成，但没有返回视频地址");
-    props.data.url = job.url;
+    props.data.jobId = job.jobId;
+  if (job.status === "succeeded") {
+    const url = job.assets?.find((item) => item.url)?.url;
+    if (!url) throw new Error("任务已完成，但没有返回视频地址");
+    props.data.url = url;
     props.data.status = "done";
-    props.data.message = "MiniMax H3 本地生成完成";
+    const snapshot = props.data.pendingVideoVersion;
+    const version: VideoVersion = {
+      id: job.jobId, url, createdAt: Date.now(), promptId: job.remoteJobId,
+      prompt: snapshot?.prompt ?? prompt.value, effectivePrompt: snapshot?.effectivePrompt ?? effectivePromptPreview.value,
+      model: snapshot?.model ?? model.value, params: snapshot?.params ?? { ratio: ratio.value, duration: duration.value, fps: fps.value },
+      referenceImageUrl: snapshot?.referenceImageUrl ?? firstFrame.value?.url, source: "single",
+    };
+    props.data.videoVersions = [...versions.value.filter((item) => item.id !== version.id && item.url !== version.url), version];
+    props.data.selectedVideoVersionId = version.id;
+    invalidateShotTailFrame(flow.getNodes.value, String(props.data.shotId || ""), "生成结果已变化，重新输出后会更新尾帧候选；已锁定的首帧保持不变");
+    props.data.pendingVideoVersion = undefined;
+    props.data.message = "所选视频模型生成完成";
     ElMessage.success("视频生成完成。");
     return true;
   }
-  if (job.status === "failed") {
+    if (["failed", "submission_unknown", "detached", "cancelled"].includes(job.status)) {
     props.data.status = "failed";
-    props.data.message = job.error || "H3 任务执行失败";
+    props.data.message = job.error || "所选视频模型任务执行失败";
     return true;
   }
   props.data.status = "running";
-  props.data.message = job.status === "pending" ? "任务排队中…"
-    : job.status === "running" ? "H3 正在生成，完成后会自动显示视频…" : "正在核对任务结果…";
+  props.data.message = job.status === "queued" || job.status === "submitting" ? "任务排队中…"
+    : job.status === "running" ? "所选模型正在生成，完成后会自动显示视频…" : "正在保存或核对任务结果…";
   return false;
 }
 
@@ -309,8 +361,8 @@ async function poll(job: Job) {
   const started = Date.now();
   let unknown = 0;
   while (!disposed && !applyJob(job)) {
-    if (job.status !== "unknown") unknown = 0;
-    if (job.status === "unknown" && ++unknown >= 3) {
+    if (job.status !== "checking") unknown = 0;
+    if (job.status === "checking" && ++unknown >= 6) {
       throw new Error("暂未找到此任务。点击「查询结果」重试；不会重新生成。");
     }
     if (Date.now() - started > 30 * 60_000) {
@@ -318,14 +370,14 @@ async function poll(job: Job) {
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
     if (disposed) return;
-    job = await readJob(await request("/api/model/video/status/" + encodeURIComponent(job.promptId)));
+    job = await readJob(await request("/api/model/jobs/" + encodeURIComponent(job.jobId)));
   }
 }
 
 function paused(error: unknown) {
   if (disposed) return;
   const raw = error instanceof Error ? error.message : "连接中断，请点击「查询结果」重试。";
-  props.data.message = userFacingApiError(error, "无法连接 H3-Video 后端，请确认一键启动窗口仍在运行。") || raw;
+  props.data.message = userFacingApiError(error, "无法连接 H3-Video 后端，请确认服务仍在运行。") || raw;
   ElMessage.warning(props.data.message);
 }
 
@@ -333,14 +385,14 @@ async function resume() {
   if (running.value) return;
   running.value = true;
   try {
-    const response = props.data.promptId
-      ? await request("/api/model/video/status/" + encodeURIComponent(props.data.promptId))
-      : await request("/api/model/video/recover", {
+    const response = props.data.jobId
+      ? await request("/api/model/jobs/" + encodeURIComponent(props.data.jobId))
+      : await request("/api/model/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input()),
+        body: JSON.stringify({ ...input(), taskType: "video", modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId || crypto.randomUUID() }),
       });
-    if (response.status === 404 && !props.data.promptId) {
+    if (response.status === 404 && !props.data.jobId) {
       props.data.status = "failed";
       props.data.message = "未找到旧任务记录；可以重新生成。";
       return;
@@ -372,20 +424,32 @@ async function generate() {
     ElMessage.warning("请先填写视频提示词。");
     return;
   }
+  if (!model.value) { ElMessage.warning("请先在设置中配置可用的视频模型"); return; }
   running.value = true;
   props.data.status = "running";
-  props.data.model = "minimax-h3-local";
+  props.data.model = model.value;
   props.data.promptId = undefined;
+  props.data.jobId = undefined;
+  props.data.clientRequestId = crypto.randomUUID();
   try {
-    props.data.message = "正在提交 H3 任务…";
-    const response = await request("/api/model/video", {
+    props.data.message = "正在提交视频模型任务…";
+    const submitted = input();
+    props.data.pendingVideoVersion = {
+      prompt: prompt.value.trim(),
+      effectivePrompt: effectivePromptPreview.value,
+      model: model.value,
+      params: { ratio: ratio.value, duration: duration.value, fps: fps.value },
+      ...(firstFrame.value?.url ? { referenceImageUrl: firstFrame.value.url } : {}),
+    };
+    const response = await request("/api/model/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input()),
+      body: JSON.stringify({ ...submitted, taskType: "video", modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId }),
     });
     if (!response.ok) props.data.status = "failed";
     const job = await readJob(response);
-    props.data.promptId = job.promptId;
+    props.data.jobId = job.jobId;
+    props.data.promptId = job.remoteJobId;
     await poll(job);
   } catch (error) {
     paused(error);
@@ -406,6 +470,7 @@ async function generate() {
 .summaryRow span:last-child { color:var(--el-color-warning); }
 .staleNotice { padding:6px 8px;border-radius:var(--el-border-radius-small);background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px; }
 .promptPreview { display:-webkit-box;margin:0;overflow:hidden;color:var(--el-text-color-secondary);font-size:10px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-box-orient:vertical;-webkit-line-clamp:3; }
+.promptSourceHint { color:var(--el-color-primary);font-size:10px;line-height:1.5; }
 .generationPanel { display:grid;gap:12px; }
 .panelHeader,.panelFooter { display:flex;align-items:center;justify-content:space-between;gap:12px; }
 .panelHeader>div { display:grid;gap:2px; }
@@ -417,6 +482,7 @@ async function generate() {
 .syncActions { display:flex;gap:6px;margin-top:8px; }
 .promptLabel { display:grid;gap:6px;color:var(--el-text-color-secondary);font-size:10px; }
 .generationPanel .genPrompt { min-height:100px;max-height:260px; }
+.generationPanel .genPrompt:disabled { cursor:not-allowed;opacity:.72; }
 .generationPanel .paramRow { display:grid;grid-template-columns:2fr 1fr 1fr 1fr; }
 .continuityReference small { color:var(--el-color-warning); }
 .frameReference { display:flex;align-items:center;gap:9px;padding:8px;border:1px solid var(--el-color-primary-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-primary-light-9);color:var(--el-text-color-secondary);font-size:10px; }
@@ -560,4 +626,6 @@ async function generate() {
   white-space: normal;
 }
 .trimNotice{padding:6px 8px;border-radius:6px;background:#2a3026;color:#b8d0ae;font-size:10px}
+.versionPicker{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:7px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light)}
+.versionPicker>label{color:var(--el-text-color-secondary);font-size:10px}
 </style>

@@ -63,18 +63,64 @@
           <div class="eyebrow"><span /> AI VIDEO CREATION</div>
           <h1>把一个念头，<br /><strong>变成一场好戏。</strong></h1>
           <p class="heroCopy">从一句描述开始，在项目画布上搭建属于你的创作流程。</p>
-          <form class="promptComposer" @submit.prevent="startCreating">
+          <form class="promptComposer" @submit.prevent="startCreating" @click="focusComposer">
             <textarea
+              ref="promptEl"
               v-model="prompt"
               placeholder="描述你想创作的视频画面…"
               aria-label="视频创作描述"
               @keydown.enter.exact.prevent="startCreating" />
             <div class="promptFooter">
-              <span>描述会作为项目名，并写进画布的第一个文本节点</span>
-              <button class="createButton" type="submit" :disabled="creating">
-                <span>{{ creating ? "正在创建…" : "开始创作" }}</span><b>↗</b>
+              <el-popover
+                ref="modelPopoverRef"
+                :teleported="false"
+                placement="top-start"
+                :width="304"
+                :offset="10"
+                trigger="click"
+                popper-class="modelPopover">
+                <template #reference>
+                  <button type="button" class="modelPill" :title="scriptModelTitle">
+                    <span class="modelDot" :class="{ remote: scriptModelIsRemote }" />
+                    <span class="modelPillText">脚本 · {{ scriptModelLabel }}</span>
+                    <IconChevronDown :size="12" aria-hidden="true" />
+                  </button>
+                </template>
+                <div class="modelPanel">
+                  <div class="modelPanelHead">
+                    <strong>脚本模型</strong>
+                    <p>只决定分镜规划与镜头脚本，不影响画布里的图片 / 视频模型。</p>
+                  </div>
+                  <div class="modelList" role="radiogroup" aria-label="脚本模型">
+                    <button
+                      v-for="item in scriptChoices"
+                      :key="item.value"
+                      type="button"
+                      role="radio"
+                      :aria-checked="textChoice === item.value"
+                      class="modelOption"
+                      :class="{ active: textChoice === item.value }"
+                      :title="item.full"
+                      @click="pickScriptModel(item.value)">
+                      <span class="optionText">
+                        <span class="optionName">{{ item.label }}</span>
+                        <span class="optionTag">{{ item.tag }}</span>
+                      </span>
+                      <span v-if="textChoice === item.value" class="optionCheck" aria-hidden="true">✓</span>
+                    </button>
+                  </div>
+                  <div v-if="!scriptChoices.length" class="modelEmpty">还没有可用的文本模型，先去「设置」里添加。</div>
+                  <p class="modelPanelFoot">只对这次创建生效，不会改动设置里的默认模型。</p>
+                </div>
+              </el-popover>
+              <button class="createButton promptSubmit" type="submit" :disabled="creating">
+                <span>{{ creating ? "正在创建…" : "开始创作" }}</span><span class="keyHint" aria-hidden="true">↵</span>
               </button>
             </div>
+            <p class="promptMeta">
+              <span>Enter 开始 · Shift + Enter 换行</span>
+              <span>描述会成为项目名，并放进画布的第一个文本节点</span>
+            </p>
           </form>
           <p v-if="errorMessage" class="errorMessage" role="alert">{{ errorMessage }}</p>
         </section>
@@ -216,6 +262,7 @@ import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
 import { listAssets } from "../../lib/assetApi";
+import { getModelDefaults, listModels, type ModelRecord } from "../workspace/workspaceApi";
 import {
   deleteProject,
   formatTime,
@@ -233,7 +280,7 @@ import {
 } from "../workspace/workspaceApi";
 
 const emit = defineEmits<{
-  create: [payload: { name: string; prompt: string }];
+  create: [payload: { name: string; prompt: string; textMode: "model" | "rules"; textModelId: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
   "open-settings": [category: "text" | "image" | "media"];
@@ -244,6 +291,42 @@ const projects = ref<Project[]>([]);
 const assetCount = ref(0);
 const workspace = ref<WorkspaceInfo>();
 const prompt = ref("");
+const textChoice = ref("");
+const textModels = ref<ModelRecord[]>([]);
+const promptEl = ref<HTMLTextAreaElement>();
+const modelPopoverRef = ref<{ hide: () => void }>();
+function modelLabel(model: ModelRecord) { return (model.location === "local" ? "本地" : "云端") + " · " + model.providerName + " · " + model.displayName; }
+const scriptChoices = computed(() => [
+  { value: "rules", label: "本地规则", tag: "不调用模型", full: "本地规则（不调用模型）" },
+  ...textModels.value.map((model) => ({
+    value: model.id,
+    label: model.displayName,
+    tag: model.location === "local" ? "本地" : "云端",
+    full: modelLabel(model),
+  })),
+]);
+const selectedScriptModel = computed(() => textModels.value.find((model) => model.id === textChoice.value));
+const scriptModelLabel = computed(() => scriptChoices.value.find((item) => item.value === textChoice.value)?.label ?? "正在读取模型…");
+const scriptModelTitle = computed(() => selectedScriptModel.value ? modelLabel(selectedScriptModel.value) : "脚本模型：决定分镜规划与镜头脚本");
+const scriptModelIsRemote = computed(() => !!selectedScriptModel.value && selectedScriptModel.value.location !== "local");
+function pickScriptModel(value: string) {
+  textChoice.value = value;
+  modelPopoverRef.value?.hide();
+}
+function focusComposer(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, textarea, a, .el-popper")) return;
+  promptEl.value?.focus();
+}
+async function loadTextModels() {
+  try {
+    const [models, defaults] = await Promise.all([listModels("text", true), getModelDefaults()]);
+    textModels.value = models;
+    if (!textChoice.value) textChoice.value = defaults.textMode === "rules" ? "rules" : defaults.text;
+  } catch { if (!textChoice.value) textChoice.value = "rules"; }
+}
+onMounted(() => { void loadTextModels(); window.addEventListener("model-settings-changed", loadTextModels); });
+onBeforeUnmount(() => window.removeEventListener("model-settings-changed", loadTextModels));
 const loading = ref(true);
 const creating = ref(false);
 const errorMessage = ref("");
@@ -403,7 +486,8 @@ async function startCreating() {
   }
   creating.value = true;
   try {
-    emit("create", { name: description.slice(0, 40), prompt: description });
+    if (!textChoice.value) { ElMessage.warning("请先选择文本模型或本地规则"); return; }
+    emit("create", { name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value });
     prompt.value = "";
   } finally {
     creating.value = false;
@@ -522,18 +606,40 @@ onBeforeUnmount(() => {
 .localBadge i { width: 7px; height: 7px; border-radius: 50%; background: #8dd85a; box-shadow: 0 0 10px #8dd85a55; }
 
 .studioPage, .projectsPage { width: 100%; max-width: 1180px; margin: 0 auto; padding: 44px 34px 28px; }
-.heroSection { max-width: 760px; margin-bottom: 40px; }
+.heroSection { width: 100%; margin-bottom: 40px; }
 .eyebrow { display: flex; align-items: center; gap: 10px; color: #8f9a92; font-size: 10px; letter-spacing: 2.6px; }
 .eyebrow span { width: 26px; height: 1px; background: var(--accent); }
 .heroSection h1 { margin: 18px 0 14px; font-size: 54px; font-weight: 600; line-height: 1.08; letter-spacing: -2.2px; }
 .heroSection h1 strong { color: var(--accent); font-weight: 600; }
 .heroCopy { margin: 0 0 22px; color: #8d978f; font-size: 14px; line-height: 1.8; }
-.promptComposer { padding: 14px 16px 12px; border: 1px solid #333a34; border-radius: 14px; background: #1e231f; transition: border-color 0.2s; }
-.promptComposer:focus-within { border-color: #5b7350; }
-.promptComposer textarea { width: 100%; min-height: 52px; padding: 0; border: 0; outline: none; background: transparent; color: #eef2ee; font: inherit; font-size: 14px; line-height: 1.75; resize: none; }
-.promptComposer textarea::placeholder { color: #6d766f; }
-.promptFooter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
-.promptFooter > span { color: #6f7972; font-size: 10px; }
+.promptComposer { padding: 16px 18px 14px; border: 1px solid #39423a; border-radius: 16px; background: linear-gradient(180deg, #232922, #1d221e); cursor: text; transition: border-color 0.18s, box-shadow 0.18s, background 0.18s; }
+.promptComposer:focus-within { border-color: #b8ff4580; background: linear-gradient(180deg, #252b24, #1f241f); box-shadow: 0 0 0 3px #b8ff4514, 0 18px 40px -22px #000000aa; }
+.promptComposer textarea { width: 100%; min-height: 96px; padding: 0; border: 0; outline: none; background: transparent; color: #eef2ee; font: inherit; font-size: 15px; line-height: 1.7; resize: none; }
+.promptComposer textarea::placeholder { color: #8b958d; }
+.promptFooter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.promptMeta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 2px 0; color: #79837b; font-size: 10.5px; }
+.createButton.promptSubmit { height: 42px; padding: 0 8px 0 18px; border-radius: 10px; gap: 10px; }
+.keyHint { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 7px; background: #0000001c; color: #22300f; font-size: 12px; font-weight: 500; }
+
+.modelPill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 11px; border: 1px solid #39422f; border-radius: 999px; background: #252b24; color: #b7c1b3; font-size: 11.5px; cursor: pointer; }
+.modelPill:hover { border-color: #566b45; color: #e6f2dc; }
+.modelDot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px #b8ff4566; }
+.modelDot.remote { background: #7fb4ff; box-shadow: 0 0 8px #7fb4ff55; }
+
+.modelPanel { display: grid; gap: 12px; padding: 14px; }
+.modelPanelHead strong { display: block; color: #e9efe7; font-size: 12px; font-weight: 600; }
+.modelPanelHead p { margin: 4px 0 0; color: #7f8a80; font-size: 10.5px; line-height: 1.55; }
+.modelList { display: grid; gap: 3px; max-height: 236px; overflow: auto; }
+.modelOption { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #d9e1d7; text-align: left; cursor: pointer; }
+.modelOption:hover { background: #232a23; }
+.modelOption.active { border-color: #b8ff4559; background: #b8ff4512; }
+.optionText { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.optionName { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.optionTag { flex: 0 0 auto; padding: 1px 6px; border-radius: 4px; background: #ffffff0f; color: #8d998e; font-size: 9.5px; }
+.optionCheck { flex: 0 0 auto; color: var(--accent); font-size: 12px; }
+.modelEmpty { padding: 6px 2px; color: #8b958d; font-size: 11px; }
+.modelPanelFoot { margin: 0; padding-top: 9px; border-top: 1px solid #2c332c; color: #6f7972; font-size: 10px; }
+@media (max-width: 680px) { .promptFooter { flex-wrap: wrap; } .promptMeta { flex-direction: column; align-items: flex-start; gap: 6px; } }
 .createButton { display: inline-flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--accent); color: #182015; font-size: 13px; font-weight: 600; cursor: pointer; }
 .createButton b { font-size: 14px; }
 .createButton:disabled { opacity: 0.6; cursor: wait; }
@@ -642,4 +748,10 @@ onBeforeUnmount(() => {
   .activeProductionActions { grid-column:auto;justify-self:start;flex-wrap:wrap; }
   .homeFooter { padding: 15px 20px; font-size: 8px; }
 }
+</style>
+
+<style>
+/* 脚本模型浮层由 Element Plus 渲染，选择器写在全局作用域，避免 popper 被 teleport 后拿不到 scoped 样式。 */
+.modelPopover.el-popover.el-popper { padding: 0; border: 1px solid #3b443b; border-radius: 12px; background: #1b1f1c; box-shadow: 0 18px 40px -18px #000000cc; color: #e8ebe8; }
+.modelPopover .el-popper__arrow::before { background: #1b1f1c; border-color: #3b443b; }
 </style>
