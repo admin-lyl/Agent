@@ -126,6 +126,15 @@ export function createModelMedia(options: MediaOptions) {
     if (bytes.byteLength > 100 * 1024 * 1024) throw modelError("OUTPUT_TOO_LARGE", "生成结果超过 100MB，无法保存", 502);
     return { bytes, contentType: response.headers.get("content-type")?.split(";")[0] || "application/octet-stream" };
   }
+  function imageContentType(contentType: string, bytes: Buffer) {
+    if (contentType.startsWith("image/")) return contentType;
+    if (contentType && !/octet-stream|binary/i.test(contentType)) return undefined;
+    if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+    if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+    if (bytes.length >= 6 && (bytes.toString("ascii", 0, 6) === "GIF87a" || bytes.toString("ascii", 0, 6) === "GIF89a")) return "image/gif";
+    return undefined;
+  }
   async function materializeComfy(job: StoredJob, model: ResolvedModel, files: ComfyFile[]) {
     const assets = [];
     for (let index = 0; index < files.length; index++) {
@@ -156,8 +165,9 @@ export function createModelMedia(options: MediaOptions) {
       else if (typeof row.url === "string") {
         const response = await fetch(safeRemoteUrl(row.url), { redirect: "error", signal: AbortSignal.timeout(120_000) });
         const output = await responseBytes(response);
-        if (!output.contentType.startsWith("image/")) throw modelError("OUTPUT_TYPE_INVALID", "供应商结果不是图片", 502);
-        assets.push(await persistBytes(job, output.bytes, output.contentType, index));
+        const contentType = imageContentType(output.contentType, output.bytes);
+        if (!contentType) throw modelError("OUTPUT_TYPE_INVALID", `供应商结果不是可识别的图片（content-type：${output.contentType || "无"}）`, 502);
+        assets.push(await persistBytes(job, output.bytes, contentType, index));
       }
     }
     if (!assets.length) throw modelError("OUTPUT_MISSING", "图片服务未返回可保存的图片", 502);

@@ -42,6 +42,7 @@ import {
   createProjectCanvas,
   createProject,
   getProject,
+  openProject as openProjectById,
   type Project,
   type ProjectCanvas,
   type ProjectDetail,
@@ -55,6 +56,7 @@ const initialStoryboard = ref<StoryboardPlan>();
 const draftPrompt = ref("");
 const draftTextMode = ref<"model" | "rules">("rules");
 const draftTextModelId = ref("");
+const draftSaveDirectory = ref("");
 const storyboardSubmitting = ref(false);
 const settingsVisible = ref(false);
 const settingsCategory = ref<"text" | "image" | "media">("text");
@@ -73,11 +75,12 @@ function syncUrl(projectId?: string, canvasId?: string) {
   window.history.replaceState(null, "", url);
 }
 
-function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string }) {
+function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string; saveDirectory?: string }) {
   draftPrompt.value = payload.prompt;
+  draftSaveDirectory.value = payload.saveDirectory || "";
   draftTextMode.value = payload.textMode || "rules";
   draftTextModelId.value = payload.textModelId || "";
-  localStorage.setItem("h3-creation-draft-v1", JSON.stringify({ version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value }));
+  localStorage.setItem("h3-creation-draft-v1", JSON.stringify({ version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value, saveDirectory: draftSaveDirectory.value }));
   page.value = "storyboard";
 }
 
@@ -96,8 +99,9 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
   if (storyboardSubmitting.value) return;
   storyboardSubmitting.value = true;
   try {
-    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate });
+    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate, directory: draftSaveDirectory.value || undefined });
     localStorage.removeItem("h3-creation-draft-v1");
+    draftSaveDirectory.value = "";
     project.value = { id: detail.id, name: detail.name };
     if (detail.firstCanvas) {
       initialPrompt.value = draftPrompt.value;
@@ -124,7 +128,7 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
 
 async function openProduction(target: Pick<Project, "id" | "name">, canvasId: string) {
   try {
-    const detail = await getProject(target.id);
+    const detail = await openProjectById(target.id);
     const found = await resolveProjectCanvas(detail, canvasId);
     project.value = { id: detail.id, name: detail.name };
     canvas.value = found;
@@ -139,7 +143,7 @@ async function openProduction(target: Pick<Project, "id" | "name">, canvasId: st
 
 async function openProject(target: Pick<Project, "id" | "name">) {
   try {
-    const detail = await getProject(target.id);
+    const detail = await openProjectById(target.id);
     const targetCanvas = await resolveProjectCanvas(detail);
     project.value = { id: detail.id, name: detail.name };
     canvas.value = targetCanvas;
@@ -162,7 +166,10 @@ function openCanvas(target: ProjectCanvas) {
 }
 
 function goHome() {
-  if (page.value === "storyboard") localStorage.removeItem("h3-creation-draft-v1");
+  if (page.value === "storyboard") {
+    localStorage.removeItem("h3-creation-draft-v1");
+    draftSaveDirectory.value = "";
+  }
   page.value = "home";
   project.value = null;
   canvas.value = null;
@@ -180,13 +187,13 @@ onMounted(async () => {
     try {
       const draft = JSON.parse(localStorage.getItem("h3-creation-draft-v1") || "null");
       if (draft?.version === 1 && typeof draft.prompt === "string" && draft.prompt.trim()) {
-        draftPrompt.value = draft.prompt; draftTextMode.value = draft.textMode === "model" ? "model" : "rules"; draftTextModelId.value = String(draft.textModelId || ""); page.value = "storyboard";
+        draftPrompt.value = draft.prompt; draftTextMode.value = draft.textMode === "model" ? "model" : "rules"; draftTextModelId.value = String(draft.textModelId || ""); draftSaveDirectory.value = typeof draft.saveDirectory === "string" ? draft.saveDirectory : ""; page.value = "storyboard";
       }
     } catch { /* Ignore obsolete or damaged local drafts. */ }
     return;
   }
   try {
-    const detail = await getProject(projectId);
+    const detail = await openProjectById(projectId);
     project.value = { id: detail.id, name: detail.name };
     const found = await resolveProjectCanvas(detail, canvasId || undefined);
     canvas.value = found;

@@ -3,6 +3,13 @@ import type { useVueFlow } from "@vue-flow/core";
 
 export type FlowStore = ReturnType<typeof useVueFlow>;
 
+const STORYBOARD_ORIGIN = { x: 80, y: 80 };
+const PAIR_GAP = 56;
+const GROUP_COLUMN_GAP = 112;
+const GROUP_ROW_GAP = 88;
+const MERGE_GAP = 160;
+const MERGE_STACK_GAP = 48;
+
 function sizeOf(node: { dimensions?: { width: number; height: number } }) {
   return {
     width: node.dimensions?.width || 260,
@@ -22,20 +29,70 @@ export function layoutCanvas(flow: FlowStore) {
   const mergeNodes = nodes.filter((node) => node.type === "videoMerge");
   const videoByShot = new Map(videoNodes.map((node) => [String(node.data?.shotId), node]));
   if (shotNodes.length && shotNodes.every((node) => videoByShot.has(String(node.data?.shotId)))) {
-    const ordered = [...shotNodes].sort((left, right) => Number(left.data?.shotNumber || 0) - Number(right.data?.shotNumber || 0));
-    const scriptX = 80;
-    const videoX = scriptX + 360;
-    const mergeX = videoX + 390;
-    let y = 80;
-    for (const script of ordered) {
+    const order = mergeNodes[0]?.data?.shotOrder as string[] | undefined;
+    const orderByShot = new Map(order?.map((shotId, index) => [String(shotId), index]) ?? []);
+    const originalIndex = new Map(shotNodes.map((node, index) => [node.id, index]));
+    const ordered = [...shotNodes].sort((left, right) => {
+      const leftOrder = orderByShot.get(String(left.data?.shotId));
+      const rightOrder = orderByShot.get(String(right.data?.shotId));
+      if (leftOrder !== undefined || rightOrder !== undefined) {
+        return (leftOrder ?? Number.MAX_SAFE_INTEGER) - (rightOrder ?? Number.MAX_SAFE_INTEGER);
+      }
+      const shotDifference = Number(left.data?.shotNumber || 0) - Number(right.data?.shotNumber || 0);
+      return shotDifference || (originalIndex.get(left.id) ?? 0) - (originalIndex.get(right.id) ?? 0);
+    });
+    const columns = ordered.length <= 2 || ordered.length > 8 ? 1 : 2;
+    const rowsPerColumn = Math.ceil(ordered.length / columns);
+    const groups = ordered.map((script, index) => {
       const video = videoByShot.get(String(script.data?.shotId))!;
-      flow.updateNode(script.id, { position: { x: scriptX, y } });
-      flow.updateNode(video.id, { position: { x: videoX, y } });
-      const scriptHeight = script.dimensions?.height || 360;
-      const videoHeight = video.dimensions?.height || 420;
-      y += Math.max(scriptHeight, videoHeight) + 72;
+      const scriptSize = sizeOf(script);
+      const videoSize = sizeOf(video);
+      return {
+        script,
+        video,
+        scriptSize,
+        videoSize,
+        column: Math.floor(index / rowsPerColumn),
+        row: index % rowsPerColumn,
+        width: scriptSize.width + PAIR_GAP + videoSize.width,
+        height: Math.max(scriptSize.height, videoSize.height),
+      };
+    });
+    const rowCount = rowsPerColumn;
+    const columnWidths = Array.from({ length: columns }, (_, column) =>
+      Math.max(...groups.filter((group) => group.column === column).map((group) => group.width)),
+    );
+    const rowHeights = Array.from({ length: rowCount }, (_, row) =>
+      Math.max(...groups.filter((group) => group.row === row).map((group) => group.height)),
+    );
+    const columnOffsets = columnWidths.map((_, column) =>
+      columnWidths.slice(0, column).reduce((sum, width) => sum + width, 0) + column * GROUP_COLUMN_GAP,
+    );
+    const rowOffsets = rowHeights.map((_, row) =>
+      rowHeights.slice(0, row).reduce((sum, height) => sum + height, 0) + row * GROUP_ROW_GAP,
+    );
+
+    for (const group of groups) {
+      const cellX = STORYBOARD_ORIGIN.x + columnOffsets[group.column]!;
+      const x = cellX + (columnWidths[group.column]! - group.width) / 2;
+      const y = STORYBOARD_ORIGIN.y + rowOffsets[group.row]!;
+      flow.updateNode(group.script.id, { position: { x: Math.round(x), y: Math.round(y) } });
+      flow.updateNode(group.video.id, {
+        position: { x: Math.round(x + group.scriptSize.width + PAIR_GAP), y: Math.round(y) },
+      });
     }
-    mergeNodes.forEach((node) => flow.updateNode(node.id, { position: { x: mergeX, y } }));
+
+    const gridWidth = columnWidths.reduce((sum, width) => sum + width, 0) + (columns - 1) * GROUP_COLUMN_GAP;
+    const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) + (rowCount - 1) * GROUP_ROW_GAP;
+    const mergeSizes = mergeNodes.map(sizeOf);
+    const mergeStackHeight = mergeSizes.reduce((sum, size) => sum + size.height, 0)
+      + Math.max(0, mergeNodes.length - 1) * MERGE_STACK_GAP;
+    const mergeX = STORYBOARD_ORIGIN.x + gridWidth + MERGE_GAP;
+    let mergeY = STORYBOARD_ORIGIN.y + Math.max(0, (gridHeight - mergeStackHeight) / 2);
+    mergeNodes.forEach((node, index) => {
+      flow.updateNode(node.id, { position: { x: Math.round(mergeX), y: Math.round(mergeY) } });
+      mergeY += mergeSizes[index]!.height + MERGE_STACK_GAP;
+    });
     return;
   }
   const ids = new Set(nodes.map((node) => node.id));

@@ -10,19 +10,17 @@
           autofocus
           @keydown.enter.prevent="submit" />
       </el-form-item>
-      <el-form-item label="项目位置">
+      <el-form-item label="保存到">
         <div class="location">
           <IconFolder :size="16" aria-hidden="true" />
-          <span class="locationPath" :title="previewPath">{{ previewPath }}</span>
+          <span class="locationPath" :title="saveDirectory">{{ saveDirectory }}</span>
+          <el-button text :disabled="creating" @click="emit('change-location')">更改</el-button>
         </div>
       </el-form-item>
-      <p class="hint">项目会创建为工作目录下的独立文件夹，画布以 JSON 文件保存在其中；已有项目可以直接打开它的文件夹。</p>
+      <p class="hint">项目会创建在当前保存位置下。已有项目请到项目页选择“打开已有项目”。</p>
     </el-form>
     <template #footer>
       <div class="dialogFooter">
-        <el-button text :icon="IconFolderOpen" :disabled="creating" @click="emit('open-existing')">
-          打开已有项目…
-        </el-button>
         <div class="footerActions">
           <el-button :disabled="creating" @click="visible = false">取消</el-button>
           <el-button type="primary" :loading="creating" @click="submit">创建项目</el-button>
@@ -33,25 +31,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { IconFolder, IconFolderOpen } from "@tabler/icons-vue";
+import { IconFolder } from "@tabler/icons-vue";
 import { createProject, type ProjectDetail, type ProjectCanvas } from "./workspaceApi";
 
-const props = defineProps<{ workspaceRoot: string; initialName?: string }>();
+const props = defineProps<{ saveDirectory: string; initialName?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{
   created: [project: ProjectDetail & { firstCanvas: ProjectCanvas }];
-  "open-existing": [];
+  "change-location": [];
 }>();
 const name = ref("");
 const creating = ref(false);
 const nameError = ref("");
-
-const previewPath = computed(() => {
-  const folder = (name.value.trim() || "未命名项目").replace(/[\\/:*?"<>|]/g, "-");
-  return `${props.workspaceRoot.replace(/[\\/]+$/, "")}\\${folder}`;
-});
 
 watch(visible, (open) => {
   if (!open) return;
@@ -72,7 +65,7 @@ async function submit() {
   if (creating.value) return;
   creating.value = true;
   try {
-    const project = await createProject(value);
+    const project = await createProject(value, { originalPrompt: "", storyboard: undefined, directory: props.saveDirectory });
     emit("created", project);
     visible.value = false;
     ElMessage.success(`项目「${project.name}」已创建`);
@@ -124,7 +117,7 @@ async function submit() {
 .dialogFooter {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
 }
 

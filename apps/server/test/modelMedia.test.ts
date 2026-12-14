@@ -26,7 +26,12 @@ beforeEach(() => {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/prompt") { submitted++; return Response.json({ prompt_id: "remote-image-1" }); }
     if (request.method === "POST" && url.pathname === "/video/submit") { submitted++; lastVideoBody = await request.json() as Record<string, unknown>; return Response.json({ requestId: "video-request-1" }); }
-    if (request.method === "POST" && url.pathname === "/images/generations") { submitted++; return Response.json({ data: [{ b64_json: Buffer.from([137,80,78,71,13,10,26,10,1,2,3]).toString("base64") }] }); }
+    if (request.method === "POST" && url.pathname === "/images/generations") {
+      submitted++;
+      const body = await request.json() as { prompt?: string };
+      if (body.prompt === "octet-stream png") return Response.json({ data: [{ url: "https://images.example/generated.png" }] });
+      return Response.json({ data: [{ b64_json: Buffer.from([137,80,78,71,13,10,26,10,1,2,3]).toString("base64") }] });
+    }
     if (request.method === "POST" && url.pathname === "/video/status") { videoPolled++; return Response.json({ status: "Succeed", results: { videos: [{ url: `https://127.0.0.1:${remote.port}/generated.mp4` }] } }); }
     if (url.pathname === "/history/remote-image-1") return Response.json({
       "remote-image-1": { status: { completed: true, status_str: "success" }, outputs: { "7": { images: [{ filename: "result.png", subfolder: "", type: "output" }] } } },
@@ -93,6 +98,32 @@ describe("unified media jobs", () => {
     expect(done.status).toBe("succeeded");
     expect(done.assets).toHaveLength(1);
     expect(submitted).toBe(1);
+  });
+
+  test("recognizes a PNG when the image host serves it as application/octet-stream", async () => {
+    const project = { id: "project-1", directory: join(directory, "project") };
+    const originalFetch = globalThis.fetch;
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    globalThis.fetch = (async (input, init) => {
+      const url = input instanceof Request ? new URL(input.url) : new URL(String(input));
+      if (url.hostname === "images.example") return new Response(png, { headers: { "Content-Type": "application/octet-stream" } });
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const media = createModelMedia({ store, findProject: () => project, readReference: async () => { throw new Error("not used"); },
+        writeAsset: (target, canvasId, nodeId, name, content) => writeProjectAsset(target.directory, canvasId, nodeId, name, content) });
+      const input = { clientRequestId: "request-image-octet-01", taskType: "image", modelId: "test-cloud-image-model", projectId: project.id, canvasId: "canvas-1", nodeId: "node-octet", prompt: "octet-stream png", params: {} } as const;
+      const job = await media.submit(input);
+      const done = await media.refresh(job.jobId);
+      expect(done.status).toBe("succeeded");
+      expect(done.assets[0]?.mimeType).toBe("image/png");
+      const url = new URL(done.assets[0]!.url, "http://local");
+      const relative = url.searchParams.get("path")!;
+      expect(relative.endsWith(".png")).toBe(true);
+      expect(readFileSync(join(project.directory, ...relative.split("/"))).subarray(0, 8)).toEqual(png.subarray(0, 8));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   test("submits SiliconFlow video with the verified requestId contract and blocks private first-frame transport", async () => {

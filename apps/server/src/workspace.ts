@@ -35,8 +35,9 @@ export function setSetting(database: Database, key: string, value: string) {
 
 export function getWorkspaceRoot(database: Database, dataDirectory: string) {
   const configured = getSetting(database, "workspaceRoot");
-  const root = configured && isAbsolute(configured) ? configured : resolve(dataDirectory, "workspace");
-  mkdirSync(root, { recursive: true });
+  const isConfigured = !!configured && isAbsolute(configured);
+  const root = resolve(isConfigured ? configured! : resolve(dataDirectory, "workspace"));
+  if (!isConfigured && !existsSync(root)) mkdirSync(root, { recursive: true });
   return root;
 }
 

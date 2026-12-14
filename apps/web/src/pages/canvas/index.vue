@@ -1232,7 +1232,7 @@ function ungroupSelection() {
 // ---------- 画布操作 ----------
 function arrangeCanvas() {
   layoutCanvas(flow);
-  void flow.fitView({ padding: 0.18, duration: 250 });
+  void flow.fitView({ padding: 0.12, minZoom: 0.52, maxZoom: 1.05, duration: 320 });
 }
 
 function undo() { void history.undo(); }

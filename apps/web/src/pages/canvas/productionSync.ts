@@ -2,7 +2,7 @@ import type { ProductionState } from "../workspace/workspaceApi";
 import type { H3NodeData } from "./nodeSpecs";
 
 export const productionIsWorking = (state: Pick<ProductionState, "status"> | null) =>
-  !!state && ["queued", "generating", "merging", "stopping"].includes(state.status);
+  !!state && ["queued", "generating", "checking", "merging", "stopping"].includes(state.status);
 
 export function syncProductionNodes(nodes: Array<{ type?: string; data: H3NodeData }>, state: ProductionState | null, lastAppliedAt: number) {
   const working = productionIsWorking(state);

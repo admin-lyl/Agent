@@ -39,12 +39,14 @@ export type Project = {
   directory: string;
   createdAt: number;
   updatedAt: number;
+  source?: "created" | "imported" | "legacy";
+  lastOpenedAt?: number;
   exists: boolean;
   canvasCount: number;
   production?: ProductionSummary;
 };
 
-export type ProductionStatus = "queued" | "generating" | "stopping" | "paused" | "merging" | "done" | "failed";
+export type ProductionStatus = "queued" | "generating" | "checking" | "stopping" | "paused" | "merging" | "done" | "failed";
 export type ProductionSummary = {
   status: ProductionStatus;
   progress: number;
@@ -110,10 +112,19 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error(backendUnavailableMessage);
   }
+  const raw = response.clone();
   const payload = (await response.json().catch(() => undefined)) as
     | { code: number; data: T; message: string }
     | undefined;
-  if (!response.ok) throw new Error(payload?.message || `请求失败（HTTP ${response.status}）`);
+  if (!response.ok) {
+    const responseText = payload?.message ? "" : await raw.text().catch(() => "");
+    const snippet = responseText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    const message = payload?.message || (snippet ? `请求失败（HTTP ${response.status}）：${snippet}` : `请求失败（HTTP ${response.status}）`);
+    const error = new Error(message) as Error & { status?: number; data?: unknown };
+    error.status = response.status;
+    error.data = payload?.data;
+    throw error;
+  }
   return payload?.data as T;
 }
 
@@ -174,7 +185,7 @@ export function listProjects() {
   return request<Project[]>("/api/projects");
 }
 
-export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown; autoGenerate?: boolean }) {
+export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown; autoGenerate?: boolean; directory?: string }) {
   return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name, ...initial }));
 }
 
@@ -194,16 +205,25 @@ export function getProject(id: string) {
   return request<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`);
 }
 
-/** 把已存在的项目文件夹登记并打开；会导入文件夹里已有的画布 JSON。 */
-export function openProjectDirectory(directory: string) {
-  return request<ProjectDetail & { imported: number }>("/api/projects/open", json({ directory }));
+export function openProject(id: string) {
+  return request<ProjectDetail & { imported: number }>(`/api/projects/${encodeURIComponent(id)}/open`, json({}));
+}
+
+/** 显式登记并打开已有项目文件夹；普通文件夹只有 initialize=true 才会写入项目文件。 */
+export function openProjectDirectory(directory: string, initialize = false) {
+  return request<ProjectDetail & { imported: number }>("/api/projects/open", json({ directory, initialize }));
+}
+
+export type ProjectImportCandidate = { name: string; directory: string };
+export function importProjectsFromDirectory(directory: string, confirm = false, candidates?: ProjectImportCandidate[]) {
+  return request<{ importedProjects?: number; skippedProjects?: number; candidates?: ProjectImportCandidate[] }>("/api/projects/import-directory", json({ directory, confirm, candidates }));
 }
 
 export function renameProject(id: string, name: string) {
   return request<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`, json({ name }, "PATCH"));
 }
 
-export function deleteProject(id: string, files = true) {
+export function deleteProject(id: string, files = false) {
   return request<null>(`/api/projects/${encodeURIComponent(id)}?files=${files}`, { method: "DELETE" });
 }
 

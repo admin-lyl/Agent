@@ -38,7 +38,7 @@
         </button>
         <p v-if="!busy && !errorMessage && !(listing?.entries ?? []).length" class="empty">当前目录没有子文件夹</p>
       </div>
-      <p class="hint">项目会创建在这个目录下的独立文件夹里，画布以 JSON 文件保存。</p>
+      <p class="hint">项目创建时会在所选保存位置下建立独立文件夹；打开已有项目时会读取所选文件夹。</p>
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
@@ -61,7 +61,7 @@ import {
 } from "@tabler/icons-vue";
 import { browseDirectory, createFolder as createFolderApi, type WorkspaceListing } from "./workspaceApi";
 
-const props = withDefaults(defineProps<{ initialPath?: string; title?: string }>(), { title: "选择工作目录" });
+const props = withDefaults(defineProps<{ initialPath?: string; title?: string }>(), { title: "选择保存位置" });
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ select: [path: string] }>();
 const listing = ref<WorkspaceListing>();
@@ -79,6 +79,8 @@ async function load(path: string) {
     listing.value = await browseDirectory(path || undefined);
     pathDraft.value = listing.value.absolutePath;
   } catch (error) {
+    listing.value = undefined;
+    pathDraft.value = "";
     errorMessage.value = error instanceof Error ? error.message : "读取目录失败";
   } finally {
     busy.value = false;

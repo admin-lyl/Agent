@@ -1,8 +1,8 @@
 import express from "express";
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, extname, join, parse, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
 import {
@@ -25,7 +25,6 @@ import { assistantRequestSchema, assistantShotSchema, modelShotProposal, shotPla
 import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "./storyboardBrief";
 export { composeVideoPrompt } from "./videoPrompt";
 import {
-  canvasFilePath,
   directoryExists,
   emptyCanvas,
   getSetting,
@@ -33,7 +32,6 @@ import {
   listDirectory,
   makeDirectory,
   readProjectMeta,
-  sanitizeFolderName,
   setSetting,
   uniqueProjectDirectory,
   writeCanvasFile,
@@ -409,7 +407,7 @@ const IMAGE_TYPES = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", 
 const VIDEO_TYPES = new Set([".mp4", ".webm", ".mov", ".m4v", ".mkv"]);
 const AUDIO_TYPES = new Set([".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac"]);
 
-type ProjectRow = { id: string; name: string; directory: string; createdAt: number; updatedAt: number };
+type ProjectRow = { id: string; name: string; directory: string; createdAt: number; updatedAt: number; source: "created" | "imported" | "legacy"; lastOpenedAt: number };
 type CanvasRow = {
   id: string;
   projectId: string;
@@ -419,20 +417,36 @@ type CanvasRow = {
   updatedAt: number;
 };
 
+function normalizedProjectDirectory(directory: string) {
+  const resolved = resolve(directory);
+  const absolute = existsSync(resolved) ? realpathSync(resolved) : resolved;
+  const root = parse(absolute).root;
+  return absolute.length > root.length ? absolute.replace(/[\\/]+$/, "") : absolute;
+}
+
+function canonicalProjectDirectory(directory: string) {
+  const normalized = normalizedProjectDirectory(directory);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 export function createApp(database: Database, options: { dataDirectory: string }) {
   const app = express();
+  const projectColumns = (database.query("PRAGMA table_info(projects)").all() as { name: string }[]).map((column) => column.name);
+  if (!projectColumns.includes("source")) database.exec("ALTER TABLE projects ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'");
+  if (!projectColumns.includes("lastOpenedAt")) database.exec("ALTER TABLE projects ADD COLUMN lastOpenedAt INTEGER NOT NULL DEFAULT 0");
+  database.exec("UPDATE projects SET lastOpenedAt = updatedAt WHERE lastOpenedAt = 0");
   const modelStore = createModelStore(database, options.dataDirectory);
   const uploadsDirectory = resolve(options.dataDirectory, "uploads");
   mkdirSync(uploadsDirectory, { recursive: true });
 
-  const listProjects = database.query<ProjectRow, []>("SELECT * FROM projects ORDER BY updatedAt DESC");
+  const listProjects = database.query<ProjectRow, []>("SELECT * FROM projects ORDER BY lastOpenedAt DESC, updatedAt DESC");
   const findProject = database.query<ProjectRow, [string]>("SELECT * FROM projects WHERE id = ?");
-  const findProjectByDirectory = database.query<ProjectRow, [string]>("SELECT * FROM projects WHERE directory = ?");
   const insertProject = database.query(
-    "INSERT INTO projects (id, name, directory, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO projects (id, name, directory, createdAt, updatedAt, source, lastOpenedAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
   const renameProject = database.query("UPDATE projects SET name = ?, updatedAt = ? WHERE id = ?");
   const touchProject = database.query("UPDATE projects SET updatedAt = ? WHERE id = ?");
+  const touchProjectOpened = database.query("UPDATE projects SET lastOpenedAt = ? WHERE id = ?");
   const deleteProjectRow = database.query("DELETE FROM projects WHERE id = ?");
 
   const listCanvasRows = database.query<CanvasRow, [string]>(
@@ -460,21 +474,6 @@ export function createApp(database: Database, options: { dataDirectory: string }
     insertCanvas.run(id, project.id, name, file, now, now);
     touchProject.run(now, project.id);
     return { id, projectId: project.id, name, file, createdAt: now, updatedAt: now };
-  }
-
-  /** 把工作目录里已存在的项目文件夹补录进项目表，避免手动拷入的目录不可见。 */
-  function scanWorkspaceProjects() {
-    const root = workspaceRoot();
-    if (!directoryExists(root)) return;
-    for (const entry of listDirectory(root).entries) {
-      const meta = readProjectMeta(entry.path);
-      if (!meta) continue;
-      if (findProjectByDirectory.get(entry.path)) continue;
-      const projectId = findProject.get(meta.id) ? randomUUID() : meta.id;
-      if (projectId !== meta.id) writeProjectMeta(entry.path, { ...meta, id: projectId });
-      insertProject.run(projectId, meta.name, entry.path, meta.createdAt || Date.now(), Date.now());
-      importProjectCanvases(findProject.get(projectId) as ProjectRow);
-    }
   }
 
   /**
@@ -531,8 +530,20 @@ export function createApp(database: Database, options: { dataDirectory: string }
     };
   }
 
+  function findProjectAt(directory: string) {
+    const canonical = canonicalProjectDirectory(directory);
+    return listProjects.all().find((project) => canonicalProjectDirectory(project.directory) === canonical) ?? null;
+  }
+
   function requireProject(id: string) {
     return findProject.get(id) ?? null;
+  }
+
+  function openRegisteredProject(project: ProjectRow) {
+    const openedAt = Date.now();
+    touchProjectOpened.run(openedAt, project.id);
+    const imported = importProjectCanvases(project);
+    return { project: findProject.get(project.id) ?? { ...project, lastOpenedAt: openedAt }, imported };
   }
 
   async function resolveVideoReference(reference: { url: string; name?: string }, expectedProjectId?: string) {
@@ -602,7 +613,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
   queueMicrotask(() => {
     for (const project of listProjects.all()) {
       const state = production.read(project);
-      if (state && ["queued", "generating", "merging"].includes(state.status)) production.ensure(project, state);
+      if (state && ["queued", "generating", "checking", "merging"].includes(state.status)) production.ensure(project, state);
       else if (state?.status === "stopping") production.stop(project);
     }
   });
@@ -652,7 +663,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     }
   });
 
-  // ---------- 工作目录 ----------
+  // ---------- 保存位置与目录浏览 ----------
   app.get("/api/workspace", (_req, res) => {
     const root = workspaceRoot();
     res.json({ code: 200, data: { root, name: basename(root), exists: directoryExists(root) }, message: "成功" });
@@ -663,10 +674,11 @@ export function createApp(database: Database, options: { dataDirectory: string }
     if (!/^[a-zA-Z]:[\\/]|^\//.test(root)) {
       return res.status(400).json({ code: 400, data: null, message: "请填写绝对路径，例如 D:\\H3Projects" });
     }
-    const absoluteRoot = resolve(root);
-    mkdirSync(absoluteRoot, { recursive: true });
+    const absoluteRoot = normalizedProjectDirectory(resolve(root));
+    if (!directoryExists(absoluteRoot)) return res.status(404).json({ code: 404, data: null, message: "保存位置不存在，请先选择一个已有文件夹" });
+    try { accessSync(absoluteRoot, constants.R_OK | constants.W_OK); } catch { return res.status(403).json({ code: 403, data: null, message: "无法读写此保存位置，请检查文件夹权限" }); }
     setSetting(database, "workspaceRoot", absoluteRoot);
-    res.json({ code: 200, data: { root: absoluteRoot, name: basename(absoluteRoot) }, message: "工作目录已更新" });
+    res.json({ code: 200, data: { root: absoluteRoot, name: basename(absoluteRoot) }, message: "保存位置已更新" });
   });
 
   app.get("/api/workspace/list", (req, res, next) => {
@@ -692,7 +704,6 @@ export function createApp(database: Database, options: { dataDirectory: string }
 
   // ---------- 项目 ----------
   app.get("/api/projects", (_req, res) => {
-    scanWorkspaceProjects();
     res.json({
       code: 200,
       data: listProjects.all().map((project) => {
@@ -712,14 +723,19 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const { name, directory, originalPrompt, storyboard, autoGenerate } = z
       .object({
         name: z.string().trim().min(1).max(120),
-        directory: z.string().trim().optional(),
+        directory: z.string().trim().min(1).optional(),
         originalPrompt: z.string().max(12_000).optional(),
         storyboard: confirmedStoryboardSchema.optional(),
         autoGenerate: z.boolean().optional(),
       })
       .parse(req.body);
     const root = workspaceRoot();
-    const target = directory ? resolve(directory) : uniqueProjectDirectory(root, name);
+    const parent = normalizedProjectDirectory(directory ? resolve(directory) : root);
+    if (!directoryExists(parent)) return res.status(404).json({ code: 404, data: null, message: "保存位置不存在，请重新选择" });
+    try { accessSync(parent, constants.R_OK | constants.W_OK); } catch { return res.status(403).json({ code: 403, data: null, message: "无法读写此保存位置，请检查文件夹权限" }); }
+    const canonicalParent = normalizedProjectDirectory(parent);
+    if (canonicalParent === parse(canonicalParent).root) return res.status(400).json({ code: 400, data: null, message: "不能直接在磁盘根目录创建项目，请选择一个文件夹" });
+    const target = uniqueProjectDirectory(parent, name);
     if (existsSync(target)) {
       return res.status(409).json({ code: 409, data: null, message: "目标文件夹已存在，请换一个项目名" });
     }
@@ -727,7 +743,8 @@ export function createApp(database: Database, options: { dataDirectory: string }
     const now = Date.now();
     const meta = { id: randomUUID(), name, createdAt: now };
     writeProjectMeta(target, meta);
-    insertProject.run(meta.id, name, target, now, now);
+    const projectDirectory = normalizedProjectDirectory(target);
+    insertProject.run(meta.id, name, projectDirectory, now, now, "created", now);
     const project = findProject.get(meta.id) as ProjectRow;
     const canvas = createCanvasRecord(project, "画布 1");
     if (storyboard) {
@@ -818,8 +835,14 @@ export function createApp(database: Database, options: { dataDirectory: string }
   app.get("/api/projects/:id", (req, res) => {
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
-    importProjectCanvases(project);
     res.json({ code: 200, data: projectPayload(project), message: "成功" });
+  });
+
+  app.post("/api/projects/:id/open", (req, res) => {
+    const project = requireProject(req.params.id);
+    if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
+    const opened = openRegisteredProject(project);
+    res.json({ code: 200, data: { ...projectPayload(opened.project), imported: opened.imported }, message: "已打开项目" });
   });
 
   app.get("/api/projects/:id/production", (req, res) => {
@@ -880,45 +903,77 @@ export function createApp(database: Database, options: { dataDirectory: string }
   });
 
   app.post("/api/projects/open", (req, res) => {
-    const { directory } = z.object({ directory: z.string().trim().min(1) }).parse(req.body);
+    const { directory, initialize = false } = z.object({ directory: z.string().trim().min(1), initialize: z.boolean().optional() }).parse(req.body);
     const target = resolve(directory);
     if (!directoryExists(target)) {
       return res.status(404).json({ code: 404, data: null, message: "文件夹不存在，请重新选择" });
     }
-    let project = findProjectByDirectory.get(target) ?? null;
+    let project = findProjectAt(target);
     if (!project) {
-      let meta = readProjectMeta(target);
+      const meta = readProjectMeta(target);
       if (!meta) {
-        meta = { id: randomUUID(), name: basename(target), createdAt: Date.now() };
-        writeProjectMeta(target, meta);
-      } else if (findProject.get(meta.id)) {
-        meta = { ...meta, id: randomUUID() };
-        writeProjectMeta(target, meta);
+        if (!initialize) {
+          return res.status(409).json({ code: 409, data: { needsInitialization: true }, message: "此文件夹不是 H3 项目。确认后才能在其中初始化项目。" });
+        }
+        const canonicalTarget = normalizedProjectDirectory(target);
+        if (canonicalTarget === parse(canonicalTarget).root) {
+          return res.status(400).json({ code: 400, data: null, message: "不能把磁盘根目录初始化为项目，请选择一个项目文件夹" });
+        }
+        const now = Date.now();
+        const createdMeta = { id: randomUUID(), name: basename(target), createdAt: now };
+        writeProjectMeta(target, createdMeta);
+        insertProject.run(createdMeta.id, createdMeta.name, normalizedProjectDirectory(target), now, now, "imported", now);
+      } else {
+        const projectId = findProject.get(meta.id) ? randomUUID() : meta.id;
+        if (projectId !== meta.id) writeProjectMeta(target, { ...meta, id: projectId });
+        const now = Date.now();
+        insertProject.run(projectId, meta.name, normalizedProjectDirectory(target), meta.createdAt || now, now, "imported", now);
       }
-      insertProject.run(meta.id, meta.name, target, meta.createdAt || Date.now(), Date.now());
-      project = findProject.get(meta.id) ?? null;
+      project = findProjectAt(target);
     }
     if (!project) return res.status(500).json({ code: 500, data: null, message: "登记项目失败" });
-    const imported = importProjectCanvases(project);
-    if (!listCanvasRows.all(project.id).length) createCanvasRecord(project, "画布 1");
-    res.json({ code: 200, data: { ...projectPayload(project), imported }, message: "已打开项目" });  });
+    const opened = openRegisteredProject(project);
+    res.json({ code: 200, data: { ...projectPayload(opened.project), imported: opened.imported }, message: "已打开项目" });
+  });
+
+  app.post("/api/projects/import-directory", (req, res) => {
+    const { directory, confirm = false, candidates = [] } = z.object({
+      directory: z.string().trim().min(1),
+      confirm: z.boolean().optional(),
+      candidates: z.array(z.object({ name: z.string().trim().min(1), directory: z.string().trim().min(1) })).max(1000).optional(),
+    }).parse(req.body);
+    const target = resolve(directory);
+    if (!directoryExists(target)) return res.status(404).json({ code: 404, data: null, message: "文件夹不存在，请重新选择" });
+    const available = listDirectory(target).entries.flatMap((entry) => {
+      const meta = readProjectMeta(entry.path);
+      return meta && !findProjectAt(entry.path) ? [{ name: meta.name, directory: normalizedProjectDirectory(entry.path), meta }] : [];
+    });
+    if (!confirm) return res.json({ code: 200, data: { candidates: available.map(({ name, directory }) => ({ name, directory })) }, message: "扫描完成" });
+    const availableByDirectory = new Map(available.map((candidate) => [canonicalProjectDirectory(candidate.directory), candidate]));
+    let importedProjects = 0;
+    let skippedProjects = 0;
+    for (const requested of candidates) {
+      const entry = availableByDirectory.get(canonicalProjectDirectory(requested.directory));
+      if (!entry || entry.name !== requested.name || findProjectAt(entry.directory)) { skippedProjects++; continue; }
+      const { meta } = entry;
+      const now = Date.now();
+      const id = findProject.get(meta.id) ? randomUUID() : meta.id;
+      if (id !== meta.id) writeProjectMeta(entry.directory, { ...meta, id });
+      insertProject.run(id, meta.name, entry.directory, meta.createdAt || now, now, "imported", now);
+      const project = findProject.get(id);
+      if (project) importProjectCanvases(project);
+      importedProjects++;
+    }
+    res.json({ code: 200, data: { importedProjects, skippedProjects }, message: importedProjects ? `已导入 ${importedProjects} 个项目` : "没有发现新的项目" });
+  });
 
   app.patch("/api/projects/:id", (req, res) => {
     const { name } = z.object({ name: z.string().trim().min(1).max(120) }).parse(req.body);
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
     if (production.isActive(project.id)) return res.status(409).json({ message: "项目正在制作，请等待当前任务结束后重命名" });
-    let directory = project.directory;
-    // 工作目录内的项目改名时同步改文件夹名，避免项目名和磁盘目录对不上。
-    const parent = dirname(directory);
-    const target = join(parent, sanitizeFolderName(name));
-    if (parent === workspaceRoot() && directory !== target && !existsSync(target) && directoryExists(directory)) {
-      renameSync(directory, target);
-      const updateFile = database.query("UPDATE canvases SET file = ? WHERE id = ?");
-      for (const canvas of listCanvasRows.all(project.id)) updateFile.run(canvasFilePath(target, canvas.id), canvas.id);
-      database.query("UPDATE projects SET directory = ? WHERE id = ?").run(target, project.id);
-      directory = target;
-    }
+    const directory = project.directory;
+    // 项目显示名与磁盘目录名分离，避免重命名跨目录项目时隐式移动文件。
     renameProject.run(name, Date.now(), project.id);
     const meta = readProjectMeta(directory);
     if (meta) writeProjectMeta(directory, { ...meta, name });
@@ -930,10 +985,10 @@ export function createApp(database: Database, options: { dataDirectory: string }
     if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
     const removeFiles = req.query.files === "true";
     if (production.isActive(project.id)) return res.status(409).json({ message: "项目正在制作，请等待当前任务结束后删除" });
+    if (removeFiles) return res.status(403).json({ message: "为避免误删项目文件，当前只能从项目列表移除；请在文件管理器中自行删除文件夹" });
     deleteProjectCanvases.run(project.id);
     deleteProjectRow.run(project.id);
-    if (removeFiles && directoryExists(project.directory)) rmSync(project.directory, { recursive: true, force: true });
-    res.json({ code: 200, data: null, message: removeFiles ? "项目及文件已删除" : "项目已从列表移除" });
+    res.json({ code: 200, data: null, message: "项目已从列表移除，磁盘文件未删除" });
   });
 
   // ---------- 画布 ----------

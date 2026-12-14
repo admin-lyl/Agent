@@ -1,25 +1,26 @@
 # H3 Video Studio
 
-本地优先的 AI 视频创作工作台：选一个**工作目录**，在里面**新建项目**，每个项目用若干张节点画布把「文本 → 图片 → 视频」的创作流程搭出来。
+本地优先的 AI 视频创作工作台：选择一个**保存位置**，后续新建项目都会沿用；已登记项目可以分布在不同文件夹中。
 
-画布与「工作目录 / 新建项目」两部分都以 [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app) 的创作工作区为参照重做：项目是工作目录下的独立文件夹，画布是项目里的 JSON 文件；画布交互保留了 Toonflow 的核心手感——端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等。素材库同样按 Toonflow「全局素材库」的目录树 + 上传 + 右键菜单 + 拖进画布重做了一遍，实现换成 H3-Video 自己的轻量节点体系与后端（Bun + Express），不依赖 Toonflow 的插件与 Agent 运行时。
+画布与项目管理参考 [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app)：项目是独立文件夹，画布是项目里的 JSON 文件；H3 允许项目分布在不同目录，并提供显式登记与批量导入。画布交互保留了 Toonflow 的核心手感——端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等。素材库同样按 Toonflow「全局素材库」的目录树 + 上传 + 右键菜单 + 拖进画布重做，实现换成 H3-Video 自己的轻量节点体系与后端（Bun + Express），不依赖 Toonflow 的插件与 Agent 运行时。
 
 ![画布](docs/screenshots/canvas.png)
 
 ## 功能
 
-### 工作目录与项目
+### 项目目录与项目
 
-- **工作目录**：所有项目默认创建在这个根目录下；顶栏显示当前目录，点击打开目录浏览器。
-- **目录浏览器**：盘符 / 上一级 / 手动输入绝对路径 / 新建文件夹，选中的目录会持久化到数据库。
-- **新建项目**：填写项目名，实时预览 `<工作目录>/<项目名>`；服务端创建文件夹、写入 `project.json`，并预置一张画布。
-- **打开已有项目**：顶栏「打开项目」或新建对话框左下角「打开已有项目…」，选择一个已有文件夹即可登记为项目。没有 `project.json` 的文件夹会自动补一份；文件夹里已有的 `canvases/*.json`，以及 Toonflow 项目根目录下的 `画布1.json`，都会被导入成画布。
-- **项目列表**：工作目录中的 `project.json` 会自动补录进项目表；支持重命名（文件夹同步改名）、删除（可选连同文件删除）、目录缺失提示。
+- **保存位置**：在创作台或新建项目窗口中选择；选定位置会记住并用于之后创建的项目。
+- **目录浏览器**：盘符 / 上一级 / 手动输入绝对路径 / 新建文件夹；选择的保存位置写入数据库。
+- **新建项目**：填写项目名，实时预览当前保存位置下的项目文件夹；服务端创建文件夹、写入 `project.json`，并预置一张画布。
+- **打开已有项目**：在项目页选择项目文件夹。有效 H3 / Toonflow 项目会登记并导入已有画布；普通文件夹会先展示完整路径，用户确认后才初始化。
+- **项目列表**：仅显示已创建、打开或显式导入的项目，按最近打开时间排序；支持跨文件夹项目、路径显示、重命名、从列表移除和目录缺失提示。从列表移除不会删除磁盘文件。
+- **批量导入**：显式扫描所选目录的直接子文件夹，先预览候选，再确认登记；不会在项目列表读取时自动扫描。
 - **按项目组织画布**：一个项目可以有多张画布，新建 / 打开 / 删除，全部落在项目文件夹里。
 
-| 工作目录 | 新建项目 / 打开已有项目 |
+| 保存位置 | 新建项目 / 打开已有项目 |
 | --- | --- |
-| ![工作目录](docs/screenshots/workspace-picker.png) | ![新建项目](docs/screenshots/new-project-dialog.png) |
+| ![保存位置](docs/screenshots/workspace-picker.png) | ![新建项目](docs/screenshots/new-project-dialog.png) |
 
 | 打开已有项目 | 导入的 Toonflow 画布 |
 | --- | --- |
@@ -122,7 +123,7 @@ bun run typecheck    # tsc + vue-tsc
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `PORT` | `3100` | API 端口 |
-| `H3_DATA_DIR` | `data` | 数据库、上传文件与默认工作目录的父目录 |
+| `H3_DATA_DIR` | `data` | 数据库、上传文件与初始保存位置的父目录 |
 | `H3_BASE_URL` | `http://127.0.0.1:8188` | 本地 ComfyUI 地址；项目通过 `/prompt`、`/history` 与 `/view` 调用 MiniMax H3 |
 | `H3_TIMEOUT_MS` | `1800000` | 服务端等待辅助方法的超时（毫秒）；画布每轮状态查询最长持续 30 分钟，可手动继续查询 |
 
@@ -137,7 +138,7 @@ H3-Video/
 ├─ apps/server/
 │  └─ src/
 │     ├─ index.ts          # 建表、旧画布迁移、启动
-│     ├─ serverApp.ts      # 工作目录 / 项目 / 画布 / 上传 / 素材库 / 静态托管
+│     ├─ serverApp.ts      # 项目目录 / 项目 / 画布 / 上传 / 素材库 / 静态托管
 │     ├─ workspace.ts      # 目录浏览、项目元数据、画布文件读写
 │     ├─ assets.ts         # 素材库：路径校验、目录树、读写/新建/改名/删除
 │     └─ h3Client.ts       # ComfyUI H3 工作流、健康检查与视频输出
@@ -146,7 +147,7 @@ H3-Video/
 │     ├─ pages/home/       # 创作台与项目列表（含左侧导航）
 │     ├─ pages/assets/     # 素材库整页：目录栏 + 类型筛选 + 素材网格
 │     ├─ pages/project/    # 项目内的画布列表
-│     ├─ pages/workspace/  # 工作目录选择器、新建项目对话框、API
+│     ├─ pages/workspace/  # 目录选择器、新建项目对话框、API
 │     ├─ pages/canvas/
 │     │  ├─ index.vue      # 画布：Vue Flow、菜单、保存、历史
 │     │  ├─ nodeSpecs.ts   # 节点类型、端口、类型兼容
@@ -163,10 +164,10 @@ H3-Video/
 
 ## 数据存储
 
-工作目录默认在 `data/workspace`，可以在界面里改成任意绝对路径：
+初始保存位置为 `data/workspace`，可在创作台或新建项目窗口中改成任意已存在的绝对路径。选择后会作为之后新建项目的保存位置。项目也可通过打开或导入登记在其他目录：
 
 ```
-<工作目录>/
+<保存位置>/
 └─ 雨夜短片/
    ├─ project.json          # { id, name, createdAt }
    ├─ canvases/
@@ -178,7 +179,7 @@ H3-Video/
             └─ <uuid>.png
 ```
 
-删除画布时会一并删除 `assets/<canvas-id>/`；项目删除（带文件）会连整个文件夹一起删除。撤销/删除单个节点不会物理删除素材，避免撤销后节点指向空文件（与 Toonflow 的保留策略一致）。
+删除画布时会一并删除 `assets/<canvas-id>/`；从项目列表移除项目只删除索引，不会删除项目文件夹。撤销/删除单个节点不会物理删除素材，避免撤销后节点指向空文件（与 Toonflow 的保留策略一致）。
 
 素材库默认在 `data/assets`（可以在 `data` 下自行建层级，界面里的路径都是相对素材库根目录的）：
 
@@ -193,13 +194,13 @@ data/
 ```
 
 SQLite（`data/h3-video.sqlite`）只做索引与设置：
-- `settings(key, value)`：当前工作目录等。
-- `projects(id, name, directory, createdAt, updatedAt)`：项目索引，重命名时同步磁盘文件夹。
+- `settings(key, value)`：保存位置等。
+- `projects(id, name, directory, createdAt, updatedAt, source, lastOpenedAt)`：跨目录项目索引、登记来源与最近打开时间；重命名只改显示名和项目元数据，不移动文件夹。
 - `canvases(id, projectId, name, file, createdAt, updatedAt)`：画布索引，`file` 指向项目内 JSON。
 
 打开已有项目时会做一次导入：`canvases/*.json` 与项目根目录下的 `*.json`（Toonflow 的 `画布1.json`）只要带 `toonflowCanvas: true` 就会被登记为画布，文件名作为画布名；保存时写回原来的文件位置。外部节点的类型（如 `remote-videoGenerationNode`）会显示成只读的「外部节点」卡片，保存时仍保留原类型，方便之后回到 Toonflow 打开。
 
-启动时会扫描工作目录，把带 `project.json` 的文件夹补录进项目表。旧版本把画布 JSON 存在 `canvases.canvas` 列里，升级时会：
+读取项目列表不会扫描目录或写入数据。批量导入由用户显式选择目录并确认。旧版本把画布 JSON 存在 `canvases.canvas` 列里，升级时会：
 
 1. 把旧表整表改名保留为 `canvases_legacy_<时间戳>`；
 2. 每份画布另存到 `data/migration-backup/<id>.json`；
@@ -209,16 +210,18 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/workspace` | 当前工作目录 |
-| `PUT` | `/api/workspace` | 设置工作目录（绝对路径） |
+| `GET` | `/api/workspace` | 当前保存位置 |
+| `PUT` | `/api/workspace` | 更新并记住保存位置（已有绝对路径） |
 | `GET` | `/api/workspace/list?path=` | 浏览目录；空路径返回盘符 |
 | `POST` | `/api/workspace/mkdir` | 新建文件夹 |
 | `GET` | `/api/projects` | 项目列表（含画布数与目录是否存在） |
 | `POST` | `/api/projects` | 新建项目，返回首个画布 |
-| `POST` | `/api/projects/open` | 打开已有文件夹为项目，导入其中已有的画布 |
-| `GET` | `/api/projects/:id` | 项目详情与画布列表 |
-| `PATCH` | `/api/projects/:id` | 重命名项目（工作目录内的文件夹同步改名） |
-| `DELETE` | `/api/projects/:id?files=true` | 删除项目，可选删除文件夹 |
+| `POST` | `/api/projects/open` | 登记并打开指定文件夹；普通文件夹需显式确认后初始化 |
+| `POST` | `/api/projects/import-directory` | 预览并显式确认批量导入直接子目录中的项目 |
+| `GET` | `/api/projects/:id` | 只读项目详情与画布列表 |
+| `POST` | `/api/projects/:id/open` | 打开已登记项目并更新最近打开时间、导入外部画布 |
+| `PATCH` | `/api/projects/:id` | 重命名项目显示名，不移动文件夹 |
+| `DELETE` | `/api/projects/:id` | 从项目列表移除索引，不删除磁盘文件；`?files=true` 被拒绝 |
 | `GET` | `/api/projects/:id/canvases` | 项目画布列表 |
 | `POST` | `/api/projects/:id/canvases` | 新建画布 |
 | `GET` | `/api/canvases/:id` | 读取画布 JSON |
@@ -258,7 +261,7 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 
 对齐的部分：
 
-- **工作目录 / 项目**：先选工作目录，再在其中新建项目；项目 = 文件夹，项目列表来自工作目录扫描 + 记录，改名同步目录，删除可选删文件。
+- **项目目录 / 项目**：默认目录只决定新建项目的初始位置；项目 = 独立文件夹，可跨路径登记，显式导入后出现在最近项目列表；重命名不移动目录，从列表移除不删除文件。
 - **新建或打开**：新建项目对话框同时提供「打开已有项目」，选中任意文件夹即可登记；项目里的画布以 JSON 文件保存，多画布并存。
 - **节点外观**：标题栏 + 悬浮操作按钮 + 卡片主体 + 端口图标（悬浮/连接时显示）+ 右下缩放手柄。
 - **交互模型**：双击打开节点菜单、端口拖出过滤菜单并自动连线、选区浮动工具栏、打组、整理画布、右键菜单、连线断开按钮。

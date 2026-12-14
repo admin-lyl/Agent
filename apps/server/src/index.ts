@@ -23,9 +23,15 @@ database.exec(`
     name TEXT NOT NULL,
     directory TEXT NOT NULL UNIQUE,
     createdAt INTEGER NOT NULL,
-    updatedAt INTEGER NOT NULL
+    updatedAt INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'legacy',
+    lastOpenedAt INTEGER NOT NULL DEFAULT 0
   );
 `);
+const projectColumns = (database.query("PRAGMA table_info(projects)").all() as { name: string }[]).map((column) => column.name);
+if (!projectColumns.includes("source")) database.exec("ALTER TABLE projects ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'");
+if (!projectColumns.includes("lastOpenedAt")) database.exec("ALTER TABLE projects ADD COLUMN lastOpenedAt INTEGER NOT NULL DEFAULT 0");
+database.exec("UPDATE projects SET lastOpenedAt = updatedAt WHERE lastOpenedAt = 0");
 
 const tableExists = (name: string) =>
   !!database
@@ -36,7 +42,7 @@ const columnsOf = (name: string) =>
 
 /**
  * 旧版本把画布 JSON 存在 canvases.canvas 列里。升级时把每个画布写成
- * <工作目录>/<项目>/canvases/<id>.json，再迁移索引表。
+ * <保存位置>/<项目>/canvases/<id>.json，再迁移索引表。
  */
 if (!tableExists("canvases")) {
   database.exec(`
@@ -87,8 +93,8 @@ if (!tableExists("canvases")) {
     const meta = existingMeta ?? { id: randomUUID(), name: "我的项目", createdAt: Date.now() };
     if (!existingMeta) writeProjectMeta(directory, meta);
     database
-      .query("INSERT OR IGNORE INTO projects (id, name, directory, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)")
-      .run(meta.id, meta.name, directory, meta.createdAt, Date.now());
+      .query("INSERT OR IGNORE INTO projects (id, name, directory, createdAt, updatedAt, source, lastOpenedAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(meta.id, meta.name, directory, meta.createdAt, Date.now(), "legacy", Date.now());
     const insertCanvas = database.query(
       "INSERT INTO canvases (id, projectId, name, file, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
     );

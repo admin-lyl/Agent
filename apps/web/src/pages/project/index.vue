@@ -34,7 +34,7 @@
       <el-alert
         v-else-if="project && !project.exists"
         class="errorAlert"
-        title="项目文件夹不存在或已被移动，请回到创作台重新选择工作目录。"
+        title="项目文件夹不存在或已被移动。请从列表移除此记录，再通过“打开已有项目”登记新的位置。"
         type="warning"
         :closable="false"
         show-icon />

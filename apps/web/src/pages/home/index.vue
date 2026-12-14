@@ -21,7 +21,7 @@
       <div class="sidebarBottom">
         <div class="workspaceStatus">
           <span class="connectionDot" />
-          <span class="workspaceName" :title="workspace?.root">{{ workspace?.name || "本地工作区" }}</span>
+          <span class="workspaceName" :title="saveDirectory || workspace?.root">{{ saveDirectory ? saveDirectory.split(/[\\/]/).filter(Boolean).at(-1) || saveDirectory : "保存位置" }}</span>
           <span class="versionLabel">H3</span>
         </div>
         <div ref="moreMenuRef" class="moreMenuContainer">
@@ -37,23 +37,8 @@
 
     <main class="homeMain">
       <header class="homeTopbar">
-        <span class="workspaceHeader">H3 工作空间</span>
+        <span class="workspaceHeader">{{ sectionLabel }}</span>
         <div class="topbarActions">
-          <template v-if="section !== 'assets'">
-            <button class="workspaceChip" type="button" :title="workspace?.root || '选择工作目录'" @click="openPicker('workspace')">
-              <IconFolder :size="15" aria-hidden="true" />
-              <span>{{ workspace?.name || "工作目录" }}</span>
-              <IconChevronDown :size="13" aria-hidden="true" />
-            </button>
-            <button class="openProjectButton" type="button" @click="openExistingProject">
-              <IconFolderOpen :size="14" aria-hidden="true" />
-              <span>打开项目</span>
-            </button>
-            <button class="newProjectButton" type="button" @click="openCreateDialog">
-              <IconPlus :size="14" aria-hidden="true" />
-              <span>新建项目</span>
-            </button>
-          </template>
           <span class="localBadge"><i /> 本地运行</span>
         </div>
       </header>
@@ -71,51 +56,72 @@
               aria-label="视频创作描述"
               @keydown.enter.exact.prevent="startCreating" />
             <div class="promptFooter">
-              <el-popover
-                ref="modelPopoverRef"
-                :teleported="false"
-                placement="top-start"
-                :width="304"
-                :offset="10"
-                trigger="click"
-                popper-class="modelPopover">
+              <el-popover ref="savePopoverRef" :teleported="false" placement="bottom-start" :width="320" trigger="click" popper-class="saveLocationPopover">
                 <template #reference>
-                  <button type="button" class="modelPill" :title="scriptModelTitle">
-                    <span class="modelDot" :class="{ remote: scriptModelIsRemote }" />
-                    <span class="modelPillText">脚本 · {{ scriptModelLabel }}</span>
-                    <IconChevronDown :size="12" aria-hidden="true" />
+                  <button class="workspaceChip" type="button" :title="saveDirectory || '选择保存位置'">
+                    <IconFolder :size="15" aria-hidden="true" />
+                    <span>{{ saveDirectory ? saveDirectory.split(/[\\/]/).filter(Boolean).at(-1) || saveDirectory : "保存位置" }}</span>
+                    <IconChevronDown :size="13" aria-hidden="true" />
                   </button>
                 </template>
-                <div class="modelPanel">
-                  <div class="modelPanelHead">
-                    <strong>脚本模型</strong>
-                    <p>只决定分镜规划与镜头脚本，不影响画布里的图片 / 视频模型。</p>
+                <div class="saveLocationPanel">
+                  <strong>保存位置</strong>
+                  <p :title="saveDirectory">{{ saveDirectory || "尚未选择" }}</p>
+                  <button v-for="directory in recentSaveDirectories" :key="directory" type="button" :class="{ active: directory === saveDirectory }" :title="directory" @click="selectSaveDirectory(directory)">
+                    <IconFolder :size="14" /><span>{{ directory }}</span>
+                  </button>
+                  <div class="saveLocationActions">
+                    <button type="button" @click="chooseOtherSaveDirectory">选择其他文件夹…</button>
                   </div>
-                  <div class="modelList" role="radiogroup" aria-label="脚本模型">
-                    <button
-                      v-for="item in scriptChoices"
-                      :key="item.value"
-                      type="button"
-                      role="radio"
-                      :aria-checked="textChoice === item.value"
-                      class="modelOption"
-                      :class="{ active: textChoice === item.value }"
-                      :title="item.full"
-                      @click="pickScriptModel(item.value)">
-                      <span class="optionText">
-                        <span class="optionName">{{ item.label }}</span>
-                        <span class="optionTag">{{ item.tag }}</span>
-                      </span>
-                      <span v-if="textChoice === item.value" class="optionCheck" aria-hidden="true">✓</span>
-                    </button>
-                  </div>
-                  <div v-if="!scriptChoices.length" class="modelEmpty">还没有可用的文本模型，先去「设置」里添加。</div>
-                  <p class="modelPanelFoot">只对这次创建生效，不会改动设置里的默认模型。</p>
                 </div>
               </el-popover>
-              <button class="createButton promptSubmit" type="submit" :disabled="creating">
-                <span>{{ creating ? "正在创建…" : "开始创作" }}</span><span class="keyHint" aria-hidden="true">↵</span>
-              </button>
+              <div class="promptActions">
+                <el-popover
+                  ref="modelPopoverRef"
+                  :teleported="false"
+                  placement="top-start"
+                  :width="304"
+                  :offset="10"
+                  trigger="click"
+                  popper-class="modelPopover">
+                  <template #reference>
+                    <button type="button" class="modelPill" :title="scriptModelTitle">
+                      <span class="modelDot" :class="{ remote: scriptModelIsRemote }" />
+                      <span class="modelPillText">脚本 · {{ scriptModelLabel }}</span>
+                      <IconChevronDown :size="12" aria-hidden="true" />
+                    </button>
+                  </template>
+                  <div class="modelPanel">
+                    <div class="modelPanelHead">
+                      <strong>脚本模型</strong>
+                      <p>只决定分镜规划与镜头脚本，不影响画布里的图片 / 视频模型。</p>
+                    </div>
+                    <div class="modelList" role="radiogroup" aria-label="脚本模型">
+                      <button
+                        v-for="item in scriptChoices"
+                        :key="item.value"
+                        type="button"
+                        role="radio"
+                        :aria-checked="textChoice === item.value"
+                        class="modelOption"
+                        :class="{ active: textChoice === item.value }"
+                        :title="item.full"
+                        @click="pickScriptModel(item.value)">
+                        <span class="optionText">
+                          <span class="optionName">{{ item.label }}</span>
+                          <span class="optionTag">{{ item.tag }}</span>
+                        </span>
+                        <span v-if="textChoice === item.value" class="optionCheck" aria-hidden="true">✓</span>
+                      </button>
+                    </div>
+                    <div v-if="!scriptChoices.length" class="modelEmpty">还没有可用的文本模型，先去「设置」里添加。</div>
+                    <p class="modelPanelFoot">只对这次创建生效，不会改动设置里的默认模型。</p>
+                  </div>
+                </el-popover>
+                <button class="createButton promptSubmit" type="submit" :disabled="creating">
+                  <span>{{ creating ? "正在创建…" : "开始创作" }}</span><span class="keyHint" aria-hidden="true">↵</span>
+                </button>
+              </div>
             </div>
             <p class="promptMeta">
               <span>Enter 开始 · Shift + Enter 换行</span>
@@ -137,7 +143,7 @@
               </span>
               <div class="activeProductionBody">
                 <div><strong>{{ project.name }}</strong><span>{{ productionStatusLabel(project.production!.status) }}</span></div>
-                <p>{{ project.production!.stage }}</p>
+                <p>{{ project.production!.stage }}<template v-if="project.production!.status === 'checking'"> · 最近核验 {{ formatTime(project.production!.updatedAt) }}</template></p>
                 <span class="activeProgress"><i :style="{ width: `${project.production!.progress}%` }" /></span>
                 <small>{{ project.production!.completedShots }}/{{ project.production!.totalShots }} 个镜头 · {{ project.production!.progress }}%</small>
               </div>
@@ -154,10 +160,10 @@
 
         <section class="projectSection">
           <div class="sectionHeading">
-            <div><span class="sectionKicker">WORKSPACE</span><h2>最近项目</h2></div>
+            <div><span class="sectionKicker">RECENT</span><h2>最近项目</h2></div>
             <button class="textButton" @click="section = 'projects'">查看全部 <span>→</span></button>
           </div>
-          <div v-if="loading" class="projectLoading">正在读取工作目录…</div>
+          <div v-if="loading" class="projectLoading">正在读取项目…</div>
           <div v-else-if="projects.length" class="projectGrid">
             <article v-for="(project, index) in projects.slice(0, 5)" :key="project.id" class="projectCard">
       <button class="projectEntry" type="button" :title="project.directory" @click="openProject(project)">
@@ -169,7 +175,8 @@
                 </span>
                 <span class="projectInfo" :class="{ hasProduction: project.production }">
                   <strong>{{ project.name }}</strong>
-                  <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+                  <span>{{ project.canvasCount }} 个画布 · 最近打开 {{ formatTime(project.lastOpenedAt || project.updatedAt) }}</span>
+                  <span class="projectDirectory" :title="project.directory">{{ project.directory }}</span>
                   <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
                   <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
                 </span>
@@ -177,7 +184,7 @@
               <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
               <div class="cardActions">
                 <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
-                <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
+                <button type="button" class="danger" title="从列表移除" aria-label="从列表移除项目" @click.stop="remove(project)">✕</button>
               </div>
             </article>
             <button class="newProjectCard" @click="openCreateDialog">
@@ -195,11 +202,15 @@
       <section v-else-if="section === 'projects'" class="projectsPage">
         <div class="sectionHeading">
           <div>
-            <span class="sectionKicker">WORKSPACE</span>
+            <span class="sectionKicker">PROJECTS</span>
             <h1>项目</h1>
-            <p class="workspacePath" :title="workspace?.root">工作目录：{{ workspace?.root || "未设置" }}</p>
+            <p class="workspacePath">最近打开的项目，可位于不同文件夹。</p>
           </div>
-          <button class="createButton" @click="openCreateDialog"><span>新建项目</span><b>＋</b></button>
+          <div class="sectionActions">
+            <button class="textButton" type="button" @click="openExistingProject">打开已有项目</button>
+            <button class="textButton" type="button" @click="openPicker('batch')">批量导入</button>
+            <button class="createButton" @click="openCreateDialog"><span>新建项目</span><b>＋</b></button>
+          </div>
         </div>
         <div v-if="projects.length" class="projectGrid">
           <article v-for="(project, index) in projects" :key="project.id" class="projectCard">
@@ -212,7 +223,8 @@
               </span>
               <span class="projectInfo" :class="{ hasProduction: project.production }">
                 <strong>{{ project.name }}</strong>
-                <span>{{ project.canvasCount }} 个画布 · 最近编辑 {{ formatTime(project.updatedAt) }}</span>
+                <span>{{ project.canvasCount }} 个画布 · 最近打开 {{ formatTime(project.lastOpenedAt || project.updatedAt) }}</span>
+                <span class="projectDirectory" :title="project.directory">{{ project.directory }}</span>
                 <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
                 <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
               </span>
@@ -220,7 +232,7 @@
             <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
             <div class="cardActions">
               <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
-              <button type="button" class="danger" title="删除项目" aria-label="删除项目" @click.stop="remove(project)">✕</button>
+              <button type="button" class="danger" title="从列表移除" aria-label="从列表移除项目" @click.stop="remove(project)">✕</button>
             </div>
           </article>
           <button class="newProjectCard" @click="openCreateDialog">
@@ -229,7 +241,7 @@
         </div>
         <div v-else class="emptyProjects">
           <span class="emptyOrbit">＋</span><strong>这里还没有项目</strong>
-          <p>项目会创建在工作目录下的独立文件夹里。</p>
+          <p>新项目会保存在当前保存位置。</p>
           <button class="createButton" @click="openCreateDialog"><span>新建项目</span><b>↗</b></button>
         </div>
       </section>
@@ -242,22 +254,22 @@
     <workspacePicker
       ref="pickerRef"
       v-model="pickerVisible"
-      :initial-path="workspace?.root"
+      :initial-path="saveDirectory || workspace?.root"
       :title="pickerTitle"
       @select="onPickerSelect" />
     <newProjectDialog
       v-model="createVisible"
-      :workspace-root="workspace?.root || ''"
+      :save-directory="saveDirectory || workspace?.root || ''"
       :initial-name="createNameHint"
-      @created="onProjectCreated"
-      @open-existing="openExistingProject" />
+      @change-location="chooseOtherSaveDirectory"
+      @created="onProjectCreated" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconChevronDown, IconDevices, IconDots, IconFolder, IconFolderOpen, IconPlus, IconSettings } from "@tabler/icons-vue";
+import { IconChevronDown, IconDevices, IconDots, IconFolder, IconSettings } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
@@ -268,6 +280,7 @@ import {
   formatTime,
   getWorkspace,
   listProjects,
+  importProjectsFromDirectory,
   openProjectDirectory,
   renameProject,
   setWorkspace,
@@ -280,7 +293,7 @@ import {
 } from "../workspace/workspaceApi";
 
 const emit = defineEmits<{
-  create: [payload: { name: string; prompt: string; textMode: "model" | "rules"; textModelId: string }];
+  create: [payload: { name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
   "open-settings": [category: "text" | "image" | "media"];
@@ -290,11 +303,14 @@ const section = ref<"studio" | "projects" | "assets">("studio");
 const projects = ref<Project[]>([]);
 const assetCount = ref(0);
 const workspace = ref<WorkspaceInfo>();
+const saveDirectory = ref("");
 const prompt = ref("");
 const textChoice = ref("");
 const textModels = ref<ModelRecord[]>([]);
 const promptEl = ref<HTMLTextAreaElement>();
 const modelPopoverRef = ref<{ hide: () => void }>();
+const savePopoverRef = ref<{ hide: () => void }>();
+const recentSaveDirectories = ref<string[]>([]);
 function modelLabel(model: ModelRecord) { return (model.location === "local" ? "本地" : "云端") + " · " + model.providerName + " · " + model.displayName; }
 const scriptChoices = computed(() => [
   { value: "rules", label: "本地规则", tag: "不调用模型", full: "本地规则（不调用模型）" },
@@ -331,15 +347,15 @@ const loading = ref(true);
 const creating = ref(false);
 const errorMessage = ref("");
 const pickerVisible = ref(false);
-const pickerMode = ref<"workspace" | "project">("workspace");
+const pickerMode = ref<"workspace" | "project" | "batch">("workspace");
 const createVisible = ref(false);
 const createNameHint = ref("");
 const pickerRef = ref<InstanceType<typeof workspacePicker>>();
 const moreMenuRef = ref<HTMLElement>();
 const moreOpen = ref(false);
-const pickerTitle = computed(() => (pickerMode.value === "project" ? "打开已有项目" : "选择工作目录"));
+const pickerTitle = computed(() => pickerMode.value === "project" ? "打开已有项目" : pickerMode.value === "batch" ? "扫描并导入项目" : "选择保存位置");
 const sectionLabel = computed(() => ({ studio: "创作台", projects: "项目", assets: "素材库" })[section.value]);
-const activeProductions = computed(() => projects.value.filter((project) => project.production && !["done"].includes(project.production.status)));
+const activeProductions = computed(() => projects.value.filter((project) => project.production && ["queued", "generating", "checking", "merging", "stopping"].includes(project.production.status)));
 const refreshTimer = ref<ReturnType<typeof setInterval>>();
 const productionBusy = ref<Record<string, boolean>>({});
 let loadVersion = 0;
@@ -358,11 +374,11 @@ function closeMoreMenuOnOutside(event: PointerEvent) {
 }
 
 function productionStatusLabel(status: ProductionSummary["status"]) {
-  return status === "stopping" ? "正在停止" : status === "merging" ? "正在合并成片" : status === "done" ? "制作完成" : status === "failed" ? "制作失败" : status === "paused" ? "制作已停止" : "后台制作中";
+  return status === "checking" ? "状态待确认" : status === "stopping" ? "正在停止" : status === "merging" ? "正在合并成片" : status === "done" ? "制作完成" : status === "failed" ? "制作失败" : status === "paused" ? "制作已暂停" : status === "queued" ? "等待制作" : "后台制作中";
 }
 
 function canStop(project: Project) {
-  return !!project.production && (["queued", "generating", "merging", "stopping"].includes(project.production.status) || (project.production.status === "failed" && project.production.currentShot !== undefined));
+  return !!project.production && (["queued", "generating", "checking", "merging", "stopping"].includes(project.production.status) || (project.production.status === "failed" && project.production.currentShot !== undefined));
 }
 
 async function stopProduction(project: Project) {
@@ -410,10 +426,15 @@ async function load(background = false) {
     const [workspaceInfo, projectList] = await Promise.all([getWorkspace(), listProjects()]);
     if (version !== loadVersion) return;
     workspace.value = workspaceInfo;
+    if (!saveDirectory.value) saveDirectory.value = workspaceInfo.root;
+    if (!recentSaveDirectories.value.length) {
+      try { recentSaveDirectories.value = JSON.parse(localStorage.getItem("h3-recent-save-directories-v1") || "[]"); } catch { recentSaveDirectories.value = []; }
+      rememberSaveDirectory(workspaceInfo.root);
+    }
     projects.value = projectList.map((project) => productionBusy.value[project.id] ? projects.value.find((item) => item.id === project.id) ?? project : project);
     errorMessage.value = "";
   } catch (error) {
-    if (version === loadVersion) errorMessage.value = error instanceof Error ? error.message : "读取工作目录失败";
+    if (version === loadVersion) errorMessage.value = error instanceof Error ? error.message : "读取项目列表失败";
   } finally {
     if (!background) loading.value = false;
   }
@@ -437,7 +458,7 @@ function countFiles(items: { type: string; children?: unknown[] }[]): number {
   );
 }
 
-function openPicker(mode: "workspace" | "project" = "workspace") {
+function openPicker(mode: "workspace" | "project" | "batch" = "workspace") {
   pickerMode.value = mode;
   (pickerRef.value as unknown as { open?: () => void } | undefined)?.open?.();
 }
@@ -448,9 +469,31 @@ function openExistingProject() {
 }
 
 async function onPickerSelect(path: string) {
+  if (pickerMode.value === "batch") {
+    try {
+      const preview = await importProjectsFromDirectory(path);
+      if (!preview.candidates?.length) { ElMessage.info("没有发现新的项目"); return; }
+      const names = preview.candidates.slice(0, 5).map((item) => `• ${item.name}\n  ${item.directory}`).join("\n");
+      const extra = preview.candidates.length > 5 ? `\n等 ${preview.candidates.length} 个项目` : "";
+      const confirmed = await ElMessageBox.confirm(`将在此目录下导入以下项目：\n${names}${extra}\n\n只加入项目列表，不移动或删除文件。`, "确认批量导入", { confirmButtonText: "导入项目", cancelButtonText: "取消", type: "info" }).then(() => true, () => false);
+      if (!confirmed) return;
+      const result = await importProjectsFromDirectory(path, true, preview.candidates);
+      ElMessage.success(result.importedProjects ? `已导入 ${result.importedProjects} 个项目${result.skippedProjects ? `，${result.skippedProjects} 个项目已变化并跳过` : ""}` : "没有发现新的项目");
+      await load();
+    } catch (error) { ElMessage.error(error instanceof Error ? error.message : "批量导入失败"); }
+    return;
+  }
   if (pickerMode.value === "project") {
     try {
-      const project = await openProjectDirectory(path);
+      let project: ProjectDetail;
+      try { project = await openProjectDirectory(path); }
+      catch (error) {
+        const status = (error as Error & { status?: number }).status;
+        if (status !== 409) throw error;
+        const confirm = await ElMessageBox.confirm(`“${path}”不是 H3 项目。确认后会在此文件夹中写入项目配置和画布文件。`, "初始化此文件夹？", { confirmButtonText: "初始化并打开", cancelButtonText: "取消", type: "warning" }).then(() => true, () => false);
+        if (!confirm) return;
+        project = await openProjectDirectory(path, true);
+      }
       ElMessage.success(`已打开项目「${project.name}」`);
       emit("open", project);
     } catch (error) {
@@ -458,17 +501,30 @@ async function onPickerSelect(path: string) {
     }
     return;
   }
-  await changeWorkspace(path);
+  await selectSaveDirectory(path);
 }
 
-async function changeWorkspace(root: string) {
+function rememberSaveDirectory(directory: string) {
+  if (!directory) return;
+  recentSaveDirectories.value = [directory, ...recentSaveDirectories.value.filter((item) => item !== directory)].slice(0, 5);
+  localStorage.setItem("h3-recent-save-directories-v1", JSON.stringify(recentSaveDirectories.value));
+}
+
+async function selectSaveDirectory(directory: string) {
   try {
-    await setWorkspace(root);
-    ElMessage.success("工作目录已切换");
-    await load();
+    const result = await setWorkspace(directory);
+    workspace.value = { ...result, exists: true };
+    saveDirectory.value = result.root;
+    rememberSaveDirectory(result.root);
+    savePopoverRef.value?.hide();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "切换工作目录失败");
+    ElMessage.error(error instanceof Error ? error.message : "更新保存位置失败");
   }
+}
+
+function chooseOtherSaveDirectory() {
+  savePopoverRef.value?.hide();
+  openPicker("workspace");
 }
 
 function openCreateDialog() {
@@ -487,7 +543,7 @@ async function startCreating() {
   creating.value = true;
   try {
     if (!textChoice.value) { ElMessage.warning("请先选择文本模型或本地规则"); return; }
-    emit("create", { name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value });
+    emit("create", { name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value, saveDirectory: saveDirectory.value || workspace.value?.root || "" });
     prompt.value = "";
   } finally {
     creating.value = false;
@@ -518,17 +574,17 @@ async function rename(project: Project) {
 async function remove(project: Project) {
   try {
     await ElMessageBox.confirm(
-      `将删除项目「${project.name}」及其文件夹中的画布文件，此操作无法撤销。`,
-      "删除项目",
-      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" },
+      `将只从项目列表移除「${project.name}」。文件夹和其中的文件都会保留：\n${project.directory}`,
+      "从列表移除项目",
+      { confirmButtonText: "移除", cancelButtonText: "取消", type: "warning" },
     );
   } catch {
     return;
   }
   try {
-    await deleteProject(project.id, true);
+    await deleteProject(project.id);
     projects.value = projects.value.filter((item) => item.id !== project.id);
-    ElMessage.success("项目已删除");
+    ElMessage.success("项目已从列表移除，文件仍保留在磁盘");
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "删除项目失败");
   }
@@ -595,13 +651,18 @@ onBeforeUnmount(() => {
 .homeMain { display: flex; min-width: 0; flex-direction: column; overflow: auto; background: radial-gradient(ellipse at 63% 10%, #242b2540 0, transparent 43%), #181b19; }
 .homeTopbar { position: sticky; top: 0; z-index: 2; display: flex; min-height: 58px; flex: 0 0 58px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 34px; border-bottom: 1px solid #2b302c; background: #181b19cc; backdrop-filter: blur(10px); color: #98a29b; font-size: 12px; }
 .topbarActions { display: flex; align-items: center; gap: 10px; }
-.workspaceChip { display: flex; max-width: 260px; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid #343a35; border-radius: 7px; background: #1d211e; color: #b3bcb4; font-size: 11px; cursor: pointer; }
+.workspaceChip { display: flex; max-width: 260px; min-width: 0; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid #343a35; border-radius: 999px; background: #252b24; color: #b3bcb4; font-size: 11px; cursor: pointer; }
 .workspaceChip:hover { border-color: #56634f; color: var(--accent); }
 .workspaceChip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.openProjectButton { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid #343a35; border-radius: 7px; background: #1d211e; color: #b3bcb4; font-size: 11px; cursor: pointer; }
-.openProjectButton:hover { border-color: #56634f; color: var(--accent); }
-.newProjectButton { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--accent); color: #182015; font-size: 11px; font-weight: 600; cursor: pointer; }
-.newProjectButton:hover { filter: brightness(1.05); }
+.saveLocationPanel { display: grid; gap: 8px; padding: 4px; }
+.saveLocationPanel strong { color: #e9efe7; font-size: 12px; }
+.saveLocationPanel p { overflow: hidden; margin: 0; color: #7f8a80; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.saveLocationPanel > button { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; color: #b9c3b9; font-size: 11px; text-align: left; cursor: pointer; }
+.saveLocationPanel > button:hover, .saveLocationPanel > button.active { background: #b8ff4512; color: #e6f2dc; }
+.saveLocationPanel > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saveLocationActions { display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid #2c332c; }
+.saveLocationActions button { padding: 0; border: 0; background: transparent; color: #a9d77b; font-size: 10.5px; cursor: pointer; }
+.saveLocationActions button:hover { color: #dff4d1; }
 .localBadge { display: flex; align-items: center; gap: 8px; color: #7f8982; font-size: 11px; }
 .localBadge i { width: 7px; height: 7px; border-radius: 50%; background: #8dd85a; box-shadow: 0 0 10px #8dd85a55; }
 
@@ -617,6 +678,7 @@ onBeforeUnmount(() => {
 .promptComposer textarea { width: 100%; min-height: 96px; padding: 0; border: 0; outline: none; background: transparent; color: #eef2ee; font: inherit; font-size: 15px; line-height: 1.7; resize: none; }
 .promptComposer textarea::placeholder { color: #8b958d; }
 .promptFooter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.promptActions { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .promptMeta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 2px 0; color: #79837b; font-size: 10.5px; }
 .createButton.promptSubmit { height: 42px; padding: 0 8px 0 18px; border-radius: 10px; gap: 10px; }
 .keyHint { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 7px; background: #0000001c; color: #22300f; font-size: 12px; font-weight: 500; }
@@ -639,7 +701,7 @@ onBeforeUnmount(() => {
 .optionCheck { flex: 0 0 auto; color: var(--accent); font-size: 12px; }
 .modelEmpty { padding: 6px 2px; color: #8b958d; font-size: 11px; }
 .modelPanelFoot { margin: 0; padding-top: 9px; border-top: 1px solid #2c332c; color: #6f7972; font-size: 10px; }
-@media (max-width: 680px) { .promptFooter { flex-wrap: wrap; } .promptMeta { flex-direction: column; align-items: flex-start; gap: 6px; } }
+@media (max-width: 680px) { .promptFooter { flex-wrap: wrap; } .promptActions { flex: 1; justify-content: flex-end; } .promptMeta { flex-direction: column; align-items: flex-start; gap: 6px; } }
 .createButton { display: inline-flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--accent); color: #182015; font-size: 13px; font-weight: 600; cursor: pointer; }
 .createButton b { font-size: 14px; }
 .createButton:disabled { opacity: 0.6; cursor: wait; }
@@ -652,6 +714,7 @@ onBeforeUnmount(() => {
 .workspacePath { overflow: hidden; max-width: 60vw; text-overflow: ellipsis; white-space: nowrap; }
 .textButton { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: #9aa59c; font-size: 12px; cursor: pointer; }
 .textButton:hover { color: var(--accent); }
+.sectionActions { display: flex; align-items: center; gap: 14px; }
 
 .projectGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .projectCard { position: relative; display: flex; overflow: hidden; border: 1px solid #2e342f; border-radius: 12px; background: #1d211e; transition: border-color 0.18s, transform 0.18s; }
@@ -671,6 +734,7 @@ onBeforeUnmount(() => {
 .projectInfo.hasProduction { padding-bottom: 36px; }
 .projectInfo strong { overflow: hidden; color: #e9eee8; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .projectInfo span { color: #78827b; font-size: 10px; }
+.projectInfo .projectDirectory { overflow: hidden; color: #657168; text-overflow: ellipsis; white-space: nowrap; }
 .productionMeta { color: var(--accent) !important; }
 .productionBar { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 4px; background: #343d35; }
 .productionBar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }

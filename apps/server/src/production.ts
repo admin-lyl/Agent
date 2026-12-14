@@ -65,7 +65,7 @@ export type ProductionState = {
   projectId: string;
   canvasId: string;
   title: string;
-  status: "queued" | "generating" | "stopping" | "paused" | "merging" | "done" | "failed";
+  status: "queued" | "generating" | "checking" | "stopping" | "paused" | "merging" | "done" | "failed";
   progress: number;
   stage: string;
   shots: ProductionShot[];
@@ -317,7 +317,7 @@ export function createProductionManager(options: {
       if (node.type === "videoGeneration" && typeof data.shotId === "string") {
         const shot = state.shots.find((item) => item.id === data.shotId);
         if (!shot) continue;
-        data.productionManaged = ["queued", "generating", "merging", "stopping"].includes(state.status);
+        data.productionManaged = ["queued", "generating", "checking", "merging", "stopping"].includes(state.status);
         data.productionUpdatedAt = state.updatedAt;
         data.status = shot.status === "pending" ? "idle" : shot.status;
         data.promptId = shot.promptId;
@@ -606,14 +606,23 @@ export function createProductionManager(options: {
     shot.modelId = job.modelId;
     shot.promptId = job.remoteJobId;
     shot.status = "running";
-    if (state.status !== "paused") state.status = "generating";
-    state.stage = `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
+    if (state.status !== "paused") state.status = job.status === "checking" ? "checking" : "generating";
+    state.stage = job.status === "checking" ? `镜头 ${shot.number}/${state.shots.length} 状态待确认：${job.error || "正在查询生成服务"}` : `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
     save(project, state);
     while (!new Set(["succeeded", "failed", "cancelled", "detached", "submission_unknown"]).has(job.status)) {
       assertNotStopping(state, runtime.controller.signal);
       await sleep(2_000, runtime.controller.signal);
       job = await options.media.refresh(job.jobId);
       shot.promptId = job.remoteJobId;
+      if (state.status !== "paused" && job.status === "checking") {
+        state.status = "checking";
+        state.stage = `镜头 ${shot.number}/${state.shots.length} 状态待确认：${job.error || "正在查询生成服务"}`;
+        save(project, state);
+      } else if (state.status === "checking" && job.status !== "checking") {
+        state.status = "generating";
+        state.stage = `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
+        save(project, state);
+      }
       if (job.error && shot.error !== job.error) { shot.error = job.error; save(project, state); }
     }
     if (job.status !== "succeeded" || !job.assets[0]?.url) throw new Error(job.error || `镜头 ${shot.number} 生成失败`);
@@ -677,10 +686,12 @@ export function createProductionManager(options: {
         reportedLongWait = true;
       }
       if (job.status === "checking" || job.status === "unknown") {
+        state.status = "checking";
         shot.error = job.error || (job.status === "unknown" ? "暂未在队列或历史记录中找到任务，正在继续查询；不会重复提交" : "暂时无法确认 H3 任务状态，正在重试");
         const stage = `镜头 ${shot.number}/${state.shots.length} 状态暂时无法确认，正在重试`;
         if (state.stage !== stage) { state.stage = stage; save(project, state); }
       } else if (shot.error) {
+        state.status = "generating";
         shot.error = undefined;
         state.stage = `正在生成镜头 ${shot.number}/${state.shots.length} · ${shot.title}`;
         save(project, state);
@@ -909,7 +920,7 @@ export function createProductionManager(options: {
 
   function remix(project: ProjectRef, canvas: CanvasRef) {
     const existing = read(project);
-    if (existing && ["queued", "generating", "merging", "stopping"].includes(existing.status)) {
+    if (existing && ["queued", "generating", "checking", "merging", "stopping"].includes(existing.status)) {
       throw Object.assign(new Error("当前制作任务尚未结束，暂时不能重新合并"), { status: 409 });
     }
     const state = create(project, canvas);
@@ -922,7 +933,7 @@ export function createProductionManager(options: {
 
   function regenerateShot(project: ProjectRef, canvas: CanvasRef, shotId: string) {
     const existing = read(project);
-    if (existing && ["queued", "generating", "merging", "stopping"].includes(existing.status)) {
+    if (existing && ["queued", "generating", "checking", "merging", "stopping"].includes(existing.status)) {
       throw Object.assign(new Error("当前制作任务尚未结束，暂时不能生成新版本"), { status: 409 });
     }
     const state = create(project, canvas, shotId);
