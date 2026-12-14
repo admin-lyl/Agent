@@ -3,7 +3,7 @@
     <header class="canvasTopbar">
       <button class="backButton" type="button" @click="emit('back')">
         <IconArrowLeft :size="16" />
-        <span>创作台</span>
+        <span>{{ backLabel }}</span>
       </button>
       <img class="brandMark" src="/brand.png" alt="H3 Video" />
       <span class="projectName" :title="projectName">{{ projectName }}</span>
@@ -229,7 +229,7 @@ import type { StoryboardPlan } from "../storyboard/storyboardApi";
 import { applyShotProposal, type AssistantProposal, type AssistantShot } from "./shotEditing";
 import { productionIsWorking, syncProductionNodes } from "./productionSync";
 
-const props = defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan }>();
+const props = withDefaults(defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan; backLabel?: string }>(), { backLabel: "创作台" });
 const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas] }>();
 
 const flowId = `h3-canvas-${props.canvasId}`;

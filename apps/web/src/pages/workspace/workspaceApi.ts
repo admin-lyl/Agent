@@ -44,6 +44,7 @@ export type Project = {
   exists: boolean;
   canvasCount: number;
   production?: ProductionSummary;
+  media?: { kind: "image" | "video"; isFinal?: boolean; url: string; posterUrl?: string; canvasId: string; duration?: number; ratio?: string };
 };
 
 export type ProductionStatus = "queued" | "generating" | "checking" | "stopping" | "paused" | "merging" | "done" | "failed";
@@ -56,6 +57,9 @@ export type ProductionSummary = {
   completedShots: number;
   totalShots: number;
   outputUrl?: string;
+  posterUrl?: string;
+  duration?: number;
+  ratio?: string;
   updatedAt: number;
   error?: string;
 };

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type { Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/serverApp";
@@ -82,5 +82,40 @@ describe("production tail-frame API", () => {
     const response = await fetch(`${baseUrl}/api/projects/project-1/production/shots/${shotId}/tail-frame`);
     expect(response.status).toBe(404);
     expect(response.headers.get("content-type")).not.toContain("image/png");
+  });
+
+  test("uses generated canvas media as a project-card cover when no final film exists", async () => {
+    const imageProject = join(dataDirectory, "image-project");
+    const canvasFile = join(imageProject, "canvas.json");
+    mkdirSync(imageProject, { recursive: true });
+    writeFileSync(canvasFile, JSON.stringify({ nodes: [{ type: "imageGeneration", data: { url: "/api/projects/image-project/assets?path=cover.png" } }] }), "utf8");
+    database!.query("INSERT INTO projects (id, name, directory, createdAt, updatedAt, source, lastOpenedAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run("image-project", "图片项目", imageProject, 2, 2, "created", 2);
+    database!.query("INSERT INTO canvases (id, projectId, name, file, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("image-canvas", "image-project", "画布", canvasFile, 2, 2);
+    const response = await fetch(baseUrl + "/api/projects");
+    const payload = await response.json() as { data: Array<{ id: string; media?: { kind: string; url: string; canvasId: string } }> };
+    expect(payload.data.find(item => item.id === "image-project")?.media).toEqual({
+      kind: "image", url: "/api/projects/image-project/assets?path=cover.png", canvasId: "image-canvas",
+    });
+  });
+
+  test("returns a playable film only while its output exists and reuses a cached original-size poster", async () => {
+    const output = join(projectDirectory, "production", "final.mp4");
+    writeFileSync(output, new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]));
+    writeFileSync(join(projectDirectory, "production", "poster.png"), png);
+    writeFileSync(join(projectDirectory, "production", "media.json"), JSON.stringify({ sourceMtime: statSync(output).mtimeMs, width: 576, height: 1024, duration: 12.4 }));
+    writeFileSync(join(projectDirectory, "production.json"), JSON.stringify({
+      canvasId: "film-canvas", status: "done", shots: [], merge: { status: "done", output: "/api/projects/project-1/production/output" },
+    }));
+    const list = await fetch(baseUrl + "/api/projects").then(response => response.json()) as { data: Array<{ media?: Record<string, unknown> }> };
+    expect(list.data[0]?.media).toMatchObject({ kind: "video", isFinal: true, canvasId: "film-canvas", ratio: "9:16", duration: 12.4 });
+    const poster = await fetch(baseUrl + "/api/projects/project-1/production/poster");
+    expect(poster.status).toBe(200);
+    expect(new Uint8Array(await poster.arrayBuffer())).toEqual(png);
+    rmSync(output);
+    const missing = await fetch(baseUrl + "/api/projects").then(response => response.json()) as { data: Array<{ media?: unknown }> };
+    expect(missing.data[0]?.media).toBeUndefined();
+    expect((await fetch(baseUrl + "/api/projects/project-1/production/poster")).status).toBe(404);
   });
 });

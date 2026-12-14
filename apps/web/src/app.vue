@@ -1,13 +1,16 @@
 <template>
   <div class="appShell">
     <homePage
-      v-if="page === 'home'"
+      v-show="page === 'home'"
+      :active="page === 'home'"
       @create="createFromPrompt"
       @open="openProject"
       @open-production="openProduction"
+      @open-player="openPlayer"
       @open-settings="openSettings" />
+    <productionPlayer v-if="page === 'player' && playerProject" :project="playerProject" :initial-time="playerTime" @back="leavePlayer" @open-canvas="openPlayerCanvas" @change="changePlayer" />
     <storyboardPage
-      v-else-if="page === 'storyboard'"
+      v-if="page === 'storyboard'"
       :prompt="draftPrompt"
       :text-mode="draftTextMode"
       :text-model-id="draftTextModelId"
@@ -23,7 +26,8 @@
       :project-name="project.name"
       :initial-prompt="initialPrompt"
       :initial-storyboard="initialStoryboard"
-      @back="goHome"
+      :back-label="returnToPlayer ? '返回成片' : '创作台'"
+      @back="backFromCanvas"
       @open-canvas="openCanvas"
       @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
     <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" />
@@ -31,12 +35,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { h, onMounted, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import homePage from "./pages/home/index.vue";
 import storyboardPage from "./pages/storyboard/index.vue";
 import type { StoryboardPlan } from "./pages/storyboard/storyboardApi";
 import canvasPage from "./pages/canvas/index.vue";
+import productionPlayer from "./pages/player/index.vue";
 import settingsDialog from "./pages/settings/settingsDialog.vue";
 import {
   createProjectCanvas,
@@ -48,7 +53,10 @@ import {
   type ProjectDetail,
 } from "./pages/workspace/workspaceApi";
 
-const page = ref<"home" | "storyboard" | "canvas">("home");
+const page = ref<"home" | "storyboard" | "canvas" | "player">("home");
+const playerProject = ref<Project | null>(null);
+const playerTime = ref(0);
+const returnToPlayer = ref(false);
 const project = ref<Pick<Project, "id" | "name"> | null>(null);
 const canvas = ref<ProjectCanvas | null>(null);
 const initialPrompt = ref("");
@@ -72,6 +80,8 @@ function syncUrl(projectId?: string, canvasId?: string) {
   else url.searchParams.delete("project");
   if (canvasId) url.searchParams.set("canvas", canvasId);
   else url.searchParams.delete("canvas");
+  if (page.value === "player") url.searchParams.set("view", "player");
+  else url.searchParams.delete("view");
   window.history.replaceState(null, "", url);
 }
 
@@ -86,6 +96,19 @@ function createFromPrompt(payload: { name: string; prompt: string; textMode?: "m
 
 async function resolveProjectCanvas(detail: ProjectDetail, requestedId?: string): Promise<ProjectCanvas> {
   const requested = requestedId ? detail.canvases.find((item) => item.id === requestedId) : undefined;
+  if (requestedId && !requested) {
+    if (!detail.canvases.length) throw new Error("作品的来源画布已不存在，项目中没有其他可用画布");
+    let selectedId = detail.canvases[0]!.id;
+    await ElMessageBox({
+      title: "选择制作画布",
+      message: h("div", [
+        h("p", "作品的来源画布已不存在，请选择要打开的画布。"),
+        h("select", { style: { width: "100%", padding: "9px", background: "#252a25", color: "#fff", border: "1px solid #596052", borderRadius: "6px" }, onChange: (event: Event) => { selectedId = (event.target as HTMLSelectElement).value; } }, detail.canvases.map(item => h("option", { value: item.id }, item.name))),
+      ]),
+      showCancelButton: true, confirmButtonText: "打开画布", cancelButtonText: "取消",
+    });
+    return detail.canvases.find(item => item.id === selectedId)!;
+  }
   const productionCanvas = detail.production
     ? detail.canvases.find((item) => item.id === detail.production?.canvasId)
     : undefined;
@@ -137,9 +160,41 @@ async function openProduction(target: Pick<Project, "id" | "name">, canvasId: st
     page.value = "canvas";
     syncUrl(detail.id, found.id);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "无法打开制作过程");
+    if (error !== "cancel" && error !== "close") ElMessage.error(error instanceof Error ? error.message : "无法打开制作过程");
   }
 }
+
+async function openPlayer(target: Project) {
+  try {
+    const detail = await openProjectById(target.id);
+    if (!detail.media?.isFinal) throw new Error("成片文件不可用，请进入制作画布检查");
+    playerProject.value = detail;
+    playerTime.value = 0;
+    returnToPlayer.value = false;
+    page.value = "player";
+    syncUrl(detail.id);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "无法打开成片"); }
+}
+
+function changePlayer(target: Project) {
+  playerProject.value = target;
+  playerTime.value = 0;
+  syncUrl(target.id);
+}
+
+async function openPlayerCanvas(target: Project, canvasId: string, time: number) {
+  playerProject.value = target;
+  playerTime.value = time;
+  returnToPlayer.value = true;
+  await openProduction(target, canvasId);
+}
+
+function backFromCanvas() {
+  if (returnToPlayer.value && playerProject.value) { page.value = "player"; syncUrl(playerProject.value.id); }
+  else goHome();
+}
+
+function leavePlayer() { returnToPlayer.value = false; goHome(); }
 
 async function openProject(target: Pick<Project, "id" | "name">) {
   try {
@@ -171,6 +226,7 @@ function goHome() {
     draftSaveDirectory.value = "";
   }
   page.value = "home";
+  returnToPlayer.value = false;
   project.value = null;
   canvas.value = null;
   initialPrompt.value = "";
@@ -194,6 +250,12 @@ onMounted(async () => {
   }
   try {
     const detail = await openProjectById(projectId);
+    if (params.get("view") === "player" && detail.media?.isFinal) {
+      playerProject.value = detail;
+      page.value = "player";
+      syncUrl(detail.id);
+      return;
+    }
     project.value = { id: detail.id, name: detail.name };
     const found = await resolveProjectCanvas(detail, canvasId || undefined);
     canvas.value = found;

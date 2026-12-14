@@ -526,8 +526,26 @@ export function createApp(database: Database, options: { dataDirectory: string }
       exists: directoryExists(project.directory),
       canvasCount: canvases.length,
       production: production.summary(project),
+      media: projectMedia(project, canvases),
       canvases: canvases.map((canvas) => ({ id: canvas.id, name: canvas.name, updatedAt: canvas.updatedAt })),
     };
+  }
+
+  function projectMedia(project: ProjectRow, canvases: CanvasRow[]) {
+    const overview = production.summary(project);
+    if (overview?.outputUrl) return { kind: "video", isFinal: true, url: overview.outputUrl, posterUrl: overview.posterUrl, canvasId: overview.canvasId, duration: overview.duration, ratio: overview.ratio };
+    if (overview?.posterUrl) return { kind: "image", url: overview.posterUrl, canvasId: overview.canvasId };
+    for (const canvas of [...canvases].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      try {
+        const document = JSON.parse(readFileSync(canvas.file, "utf8"));
+        const nodes = Array.isArray(document.nodes) ? document.nodes : [];
+        const video = [...nodes].reverse().find((node: { type: string; data?: { url?: string; tailFrameUrl?: string; params?: { duration?: number; ratio?: string } } }) => node.type === "videoGeneration" && typeof node.data?.url === "string" && node.data.url);
+        if (video) return { kind: "video", isFinal: false, url: video.data.url, posterUrl: video.data.tailFrameUrl, canvasId: canvas.id, duration: Number(video.data.params?.duration) || undefined, ratio: video.data.params?.ratio };
+        const image = [...nodes].reverse().find((node: { type: string; data?: { url?: string; tailFrameCandidateUrl?: string } }) => ["imageGeneration", "image"].includes(node.type) && typeof node.data?.url === "string" && node.data.url);
+        if (image) return { kind: "image", url: image.data.url, canvasId: canvas.id };
+      } catch { /* Missing canvases must not prevent the rest of the project list from loading. */ }
+    }
+    return undefined;
   }
 
   function findProjectAt(directory: string) {
@@ -713,6 +731,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
           exists: directoryExists(project.directory),
           canvasCount: canvases.length,
           production: production.summary(project),
+          media: projectMedia(project, canvases),
         };
       }),
       message: "成功",
@@ -889,6 +908,15 @@ export function createApp(database: Database, options: { dataDirectory: string }
     if (!project || !existsSync(production.outputFile(project))) return res.status(404).json({ message: "成片尚未生成" });
     if (req.query.download === "true") res.attachment(`${project.name}.mp4`);
     res.sendFile(resolve(production.outputFile(project)));
+  });
+
+  app.get("/api/projects/:id/production/poster", async (req, res, next) => {
+    try {
+      const project = requireProject(req.params.id);
+      if (!project || !await production.ensurePoster(project)) return res.status(404).json({ message: "成片封面尚未生成" });
+      res.set({ "Cache-Control": "private, max-age=0, must-revalidate", "X-Content-Type-Options": "nosniff" });
+      res.type("png").sendFile(resolve(production.posterFile(project)));
+    } catch (error) { next(error); }
   });
 
   app.get("/api/projects/:id/production/shots/:shotId/tail-frame", (req, res) => {

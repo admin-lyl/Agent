@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -96,6 +96,31 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolveDe
 });
 const productionFile = (project: ProjectRef) => join(project.directory, "production.json");
 const finalOutputFile = (project: ProjectRef) => join(project.directory, "production", "final.mp4");
+const productionPosterFile = (project: ProjectRef) => join(project.directory, "production", "poster.png");
+type OutputMetadata = { sourceMtime: number; width: number; height: number; duration: number };
+const outputMetadataFile = (project: ProjectRef) => join(project.directory, "production", "media.json");
+
+function greatestCommonDivisor(left: number, right: number): number {
+  return right ? greatestCommonDivisor(right, left % right) : left;
+}
+
+async function probeOutput(source: string): Promise<Omit<OutputMetadata, "sourceMtime">> {
+  const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+  const command = useWsl ? "wsl.exe" : process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? join(dirname(process.env.FFMPEG_PATH), process.platform === "win32" ? "ffprobe.exe" : "ffprobe") : "ffprobe");
+  const probeArgs = ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", useWsl ? wslPath(source) : source];
+  const args = useWsl ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--", "ffprobe", ...probeArgs] : probeArgs;
+  const raw = await new Promise<string>((resolveProbe, rejectProbe) => {
+    const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
+    let output = "";
+    child.stdout.on("data", chunk => { output += String(chunk); });
+    child.once("error", rejectProbe);
+    child.once("close", code => code === 0 ? resolveProbe(output) : rejectProbe(new Error("读取成片信息失败")));
+  });
+  const data = JSON.parse(raw);
+  const width = Number(data.streams?.[0]?.width), height = Number(data.streams?.[0]?.height), duration = Number(data.format?.duration);
+  if (!(width > 0 && height > 0 && duration > 0)) throw new Error("成片信息不完整");
+  return { width, height, duration };
+}
 function tailFrameFile(project: ProjectRef, shotId: string) {
   const safeId = /^[a-zA-Z0-9_-]{1,128}$/.test(shotId)
     ? shotId
@@ -289,6 +314,7 @@ export function createProductionManager(options: {
   const runtimes = new Map<string, Runtime>();
   const stopping = new Map<string, Promise<void>>();
   const live = new Map<string, ProductionState>();
+  const posterTasks = new Map<string, Promise<boolean>>();
   let queue = Promise.resolve();
 
   function read(project: ProjectRef) {
@@ -386,6 +412,12 @@ export function createProductionManager(options: {
   function summary(project: ProjectRef) {
     const state = read(project);
     if (!state) return undefined;
+    const firstShot = state.shots[0];
+    const poster = state.shots.find((shot) => shot.tailFrameUrl)?.tailFrameUrl;
+    const outputAvailable = !!state.merge?.output && existsSync(finalOutputFile(project));
+    const outputMtime = outputAvailable ? statSync(finalOutputFile(project)).mtimeMs : undefined;
+    const cached = outputAvailable ? safeReadJson<OutputMetadata>(outputMetadataFile(project)) : null;
+    const metadata = cached?.sourceMtime === outputMtime ? cached : null;
     return {
       status: state.status,
       progress: state.progress,
@@ -394,7 +426,12 @@ export function createProductionManager(options: {
       currentShot: state.shots.find((shot) => shot.status === "running")?.number,
       completedShots: state.shots.filter((shot) => shot.status === "done").length,
       totalShots: state.shots.length,
-      outputUrl: state.merge.output,
+      outputUrl: outputAvailable ? state.merge.output + "?v=" + outputMtime : undefined,
+      posterUrl: outputAvailable ? "/api/projects/" + encodeURIComponent(project.id) + "/production/poster?v=" + outputMtime : poster,
+      ratio: metadata ? metadata.width / greatestCommonDivisor(metadata.width, metadata.height) + ":" + metadata.height / greatestCommonDivisor(metadata.width, metadata.height) : firstShot?.input?.ratio,
+      width: metadata?.width,
+      height: metadata?.height,
+      duration: metadata?.duration ?? state.shots.reduce((total, shot) => total + Number(shot.targetDuration || shot.input?.duration || 0), 0),
       updatedAt: state.updatedAt,
       error: state.error,
     };
@@ -1077,6 +1114,35 @@ export function createProductionManager(options: {
       return (!!runtimes.get(id)?.started && active.has(id)) || stopping.has(id) || !!(project && read(project)?.status === "stopping");
     },
     outputFile: finalOutputFile,
+    posterFile: productionPosterFile,
+    ensurePoster: async (project: ProjectRef): Promise<boolean> => {
+      const pending = posterTasks.get(project.id);
+      if (pending) return pending;
+      if (!existsSync(finalOutputFile(project))) return false;
+      const task = (async () => {
+        const target = productionPosterFile(project);
+        if (!existsSync(target) || statSync(target).mtimeMs < statSync(finalOutputFile(project)).mtimeMs) {
+          const staged = target.slice(0, -4) + ".partial.png";
+          await mkdir(dirname(target), { recursive: true });
+          try {
+            const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+            await executeFfmpeg(["-y", "-i", useWsl ? wslPath(finalOutputFile(project)) : finalOutputFile(project), "-map", "0:v:0", "-frames:v", "1", "-update", "1", useWsl ? wslPath(staged) : staged], "提取成片封面");
+            await rm(target, { force: true });
+            renameSync(staged, target);
+          } finally { await rm(staged, { force: true }); }
+        }
+        const sourceMtime = statSync(finalOutputFile(project)).mtimeMs;
+        if (safeReadJson<OutputMetadata>(outputMetadataFile(project))?.sourceMtime !== sourceMtime) {
+          try {
+            const metadata = await probeOutput(finalOutputFile(project));
+            await writeFile(outputMetadataFile(project), JSON.stringify({ ...metadata, sourceMtime }), "utf8");
+          } catch { /* A metadata failure must not prevent a valid poster from being displayed. */ }
+        }
+        return true;
+      })().finally(() => posterTasks.delete(project.id));
+      posterTasks.set(project.id, task);
+      return task;
+    },
     tailFrameFile,
   };
 }

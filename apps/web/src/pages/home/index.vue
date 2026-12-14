@@ -165,28 +165,7 @@
           </div>
           <div v-if="loading" class="projectLoading">正在读取项目…</div>
           <div v-else-if="projects.length" class="projectGrid">
-            <article v-for="(project, index) in projects.slice(0, 5)" :key="project.id" class="projectCard">
-      <button class="projectEntry" type="button" :title="project.directory" @click="openProject(project)">
-                <span class="projectCover" :class="`coverTone${index % 4}`">
-                  <span class="coverGrid" />
-                  <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
-                  <span class="coverMark">H3<span>VIDEO</span></span>
-                  <span v-if="!project.exists" class="missingBadge">目录缺失</span>
-                </span>
-                <span class="projectInfo" :class="{ hasProduction: project.production }">
-                  <strong>{{ project.name }}</strong>
-                  <span>{{ project.canvasCount }} 个画布 · 最近打开 {{ formatTime(project.lastOpenedAt || project.updatedAt) }}</span>
-                  <span class="projectDirectory" :title="project.directory">{{ project.directory }}</span>
-                  <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
-                  <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
-                </span>
-              </button>
-              <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
-              <div class="cardActions">
-                <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
-                <button type="button" class="danger" title="从列表移除" aria-label="从列表移除项目" @click.stop="remove(project)">✕</button>
-              </div>
-            </article>
+            <projectMediaCard v-for="project in projects.slice(0, 5)" :key="project.id" :project="project" @open="openMedia" @open-canvas="openProductionCanvas" @rename="rename" @remove="remove" />
             <button class="newProjectCard" @click="openCreateDialog">
               <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
             </button>
@@ -213,28 +192,7 @@
           </div>
         </div>
         <div v-if="projects.length" class="projectGrid">
-          <article v-for="(project, index) in projects" :key="project.id" class="projectCard">
-            <button class="projectEntry" type="button" :title="project.directory" @click="openProject(project)">
-              <span class="projectCover" :class="`coverTone${index % 4}`">
-                <span class="coverGrid" />
-                <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
-                <span class="coverMark">H3<span>VIDEO</span></span>
-                <span v-if="!project.exists" class="missingBadge">目录缺失</span>
-              </span>
-              <span class="projectInfo" :class="{ hasProduction: project.production }">
-                <strong>{{ project.name }}</strong>
-                <span>{{ project.canvasCount }} 个画布 · 最近打开 {{ formatTime(project.lastOpenedAt || project.updatedAt) }}</span>
-                <span class="projectDirectory" :title="project.directory">{{ project.directory }}</span>
-                <span v-if="project.production" class="productionMeta">{{ productionStatusLabel(project.production.status) }} · {{ project.production.completedShots }}/{{ project.production.totalShots }} 个镜头</span>
-                <span v-if="project.production" class="productionBar"><i :style="{ width: `${project.production.progress}%` }" /></span>
-              </span>
-            </button>
-            <button v-if="project.production" class="productionAction" type="button" @click.stop="emit('open-production', project, project.production.canvasId)">{{ productionAction(project) }}</button>
-            <div class="cardActions">
-              <button type="button" title="重命名项目" aria-label="重命名项目" @click.stop="rename(project)">✎</button>
-              <button type="button" class="danger" title="从列表移除" aria-label="从列表移除项目" @click.stop="remove(project)">✕</button>
-            </div>
-          </article>
+          <projectMediaCard v-for="project in projects" :key="project.id" :project="project" @open="openMedia" @open-canvas="openProductionCanvas" @rename="rename" @remove="remove" />
           <button class="newProjectCard" @click="openCreateDialog">
             <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
           </button>
@@ -267,12 +225,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconChevronDown, IconDevices, IconDots, IconFolder, IconSettings } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
+import projectMediaCard from "./projectMediaCard.vue";
 import { listAssets } from "../../lib/assetApi";
 import { getModelDefaults, listModels, type ModelRecord } from "../workspace/workspaceApi";
 import {
@@ -292,10 +251,13 @@ import {
   type ProductionSummary,
 } from "../workspace/workspaceApi";
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+
 const emit = defineEmits<{
   create: [payload: { name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
+  "open-player": [project: Project];
   "open-settings": [category: "text" | "image" | "media"];
 }>();
 
@@ -364,6 +326,16 @@ function openProject(project: Project) {
   emit("open", project);
 }
 
+function openMedia(project: Project) {
+  if (project.media?.isFinal) emit("open-player", project);
+  else openProductionCanvas(project, project.media?.canvasId || project.production?.canvasId);
+}
+
+function openProductionCanvas(project: Project, canvasId?: string) {
+  if (canvasId) emit("open-production", project, canvasId);
+  else emit("open", project);
+}
+
 function openSettings(category: "text" | "image" | "media") {
   moreOpen.value = false;
   emit("open-settings", category);
@@ -416,7 +388,7 @@ async function changeProduction(project: Project, action: "stop" | "resume") {
 }
 
 function productionAction(project: Project) {
-  return project.production?.status === "done" ? "播放成片 / 查看画布 →" : "查看制作过程 →";
+  return "查看制作过程 →";
 }
 
 async function load(background = false) {
@@ -593,7 +565,11 @@ async function remove(project: Project) {
 onMounted(() => {
   document.addEventListener("pointerdown", closeMoreMenuOnOutside);
   void load();
-  refreshTimer.value = setInterval(() => { if (section.value !== "assets") void load(true); }, 4_000);
+  refreshTimer.value = setInterval(() => { if (props.active && section.value !== "assets") void load(true); }, 4_000);
+});
+watch(() => props.active, active => {
+  if (active) void load(true);
+  else window.dispatchEvent(new CustomEvent("h3-project-preview", { detail: null }));
 });
 onBeforeUnmount(() => {
   if (refreshTimer.value) clearInterval(refreshTimer.value);
