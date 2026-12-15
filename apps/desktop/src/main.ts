@@ -6,8 +6,10 @@ import { startServer } from "../../server/src/runtime";
 import { claimInstance } from "./instance";
 import { installDesktopGuard } from "./security";
 import { localModelPackages } from "../../server/src/localModels/catalog";
+import { desktopAppName, desktopDataDirectoryName } from "./branding";
+import { setWindowsWindowIcons } from "./windowsIcon";
 
-const dataDirectory = process.env.H3_DATA_DIR || resolve(Utils.paths.appData, "H3 Video Studio");
+const dataDirectory = process.env.H3_DATA_DIR || resolve(Utils.paths.appData, desktopDataDirectoryName);
 const webDirectory = resolve(PATHS.RESOURCES_FOLDER, "app/views/mainview");
 let desktopServer: Awaited<ReturnType<typeof startServer>> | undefined;
 let mainWindow: BrowserWindow | undefined;
@@ -111,7 +113,7 @@ async function start() {
   console.info("桌面服务已启动", desktopOrigin);
 
   ApplicationMenu.setApplicationMenu([
-    { label: "H3 Video Studio", submenu: [{ role: "about" }, { type: "separator" }, { role: "quit" }] },
+    { label: desktopAppName, submenu: [{ role: "about" }, { type: "separator" }, { role: "quit" }] },
     { label: "编辑", submenu: [
       { role: "undo" }, { role: "redo" }, { type: "separator" },
       { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
@@ -122,7 +124,7 @@ async function start() {
   const width = Math.min(1440, workArea.width - 64);
   const height = Math.min(960, workArea.height - 64);
   mainWindow = new BrowserWindow({
-    title: "H3 Video Studio",
+    title: desktopAppName,
     url: `${desktopServer.url}/desktop-session?token=${sessionToken}`,
     navigationRules: JSON.stringify([desktopServer.url + "/*"]),
     frame: {
@@ -131,6 +133,8 @@ async function start() {
       y: workArea.y + Math.round((workArea.height - height) / 2),
     },
   });
+  const releaseWindowIcons = setWindowsWindowIcons(mainWindow.ptr, resolve(PATHS.RESOURCES_FOLDER, "app/branding/app.ico"));
+  mainWindow.on("close", releaseWindowIcons);
   // The server is stopped after the save flush and task checks approve shutdown.
   const handleClose = (event: { response?: { allow: boolean } }) => void requestQuit(event);
   Electrobun.events.on(`will-close-${mainWindow.id}`, handleClose);
@@ -138,7 +142,7 @@ async function start() {
 }
 
 void start().catch(async (error) => {
-  console.error("H3 Video Studio 桌面端启动失败", error);
+  console.error(`${desktopAppName} 桌面端启动失败`, error);
   await Utils.showMessageBox({ type: "error", title: "启动失败", message: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
   await desktopServer?.close().catch(() => undefined);
   instanceServer?.close();

@@ -1,6 +1,8 @@
-# H3 Video Studio
+# XiaoF Video
 
 本地优先的 AI 视频创作工作台：选择一个**保存位置**，后续新建项目都会沿用；已登记项目可以分布在不同文件夹中。
+
+**[⬇ 下载安装 Windows 版](https://github.com/admin-lyl/Agent/releases/download/v0.2.0/XiaoFVideo-0.2.0-Setup-x64.exe)** · v0.2.0 · Windows x64
 
 项目以独立文件夹保存，画布存储为项目内的 JSON 文件；支持跨目录登记、批量导入和多画布管理。画布提供端口拖出节点菜单、双击空白搜索节点、框选工具栏、打组/解组、整理画布、撤销重做等功能。全局素材库支持目录管理、上传、右键菜单和拖入画布，基于 H3-Video 的轻量节点体系与 Bun + Express 后端实现。
 
@@ -91,9 +93,9 @@
 
 ### 下载 Windows 安装包
 
-版本发布页：[GitHub Releases](https://github.com/admin-lyl/Agent/releases)。目前尚无公开发布版本；发布后可在版本附件（Assets）中下载 Windows x64 安装包。已获取安装包的用户可直接按下面的步骤安装，源码用户可参考 [Windows 桌面端](#windows-桌面端) 自行打包。
+**[⬇ 下载并安装 XiaoF Video v0.2.0（Windows x64，约 496 MiB）](https://github.com/admin-lyl/Agent/releases/download/v0.2.0/XiaoFVideo-0.2.0-Setup-x64.exe)**
 
-当前安装包名称为 `H3VideoStudio-0.2.0-Setup-x64.exe`，本地打包产物位于 `build/desktop/artifacts/`。获取这个单文件 EXE 即可安装。
+点击上方按钮直接下载安装包 `XiaoFVideo-0.2.0-Setup-x64.exe`，下载完成后打开文件，按安装向导操作即可。安装包托管在 GitHub 发布附件中，无需下载项目源码或访问本地 `build` 目录。
 
 ### 系统要求
 
@@ -103,9 +105,9 @@
 
 ### 安装步骤
 
-1. 双击 `H3VideoStudio-0.2.0-Setup-x64.exe`，打开安装向导。
+1. 双击 `XiaoFVideo-0.2.0-Setup-x64.exe`，打开安装向导。
 2. 按向导选择安装位置，可按需勾选创建桌面快捷方式，然后点击安装。默认按当前 Windows 用户安装，无需管理员权限。
-3. 安装完成后启动 **H3 Video Studio**；之后可从开始菜单或已创建的桌面快捷方式打开。
+3. 安装完成后启动 **XiaoF Video**；之后可从开始菜单或已创建的桌面快捷方式打开。
 4. 首次打开无需登录，按下表选择模型配置方式，也可以先进入项目。
 
 | 首次配置选项 | 适用情况与操作 |
@@ -133,7 +135,9 @@ bun run package:desktop     # 生成包含运行依赖的 Windows x64 单文件�
 bun run repair:desktop      # 修复已有 Windows 构建产物的低完整性标签
 ```
 
-向用户分发 `build/desktop/artifacts/H3VideoStudio-0.2.0-Setup-x64.exe` 即可，无需附带 `.installer` 文件夹。安装程序支持 Windows 10 2004 及以上的 x64 系统，默认按当前用户安装，不需要安装 Bun、Node.js、Python 或 WSL。包中包含 Bun、独立 WebView2、Windows 原生 FFmpeg 和 ffprobe；没有模型权重、项目数据或开发者密钥。桌面端内置 API 仅监听 `127.0.0.1` 的动态端口，并通过临时会话 Cookie 保护接口。
+向用户分发 `build/desktop/artifacts/XiaoFVideo-0.2.0-Setup-x64.exe` 即可，无需附带 `.installer` 文件夹。安装程序支持 Windows 10 2004 及以上的 x64 系统，默认按当前用户安装，不需要安装 Bun、Node.js、Python 或 WSL。包中包含 Bun、独立 WebView2、Windows 原生 FFmpeg 和 ffprobe；没有模型权重、项目数据或开发者密钥。桌面端内置 API 仅监听 `127.0.0.1` 的动态端口，并通过临时会话 Cookie 保护接口。
+
+桌面窗口、菜单、快捷方式与安装程序统一显示为 **XiaoF Video**，Windows 图标在构建时由 `apps/web/public/brand.png` 生成，和界面使用同一份 Logo。升级沿用现有应用标识和 `%LOCALAPPDATA%\H3 Video Studio` 数据目录，保留已有项目与设置。
 
 首次构建会下载并校验固定版本的 WebView2、FFmpeg；`package:desktop` 还会在项目的 `.cache/desktop` 准备 Inno Setup 编译器（也可通过 `H3_ISCC_PATH` 指定已有的 `ISCC.exe`）。后续构建复用缓存。依赖版本、官方来源和 SHA256 固定在 `apps/desktop/scripts/prepare-runtime.ps1`，第三方说明随应用分发。独立 WebView2 随应用安装包更新。Electrobun 自身生成的归档仍用于构建和测试，最终分发使用上面的单文件 EXE。
 
@@ -159,7 +163,7 @@ Windows 构建会检查并修复生成目录和 EXE 的低完整性标签，避�
 单文件安装后的隔离验收（不使用真实供应商额度或 GPU 生成）可运行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/test/first-run.ps1 -Installer build/desktop/artifacts/H3VideoStudio-0.2.0-Setup-x64.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/test/first-run.ps1 -Installer build/desktop/artifacts/XiaoFVideo-0.2.0-Setup-x64.exe
 ```
 
 该测试安装到 `build/desktop/first-run-*`，使用独立数据目录和精简 PATH，验证内置 WebView2、首次引导、本地模型管理与硬件检测、API/本地服务混用、重启持久化，以及原生 FFmpeg 的裁剪、合并、尾帧、封面和媒体信息读取。测试目录保留供查看结果，不覆盖日常使用的数据。

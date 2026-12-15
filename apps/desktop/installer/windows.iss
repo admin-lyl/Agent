@@ -7,23 +7,31 @@
 #ifndef AppVersion
   #define AppVersion "0.2.0"
 #endif
+#ifndef AppName
+  #define AppName "XiaoF Video"
+#endif
+#ifndef AppFileName
+  #define AppFileName "XiaoFVideo"
+#endif
 
 [Setup]
 AppId={{24C04C95-3A84-46A9-9222-1E70C66E8BB4}
-AppName=H3 Video Studio
+AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\local.h3video.studio\stable\app
-DefaultGroupName=H3 Video Studio
+DefaultGroupName={#AppName}
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
-UninstallDisplayIcon={app}\bin\launcher.exe
+SetupIconFile={#SourceDir}\Resources\app\branding\app.ico
+UninstallDisplayIcon={app}\Resources\app\branding\app.ico
 Uninstallable=not SmokeTest
 OutputDir={#OutputDir}
-OutputBaseFilename=H3VideoStudio-{#AppVersion}-Setup-x64
+OutputBaseFilename={#AppFileName}-{#AppVersion}-Setup-x64
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -41,12 +49,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: files; Name: "{userprograms}\H3 Video Studio\H3 Video Studio.lnk"; Check: not SmokeTest
+Type: dirifempty; Name: "{userprograms}\H3 Video Studio"; Check: not SmokeTest
+Type: files; Name: "{userdesktop}\H3 Video Studio.lnk"; Check: not SmokeTest
+
 [Icons]
-Name: "{group}\H3 Video Studio"; Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Check: not SmokeTest
-Name: "{autodesktop}\H3 Video Studio"; Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Tasks: desktopicon; Check: not SmokeTest
+Name: "{group}\{#AppName}"; Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; IconFilename: "{app}\Resources\app\branding\app.ico"; Check: not SmokeTest
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; IconFilename: "{app}\Resources\app\branding\app.ico"; Tasks: desktopicon; Check: not SmokeTest
 
 [Run]
-Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Description: "{cm:LaunchProgram,H3 Video Studio}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function SmokeTest: Boolean;

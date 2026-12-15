@@ -15,6 +15,7 @@ await prepareWindowsOutput();
 if (process.platform === "win32") {
   if (process.arch !== "x64") throw new Error("当前桌面安装包仅支持 Windows x64 构建");
   await $`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${resolve(import.meta.dir, "prepare-runtime.ps1")} ${mode === "package" && !process.env.H3_ISCC_PATH ? ["-Installer"] : []}`.cwd(projectRoot);
+  await $`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${resolve(import.meta.dir, "prepare-icon.ps1")}`.cwd(projectRoot);
 }
 await $`${process.execPath} run build`.cwd(resolve(projectRoot, "apps/web"));
 const cli = resolve(projectRoot, "apps/desktop/node_modules/electrobun/bin/electrobun.cjs");

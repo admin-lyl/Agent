@@ -5,13 +5,13 @@ $testRoot = Join-Path $projectRoot ('build\desktop\first-run-' + [guid]::NewGuid
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 if ($Installer) {
     $BundleDirectory = Join-Path $testRoot 'installed app'
-    $startMenuShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\H3 Video Studio\H3 Video Studio.lnk'
-    $shortcutBefore = if (Test-Path -LiteralPath $startMenuShortcut) { (Get-FileHash -LiteralPath $startMenuShortcut).Hash } else { '' }
+    $startMenuShortcuts = @('H3 Video Studio', 'XiaoF Video') | ForEach-Object { Join-Path $env:APPDATA ('Microsoft\Windows\Start Menu\Programs\' + $_ + '\' + $_ + '.lnk') }
+    $shortcutBefore = @($startMenuShortcuts | ForEach-Object { if (Test-Path -LiteralPath $_) { (Get-FileHash -LiteralPath $_).Hash } else { '' } }) -join '|'
     $isolatedInstaller = Join-Path $testRoot 'Setup.exe'
     Copy-Item -LiteralPath ([IO.Path]::GetFullPath($Installer)) -Destination $isolatedInstaller
     $installProcess = Start-Process -FilePath $isolatedInstaller -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/SMOKETEST=1', ('/DIR="' + $BundleDirectory + '"'), ('/LOG="' + (Join-Path $testRoot 'install.log') + '"')) -WindowStyle Hidden -PassThru -Wait
     if ($installProcess.ExitCode -ne 0) { throw ('Installer failed: ' + $installProcess.ExitCode) }
-    $shortcutAfter = if (Test-Path -LiteralPath $startMenuShortcut) { (Get-FileHash -LiteralPath $startMenuShortcut).Hash } else { '' }
+    $shortcutAfter = @($startMenuShortcuts | ForEach-Object { if (Test-Path -LiteralPath $_) { (Get-FileHash -LiteralPath $_).Hash } else { '' } }) -join '|'
     if ($shortcutBefore -ne $shortcutAfter) { throw 'The isolated test installation changed a Start Menu shortcut' }
 }
 if (-not $BundleDirectory) { throw 'Specify -BundleDirectory or -Installer' }
@@ -45,7 +45,9 @@ try {
         $webviews = @(Test-Processes | Where-Object { $_.Name -eq 'msedgewebview2.exe' })
         if (-not $webviews.Count) { throw 'The private WebView2 runtime was not launched' }
         $window = Test-Processes | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
-        if (-not $window -or -not $window.CloseMainWindow()) { throw 'Cannot close the isolated desktop window' }
+        if (-not $window) { throw 'Cannot find the isolated desktop window' }
+        & (Join-Path $PSScriptRoot 'window-branding.ps1') -WindowHandle $window.MainWindowHandle -BundleDirectory $bundleRoot -OutputDirectory $testRoot -Phase $phase
+        if (-not $window.CloseMainWindow()) { throw 'Cannot close the isolated desktop window' }
         $deadline = [DateTime]::UtcNow.AddSeconds(35)
         while ((Test-Processes).Count -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
         if ((Test-Processes).Count) { throw 'Desktop did not finish its save/quit handshake' }

@@ -1,6 +1,6 @@
 # Desktop runtime components
 
-H3 Video Studio ships these runtime components separately from the application code.
+XiaoF Video ships these runtime components separately from the application code.
 No model weights or API credentials are included.
 
 - Bun 1.4.4, supplied by Electrobun 2.0.7: MIT and third-party licenses.

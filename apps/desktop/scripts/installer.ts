@@ -9,15 +9,17 @@ export async function createWindowsInstaller() {
   const artifacts = join(root, "build/desktop/artifacts");
   const compiler = process.env.H3_ISCC_PATH || join(root, ".cache/desktop/inno-7.1.1/ISCC.exe");
   if (!existsSync(compiler)) throw new Error("找不到 Inno Setup 编译器，请先准备桌面依赖");
+  const appFileName = config.app.name.replace(/\s+/g, "");
   const stage = mkdtempSync(join(root, "build/desktop/installer-stage-"));
-  const archive = join(artifacts, "stable-win-x64-H3VideoStudio.tar.zst");
+  const archive = join(artifacts, `stable-win-x64-${appFileName}.tar.zst`);
   await $`tar.exe -xf ${archive} -C ${stage}`;
-  const source = join(stage, "H3VideoStudio");
-  for (const file of ["bin/launcher.exe", "bin/bun.exe", "Resources/app/runtime/runtime.json", "Resources/app/views/mainview/index.html"]) {
+  const source = join(stage, appFileName);
+  for (const file of ["bin/launcher.exe", "bin/bun.exe", "Resources/app/runtime/runtime.json", "Resources/app/views/mainview/index.html", "Resources/app/branding/app.ico"]) {
     if (!existsSync(join(source, file))) throw new Error(`安装包文件缺失：${file}`);
   }
-  await $`${compiler} /Qp ${`/DSourceDir=${source}`} ${`/DOutputDir=${artifacts}`} ${`/DAppVersion=${config.app.version}`} ${join(root, "apps/desktop/installer/windows.iss")}`;
-  const installer = join(artifacts, `H3VideoStudio-${config.app.version}-Setup-x64.exe`);
+  await $`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${join(import.meta.dir, "repair-runtime-icon.ps1")} -Executable ${join(source, "bin/bun.exe")}`;
+  await $`${compiler} /Qp ${`/DSourceDir=${source}`} ${`/DOutputDir=${artifacts}`} ${`/DAppName=${config.app.name}`} ${`/DAppFileName=${appFileName}`} ${`/DAppVersion=${config.app.version}`} ${join(root, "apps/desktop/installer/windows.iss")}`;
+  const installer = join(artifacts, `${appFileName}-${config.app.version}-Setup-x64.exe`);
   const hash = createHash("sha256");
   for await (const chunk of Bun.file(installer).stream()) hash.update(chunk);
   const digest = hash.digest("hex");
