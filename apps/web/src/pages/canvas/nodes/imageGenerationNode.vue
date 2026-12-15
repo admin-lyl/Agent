@@ -27,6 +27,7 @@
           <el-option label="4:3" value="4:3" />
         </el-select>
       </div>
+      <el-button v-if="!imageModels.length" size="small" text @click.stop="openModelSetup('image')">配置图片模型</el-button>
       <div class="resultArea" :class="{ empty: !data.url }">
         <img v-if="data.url" :src="data.url" alt="生成结果" draggable="false" />
         <template v-else>
@@ -37,6 +38,7 @@
     </div>
     <div class="nodeFooter">
       <span class="footerHint">{{ data.message || '输入提示词后生成图片' }}</span>
+      <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
       <el-button type="primary" size="small" :loading="data.status === 'running'" @click.stop="generate">生成</el-button>
     </div>
   </nodeSkeleton>
@@ -45,21 +47,28 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { IconWand } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
-import { getModelDefaults, listModels, submitMediaJob, readMediaJob, type MediaJob, type ModelRecord } from "../../workspace/workspaceApi";
+import { getModelDefaults, listModels, submitMediaJob, readMediaJob, cancelMediaJob, type MediaJob, type ModelRecord } from "../../workspace/workspaceApi";
 import { resolveConnectedPrompt } from "../connectedInputs";
+import { openModelSetup } from "../../../lib/modelSetup";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
 const running = ref(false);
+const stopping = ref(false);
+const canStopTracking = computed(() => !!props.data.jobId && props.data.status !== "done" && !["succeeded", "failed", "cancelled", "detached"].includes(props.data.jobStatus || ""));
 const imageModels = ref<ModelRecord[]>([]);
 let disposed = false;
-onBeforeUnmount(() => { disposed = true; });
+onBeforeUnmount(() => { disposed = true; window.removeEventListener("model-settings-changed", loadModels); });
+function loadModels() {
+  void Promise.all([listModels("image", true), getModelDefaults()]).then(([items, defaults]) => { if (disposed) return; imageModels.value = items; if (!props.data.modelId) props.data.modelId = defaults.image; }).catch(() => undefined);
+}
 onMounted(() => {
-  void Promise.all([listModels("image", true), getModelDefaults()]).then(([items, defaults]) => { imageModels.value = items; if (!props.data.modelId) props.data.modelId = defaults.image; }).catch(() => undefined);
+  loadModels();
+  window.addEventListener("model-settings-changed", loadModels);
   if (props.data.status === "running" && props.data.jobId) void resume();
 });
 const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
@@ -78,6 +87,7 @@ const ratio = computed({
 
 function applyJob(job: MediaJob) {
   props.data.jobId = job.jobId;
+  props.data.jobStatus = job.status;
   if (job.status === "succeeded") {
     const asset = job.assets[0];
     if (!asset) throw new Error("任务已完成，但没有返回图片");
@@ -106,15 +116,18 @@ async function resume() {
   finally { running.value = false; }
 }
 async function generate() {
-  if (running.value) return;
+  if (running.value || stopping.value) return;
+  if (props.data.jobStatus === "submission_unknown") return void ElMessage.warning("上次提交结果尚未确认，请先核对远端任务；需要放弃该任务时可停止跟踪");
   if (props.data.status === "running" && props.data.jobId) return resume();
   if (!prompt.value.trim()) return void ElMessage.warning("请先填写图片提示词");
-  if (!model.value) return void ElMessage.warning("请先在设置中配置可用的图片模型");
+  if (!model.value) { openModelSetup("image"); return; }
+  if (!imageModels.value.some(item => item.id === model.value)) return void ElMessage.warning("所选图片模型不可用，请重新选择或配置模型");
   if (!props.data.projectId || !props.data.canvasId) return void ElMessage.warning("请先保存当前项目画布");
   running.value = true;
   props.data.status = "running";
   props.data.message = "正在提交图片任务…";
   props.data.jobId = undefined;
+  props.data.jobStatus = "submitting";
   props.data.clientRequestId = crypto.randomUUID();
   try {
     const job = await submitMediaJob({ clientRequestId: props.data.clientRequestId, taskType: "image", modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim(), params: { ...props.data.params, ratio: ratio.value } });
@@ -127,6 +140,16 @@ async function generate() {
   } finally {
     running.value = false;
   }
+}
+
+async function stopTracking() {
+  if (!props.data.jobId || stopping.value) return;
+  const accepted = await ElMessageBox.confirm("停止跟踪后可退出应用；远端图片任务可能仍会执行或计费。确认停止跟踪？", "停止跟踪图片任务", { confirmButtonText: "停止跟踪", cancelButtonText: "继续等待", type: "warning" }).then(() => true, () => false);
+  if (!accepted) return;
+  stopping.value = true;
+  try { applyJob(await cancelMediaJob(props.data.jobId)); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : "停止跟踪失败"); }
+  finally { stopping.value = false; }
 }
 </script>
 

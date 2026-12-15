@@ -42,6 +42,7 @@
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
+      <el-button v-if="desktop" :disabled="busy" @click="chooseNative">系统选择器</el-button>
       <el-button type="primary" :disabled="busy || !listing?.absolutePath" @click="confirm">
         选择此目录
       </el-button>
@@ -68,6 +69,7 @@ const listing = ref<WorkspaceListing>();
 const pathDraft = ref("");
 const busy = ref(false);
 const errorMessage = ref("");
+const desktop = new URLSearchParams(window.location.search).get("desktop") === "1";
 
 const currentPath = computed(() => listing.value?.absolutePath ?? "");
 
@@ -109,6 +111,24 @@ function confirm() {
   if (!currentPath.value) return;
   emit("select", currentPath.value);
   visible.value = false;
+}
+
+async function chooseNative() {
+  busy.value = true;
+  errorMessage.value = "";
+  try {
+    const response = await fetch("/api/desktop/choose-directory", { method: "POST" });
+    const body = await response.json() as { path?: string | null; message?: string };
+    if (!response.ok) throw new Error(body.message || "系统目录选择器打开失败");
+    if (body.path) {
+      busy.value = false;
+      await load(body.path);
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "系统目录选择器打开失败";
+  } finally {
+    busy.value = false;
+  }
 }
 
 function reset() {

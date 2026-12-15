@@ -1,0 +1,218 @@
+<template>
+  <el-dialog v-model="visible" class="modelSetupDialog" width="min(760px, calc(100vw - 32px))" top="6vh" append-to-body :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" destroy-on-close @open="load" @closed="credential = ''">
+    <div v-loading="loading" class="setupContent">
+      <header class="setupHeader">
+        <span class="setupEyebrow">{{ mode === 'welcome' ? '开始创作' : mode === 'done' ? '配置已保存' : '连接你的模型' }}</span>
+        <h2>{{ mode === 'welcome' ? '选择适合你的创作方式' : mode === 'api' ? '配置供应商 API' : mode === 'local' ? '连接已有本地模型' : mode === 'managed' ? '本地模型管理' : '可以开始使用了' }}</h2>
+        <p>{{ mode === 'welcome' ? '无需注册或登录。项目和配置保存在这台电脑上。' : mode === 'local' ? '先启动已有的模型服务，再检测并接入。' : mode === 'managed' ? '检查硬件、下载模型，并在软件内启动服务。' : mode === 'done' ? '文本、图片和视频可以使用不同来源的模型。' : '使用你自己的账户密钥，费用由对应供应商收取。' }}</p>
+      </header>
+      <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+      <template v-if="mode === 'welcome'">
+        <div class="setupChoices">
+          <button type="button" @click="enter('api')"><IconCloud :size="28" /><strong>配置 API</strong><span>没有本地模型也能使用。填写供应商地址、密钥和模型。</span><b>开始配置 →</b></button>
+          <button type="button" @click="enter('local')"><IconDeviceDesktop :size="28" /><strong>连接本地模型</strong><span>接入已经运行的 ComfyUI / H3 或 Qwen 分镜服务。</span><b>检测本地服务 →</b></button>
+          <button type="button" @click="mode = 'managed'"><IconDownload :size="28" /><strong>安装本地模型</strong><span>检查电脑条件，下载并管理受支持的 H3 模型环境。</span><b>检查电脑 →</b></button>
+        </div>
+        <p class="setupHint">也可以先创建项目、编辑画布和保存素材，需要 AI 生成时再配置。</p>
+        <footer class="setupFooter"><el-button :loading="saving" :disabled="loading" @click="finish">稍后配置，进入项目</el-button></footer>
+      </template>
+      <template v-else-if="mode === 'managed'">
+        <localModelsPanel @connect-existing="enter('local')" @configure-api="enter('api')" />
+        <footer class="setupFooter"><el-button @click="back">返回</el-button><el-button type="primary" :loading="saving" @click="finish">进入项目</el-button></footer>
+      </template>
+      <template v-else-if="mode === 'api' || mode === 'local'">
+        <div v-if="mode === 'local'" class="localDetection">
+          <div class="detectionHeading"><span>常用本地服务</span><el-button text :loading="discovering" :disabled="busy" @click="discover">重新检测</el-button></div>
+          <div class="localServices">
+            <button v-for="item in localPresets" :key="item.id" type="button" :class="{ selected: presetId === item.id }" :disabled="busy" @click="selectLocal(item)">
+              <strong>{{ item.name }}</strong><span :class="{ found: serviceCheck(item.id)?.endpoint === 'passed' }">{{ discovering ? '正在检测…' : serviceCheck(item.id)?.endpoint === 'passed' ? '服务已响应' : '尚未连接' }}</span>
+            </button>
+          </div>
+          <p v-if="serviceCheck(presetId)" class="setupHint">{{ serviceCheck(presetId)?.message }}</p>
+        </div>
+        <div class="setupFields">
+          <label v-if="mode === 'api'">用途<el-select v-model="taskType" aria-label="模型用途" :disabled="busy" @change="changeTask"><el-option v-for="item in tasks" :key="item.value" :label="item.label" :value="item.value" /></el-select></label>
+          <label v-if="mode === 'api'">供应商 / 接口<el-select v-model="presetId" aria-label="供应商" :disabled="busy" @change="applyPreset"><el-option v-for="item in apiPresets" :key="item.id" :label="item.name" :value="item.id" /></el-select></label>
+          <label class="full">服务地址<el-input v-model="baseUrl" aria-label="服务地址" :disabled="busy" :placeholder="mode === 'local' ? 'http://127.0.0.1:8188' : 'https://服务地址/v1'" /></label>
+          <template v-if="mode === 'api'">
+            <label class="full">API Key<el-input v-model="credential" aria-label="API Key" :disabled="busy || noAuth" type="password" show-password autocomplete="new-password" placeholder="输入你自己的 API Key" /></label>
+            <el-checkbox v-if="presetId === 'openai-compatible'" v-model="noAuth" class="full" :disabled="busy">此服务无需 API Key（例如本机 Ollama）</el-checkbox>
+          </template>
+          <label v-if="presetId === 'qwen-storyboard'" class="full">访问密钥（可选）<el-input v-model="credential" type="password" show-password autocomplete="new-password" :disabled="busy" placeholder="本地分镜服务启用访问保护时填写" aria-label="本地访问密钥" /></label>
+          <label class="full">{{ presetId === 'comfyui-image' ? 'Checkpoint 模型' : '模型 ID' }}
+            <div class="setupModelRow"><el-select v-model="modelKey" filterable allow-create default-first-option :disabled="busy || !!capability?.modelKey" :placeholder="capability?.modelHint || '输入模型 ID，或从服务读取'" aria-label="模型 ID"><el-option v-for="item in catalogItems" :key="item.modelKey" :label="item.displayName" :value="item.modelKey" /><el-option v-if="capability?.modelKey" :label="capability.modelHint" :value="capability.modelKey" /></el-select><el-button v-if="!capability?.modelKey" :disabled="busy" :loading="catalogLoading" @click="catalog">读取模型</el-button></div>
+          </label>
+        </div>
+        <p class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在本机。' : '支持修改地址和端口。仅有模型文件时，需要先用匹配的运行环境启动服务。通用 Qwen / Ollama 可通过“配置 API → OpenAI 兼容服务”接入。' }}</p>
+        <el-button v-if="mode === 'local'" text :disabled="busy" @click="mode = 'managed'">还没有运行环境？安装和管理本地模型</el-button>
+        <el-checkbox v-model="setDefault" :disabled="busy">设为默认{{ taskLabel }}模型{{ defaults[taskType] ? '（替换当前默认选择）' : '' }}</el-checkbox>
+        <el-alert v-if="check" :title="check.message || '检测完成'" :type="check.endpoint === 'failed' || check.ready === false ? 'warning' : 'success'" show-icon :closable="false" />
+        <footer class="setupFooter"><el-button :disabled="busy" @click="back">返回</el-button><span class="footerSpacer" /><el-button :loading="testing" :disabled="busy && !testing" @click="probe">检测连接</el-button><el-button type="primary" :loading="saving" :disabled="busy && !saving" @click="save">保存模型</el-button></footer>
+      </template>
+      <template v-else>
+        <div class="setupSuccess"><IconCircleCheck :size="36" /><strong>{{ savedName }}</strong><span>{{ taskLabel }}模型已保存，可在项目中选择使用。</span></div>
+        <div class="setupSummary"><span v-for="item in tasks" :key="item.value">{{ item.label }}<b :class="{ configured: defaults[item.value] }">{{ defaults[item.value] ? '已选择默认模型' : '可稍后配置' }}</b></span></div>
+        <p class="setupHint">保存和连接检测不会发起生成。你可以在项目中主动提交一次生成，验证所选模型的实际效果。</p>
+        <footer class="setupFooter"><el-button :disabled="saving" @click="back">继续配置其他模型</el-button><el-button type="primary" :loading="saving" @click="finish">开始创作</el-button></footer>
+      </template>
+    </div>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { IconCloud, IconDeviceDesktop, IconCircleCheck, IconDownload } from "@tabler/icons-vue";
+import localModelsPanel from "./localModelsPanel.vue";
+import { completeModelSetup, discoverLocalServices, getModelDefaults, getModelSetup, probeProvider, readProviderCatalog, saveSetupConnection, type ConnectionPreset, type LocalServiceCheck, type ModelConnectionCheck, type ModelDefaults, type ModelTaskType } from "../workspace/workspaceApi";
+
+type Mode = "welcome" | "api" | "local" | "managed" | "done";
+const props = withDefaults(defineProps<{ initialMode?: "welcome" | "api" | "local"; initialTaskType?: ModelTaskType }>(), { initialMode: "welcome", initialTaskType: "text" });
+const visible = defineModel<boolean>({ required: true });
+const mode = ref<Mode>("welcome");
+const tasks: Array<{ value: ModelTaskType; label: string }> = [{ value: "text", label: "文本" }, { value: "image", label: "图片" }, { value: "video", label: "视频" }];
+const taskType = ref<ModelTaskType>("text");
+const taskLabel = computed(() => tasks.find(item => item.value === taskType.value)!.label);
+const presets = ref<ConnectionPreset[]>([]);
+const presetId = ref("");
+const preset = computed(() => presets.value.find(item => item.id === presetId.value));
+const capability = computed(() => preset.value?.capabilities.find(item => item.taskType === taskType.value));
+const apiPresets = computed(() => presets.value.filter(item => item.location === "cloud" && item.capabilities.some(cap => cap.taskType === taskType.value)));
+const localPresets = computed(() => presets.value.filter(item => item.location === "local"));
+const defaults = ref<ModelDefaults>({ text: "", image: "", video: "", textMode: "rules" });
+const baseUrl = ref("");
+const credential = ref("");
+const noAuth = ref(false);
+const modelKey = ref("");
+const setDefault = ref(true);
+const requestId = ref("");
+const loading = ref(false), saving = ref(false), testing = ref(false), catalogLoading = ref(false), discovering = ref(false);
+const busy = computed(() => loading.value || saving.value || testing.value || catalogLoading.value || discovering.value);
+const error = ref("");
+const check = ref<ModelConnectionCheck>();
+const catalogItems = ref<Array<{ modelKey: string; displayName: string }>>([]);
+const localChecks = ref<LocalServiceCheck[]>([]);
+const savedName = ref("");
+const serviceCheck = (id: string) => localChecks.value.find(item => item.presetId === id);
+const fail = (reason: unknown) => { error.value = reason instanceof Error ? reason.message : "操作失败，请重试"; };
+
+watch([baseUrl, credential, noAuth, modelKey, presetId], () => { check.value = undefined; error.value = ""; });
+watch([baseUrl, credential, noAuth, presetId], () => { catalogItems.value = []; });
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  credential.value = "";
+  localChecks.value = [];
+  mode.value = props.initialMode;
+  taskType.value = props.initialTaskType;
+  try {
+    const [setup, selection] = await Promise.all([getModelSetup(), getModelDefaults()]);
+    presets.value = setup.presets;
+    defaults.value = selection;
+    if (mode.value !== "welcome") enter(mode.value as "api" | "local");
+  } catch (reason) { fail(reason); }
+  finally { loading.value = false; }
+}
+function applyPreset() {
+  baseUrl.value = serviceCheck(presetId.value)?.baseUrl || preset.value?.baseUrl || "";
+  credential.value = "";
+  noAuth.value = false;
+  modelKey.value = capability.value?.modelKey || "";
+  setDefault.value = !defaults.value[taskType.value];
+  requestId.value = crypto.randomUUID();
+  check.value = undefined;
+  error.value = "";
+}
+function changeTask() {
+  if (!apiPresets.value.some(item => item.id === presetId.value)) presetId.value = apiPresets.value[0]?.id || "";
+  applyPreset();
+}
+function selectLocal(item: ConnectionPreset) {
+  taskType.value = item.capabilities[0]!.taskType;
+  presetId.value = item.id;
+  applyPreset();
+}
+function enter(next: "api" | "local") {
+  mode.value = next;
+  if (next === "api") changeTask();
+  else {
+    const initial = localPresets.value.find(item => item.capabilities.some(cap => cap.taskType === taskType.value)) || localPresets.value[0];
+    if (initial) selectLocal(initial);
+    void discover();
+  }
+}
+function back() { mode.value = "welcome"; credential.value = ""; check.value = undefined; error.value = ""; }
+function connectionInput() {
+  if (!preset.value || !capability.value) throw new Error("请选择供应商和模型用途");
+  if (!baseUrl.value.trim()) throw new Error("请填写服务地址");
+  if (mode.value === "api" && !noAuth.value && !credential.value.trim()) throw new Error("请填写 API Key");
+  return { draft: { ...preset.value, baseUrl: baseUrl.value.trim(), authType: noAuth.value ? "none" : presetId.value === "qwen-storyboard" && credential.value.trim() ? "bearer" : preset.value.authType,
+    credentialAction: credential.value.trim() ? "replace" : "clear", credential: credential.value }, adapterType: capability.value.adapterType, modelKey: modelKey.value.trim() };
+}
+async function discover() {
+  discovering.value = true;
+  try { localChecks.value = await discoverLocalServices(); }
+  catch (reason) { fail(reason); }
+  finally { discovering.value = false; }
+}
+async function probe() {
+  testing.value = true;
+  error.value = "";
+  check.value = undefined;
+  try { check.value = await probeProvider(connectionInput()); }
+  catch (reason) { fail(reason); }
+  finally { testing.value = false; }
+}
+async function catalog() {
+  catalogLoading.value = true;
+  error.value = "";
+  try {
+    catalogItems.value = await readProviderCatalog(connectionInput());
+    if (!catalogItems.value.length) error.value = "服务未提供模型目录，请手动填写模型 ID。";
+  } catch (reason) { fail(reason); }
+  finally { catalogLoading.value = false; }
+}
+async function save() {
+  saving.value = true;
+  error.value = "";
+  try {
+    const input = connectionInput();
+    if (!input.modelKey) throw new Error("请输入或选择模型 ID");
+    const result = await saveSetupConnection({ requestId: requestId.value, presetId: presetId.value, taskType: taskType.value,
+      baseUrl: input.draft.baseUrl, authType: input.draft.authType, credential: credential.value, modelKey: input.modelKey, setDefault: setDefault.value });
+    defaults.value = result.defaults;
+    savedName.value = result.model.displayName;
+    credential.value = "";
+    mode.value = "done";
+    window.dispatchEvent(new Event("model-settings-changed"));
+  } catch (reason) { fail(reason); }
+  finally { saving.value = false; }
+}
+async function finish() {
+  saving.value = true;
+  try { await completeModelSetup(); visible.value = false; }
+  catch (reason) { fail(reason); }
+  finally { saving.value = false; }
+}
+</script>
+
+<style>
+.modelSetupDialog.el-dialog { --el-dialog-bg-color: #191c1b; --el-dialog-padding-primary: 0; overflow: hidden; border: 1px solid #343d35; border-radius: 16px; color: #edf1ec; background: #191c1b; }
+.modelSetupDialog .el-dialog__header { display: none; }
+.modelSetupDialog .el-dialog__body { padding: 0; }
+</style>
+<style scoped>
+.setupContent { display: flex; flex-direction: column; gap: 18px; max-height: 86vh; padding: 32px; overflow-y: auto; }
+.setupEyebrow { color: #b8ff45; font-size: 11px; letter-spacing: 2px; }
+.setupHeader h2 { margin: 12px 0 10px; font-size: 26px; font-weight: 600; }
+.setupHeader p,.setupHint { margin: 0; color: #929e96; font-size: 12px; line-height: 1.8; }
+.setupChoices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 0; }
+.setupChoices button { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px; border: 1px solid #3b453e; border-radius: 12px; background: #212723; color: #edf1ec; text-align: left; cursor: pointer; }
+.setupChoices button:hover { border-color: #b8ff45; background: #262f24; }
+.setupChoices svg { color: #b8ff45; }.setupChoices strong { font-size: 17px; }.setupChoices span { color: #a0aba3; font-size: 12px; line-height: 1.8; }.setupChoices b { margin-top: auto; padding-top: 6px; color: #b8ff45; font-size: 12px; font-weight: 500; }
+.setupFooter { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 4px; padding-top: 18px; border-top: 1px solid #303932; }.setupFooter .el-button + .el-button { margin-left: 0; }.footerSpacer { flex: 1; }
+.setupFields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }.setupFields label { display: flex; flex-direction: column; gap: 8px; color: #d6ded7; font-size: 12px; }.setupFields .full { grid-column: 1 / -1; }.setupModelRow { display: flex; gap: 10px; }.setupModelRow .el-select { min-width: 0; flex: 1; }
+.detectionHeading { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }.localServices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }.localServices button { display: flex; flex-direction: column; gap: 10px; padding: 14px 10px; border: 1px solid #3b453e; border-radius: 8px; background: #212723; color: #d6ded7; text-align: left; cursor: pointer; }.localServices button.selected { border-color: #b8ff45; }.localServices strong { font-size: 12px; }.localServices span { color: #939d96; font-size: 11px; }.localServices .found { color: #b8ff45; }
+.setupSuccess { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px; border: 1px solid #405b31; border-radius: 12px; background: #222e20; }.setupSuccess svg { color: #b8ff45; }.setupSuccess span { color: #a5b39f; font-size: 12px; }.setupSuccess strong { max-width: 100%; overflow-wrap: anywhere; }.setupSummary { display: flex; flex-direction: column; gap: 12px; padding: 4px 8px; }.setupSummary > span { display: flex; justify-content: space-between; font-size: 12px; }.setupSummary b { color: #8f9a91; font-weight: 400; }.setupSummary .configured { color: #b8ff45; }
+@media(max-width: 580px) { .setupContent { padding: 24px 18px; }.setupChoices,.setupFields { grid-template-columns: 1fr; }.localServices { grid-template-columns: 1fr; }.setupFooter { flex-wrap: wrap; }.setupHeader h2 { font-size: 22px; } }
+</style>

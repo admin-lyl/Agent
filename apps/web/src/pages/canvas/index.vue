@@ -1,7 +1,7 @@
 <template>
-  <div class="canvasPage">
+  <div class="canvasPage" :inert="leaving">
     <header class="canvasTopbar">
-      <button class="backButton" type="button" @click="emit('back')">
+      <button class="backButton" type="button" @click="leaveCanvas">
         <IconArrowLeft :size="16" />
         <span>{{ backLabel }}</span>
       </button>
@@ -118,7 +118,7 @@
       <div v-if="loadError" class="canvasError" role="alert">
         <strong>画布打开失败</strong>
         <span>{{ loadError }}</span>
-        <el-button size="small" @click="emit('back')">返回创作台</el-button>
+        <el-button size="small" @click="leaveCanvas">返回创作台</el-button>
       </div>
 
       <canvasContextMenu
@@ -225,9 +225,11 @@ import { lockFrameReference, migrateLegacyFrameReference, type FrameReferenceSou
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
 import { createProjectCanvas, deleteCanvas, getProduction, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
+import { openModelSetup } from "../../lib/modelSetup";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
 import { applyShotProposal, type AssistantProposal, type AssistantShot } from "./shotEditing";
 import { productionIsWorking, syncProductionNodes } from "./productionSync";
+import { createSaveQueue } from "./saveQueue";
 
 const props = withDefaults(defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan; backLabel?: string }>(), { backLabel: "创作台" });
 const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas] }>();
@@ -243,6 +245,7 @@ const loaded = ref(false);
 const loading = ref(true);
 const loadError = ref("");
 const saving = ref(false);
+const leaving = ref(false);
 const dirty = ref(false);
 const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
 const nameDraft = ref(props.canvasName);
@@ -262,7 +265,7 @@ const documentMeta = ref<Record<string, unknown>>({});
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
-let savedSnapshot = "";
+let persistedName = props.canvasName;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let commitTimer: ReturnType<typeof setTimeout> | undefined;
 let clipboard: { nodes: StoredNode[]; edges: StoredEdge[] } | undefined;
@@ -406,6 +409,33 @@ function currentDocument() {
   };
 }
 const snapshot = () => documentSnapshot(currentDocument());
+const persistedSnapshot = () => JSON.stringify({
+  toonflowCanvas: true,
+  version: 2,
+  ...currentDocument(),
+  viewport: { ...flow.viewport.value },
+  meta: { ...documentMeta.value, name: nameDraft.value.trim() || "未命名画布" },
+});
+const saveQueue = createSaveQueue({
+  read: persistedSnapshot,
+  async write(snapshot) {
+    const document = JSON.parse(snapshot);
+    await saveCanvas(props.canvasId, document);
+    const name = document.meta.name as string;
+    if (name !== persistedName) {
+      await renameCanvas(props.canvasId, name);
+      persistedName = name;
+      projectCanvases.value = projectCanvases.value.map(item => item.id === props.canvasId ? { ...item, name } : item);
+      emit("rename", name);
+    }
+  },
+  onState(state) {
+    saving.value = state.status === "saving";
+    dirty.value = state.dirty;
+    saveStatus.value = state.status;
+  },
+  onError(error) { ElMessage.error(error instanceof Error ? error.message : "保存失败"); },
+});
 
 const history = useCanvasHistory(snapshot, async (value) => {
   const parsed = JSON.parse(value) as { nodes: StoredNode[]; edges: StoredEdge[] };
@@ -445,62 +475,69 @@ async function refreshProjectCanvases() {
 }
 
 async function onCanvasCommand(command: string) {
-  if (command === props.canvasId) return;
-  if (command === "__delete__") {
-    const accepted = await ElMessageBox.confirm(
-      `删除画布「${nameDraft.value}」后无法恢复，确定继续吗？`,
-      "删除当前画布",
-      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" },
-    ).then(() => true).catch(() => false);
-    if (!accepted) return;
-    while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-    await save(true);
-    if (saveStatus.value === "error") return;
-    try {
+  if (command === props.canvasId || leaving.value) return;
+  leaving.value = true;
+  let navigated = false;
+  try {
+    if (command === "__delete__") {
+      const accepted = await ElMessageBox.confirm(
+        `删除画布「${nameDraft.value}」后无法恢复，确定继续吗？`,
+        "删除当前画布",
+        { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" },
+      ).then(() => true).catch(() => false);
+      if (!accepted || !await flushSave()) return;
       await deleteCanvas(props.canvasId);
       const target = projectCanvases.value
         .filter((item) => item.id !== props.canvasId)
         .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+      navigated = true;
       if (target) emit("open-canvas", target);
+      else emit("back");
       ElMessage.success("画布已删除");
-    } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : "删除画布失败");
+      return;
     }
-    return;
-  }
-  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-  await save(true);
-  if (saveStatus.value === "error") return;
-  if (command !== "__create__") {
-    const target = projectCanvases.value.find((item) => item.id === command);
-    if (target) emit("open-canvas", target);
-    return;
-  }
-  loadingCanvases.value = true;
-  try {
+    if (!await flushSave()) return;
+    if (command !== "__create__") {
+      const target = projectCanvases.value.find((item) => item.id === command);
+      if (target) { navigated = true; emit("open-canvas", target); }
+      return;
+    }
+    loadingCanvases.value = true;
     const created = await createProjectCanvas(props.projectId);
+    navigated = true;
     emit("open-canvas", { ...created, updatedAt: Date.now() });
     ElMessage.success("已创建「" + created.name + "」");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "新建画布失败");
+    ElMessage.error(error instanceof Error ? error.message : "切换画布失败");
   } finally {
     loadingCanvases.value = false;
+    if (!navigated) leaving.value = false;
   }
 }
 
+async function leaveCanvas() {
+  if (leaving.value) return;
+  leaving.value = true;
+  // A failed load must never write an empty document back to the server.
+  if (loadError.value || await flushSave()) emit("back");
+  else leaving.value = false;
+}
+
 async function startProductionAction(action: "start" | "resume" | "merge" | "remix" | "retry" | "regenerate", shotId?: string) {
-  production.value = await updateProduction(props.projectId, { canvasId: props.canvasId, action, shotId });
+  try { production.value = await updateProduction(props.projectId, { canvasId: props.canvasId, action, shotId }); }
+  catch (error) {
+    if (["MODEL_SELECTION_REQUIRED", "MODEL_UNAVAILABLE"].includes((error as { errorCode?: string })?.errorCode || "")) openModelSetup("video");
+    throw error;
+  }
   await refreshProduction();
 }
 
 async function mergeOrStart() {
   if (production.value?.status === "stopping") throw new Error("项目正在停止，请等待取消确认后再继续");
   // “进入画布精修”后应以当前画布内容制作，先把刚编辑的提示词和参数落盘。
-  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
   if (mergeNode) syncMergeNodeData(mergeNode);
-  await save(true);
-  if (saveStatus.value === "error") throw new Error("画布尚未保存，无法开始制作");
+  if (!await flushSave()) throw new Error("画布尚未保存，无法开始制作");
   if (!production.value) return startProductionAction("start");
   if (production.value.status === "failed" || production.value.status === "paused") return startProductionAction("remix");
   return startProductionAction("remix");
@@ -508,9 +545,7 @@ async function mergeOrStart() {
 
 async function regenerateShot(shotId: string) {
   if (!shotId) throw new Error("当前视频节点没有关联镜头");
-  while (saving.value) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-  await save(true);
-  if (saveStatus.value === "error") throw new Error("画布尚未保存，无法生成新版本");
+  if (!await flushSave()) throw new Error("画布尚未保存，无法生成新版本");
   await startProductionAction("regenerate", shotId);
 }
 
@@ -708,22 +743,15 @@ onMounted(async () => {
         await waitForNodeMeasurements();
         await flow.fitView({ padding: 0.16, maxZoom: 1.05 });
       }
-      await saveCanvas(props.canvasId, {
-        toonflowCanvas: true,
-        version: 2,
-        ...currentDocument(),
-        viewport: { ...flow.viewport.value },
-        meta: { ...documentMeta.value, name: nameDraft.value },
-      });
     }
     history.reset();
-    savedSnapshot = snapshot();
-    dirty.value = false;
-    saveStatus.value = "saved";
     loaded.value = true;
+    saveQueue.initialize(seeded ? null : persistedSnapshot());
+    if (seeded) await save(true);
     await refreshProduction();
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : "未知错误";
+    saveQueue.failLoading();
   } finally {
     loading.value = false;
   }
@@ -741,25 +769,19 @@ onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
   if (productionTimer) clearInterval(productionTimer);
-  void flushSave();
-});
-
-watch(nameDraft, (value) => {
-  if (value.trim() !== props.canvasName) saveStatus.value = "dirty";
+  if (loaded.value && !leaving.value) void save();
 });
 
 watch([nodes, edges], () => {
   if (!loaded.value) return;
   if (commitTimer) clearTimeout(commitTimer);
   commitTimer = setTimeout(() => history.commit(), 420);
-  if (snapshot() === savedSnapshot) {
-    dirty.value = false;
-    if (saveStatus.value === "dirty") saveStatus.value = "saved";
-    return;
-  }
-  dirty.value = true;
-  saveStatus.value = "dirty";
-  scheduleSave();
+}, { deep: true });
+
+watch([nodes, edges, nameDraft, documentMeta, () => flow.viewport.value], () => {
+  if (!loaded.value) return;
+  saveQueue.changed();
+  if (dirty.value) scheduleSave();
 }, { deep: true });
 
 function scheduleSave() {
@@ -767,59 +789,23 @@ function scheduleSave() {
   saveTimer = setTimeout(() => void save(), 1200);
 }
 
-async function save(force = false) {
-  if (saving.value || loadError.value) return;
-  if (!force && !dirty.value) return;
+async function save(force = false): Promise<boolean> {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined; }
-  saving.value = true;
-  saveStatus.value = "saving";
-  try {
-    await saveCanvas(props.canvasId, {
-      toonflowCanvas: true,
-      version: 2,
-      ...currentDocument(),
-      viewport: { ...flow.viewport.value },
-      meta: { ...documentMeta.value, name: nameDraft.value },
-    });
-    savedSnapshot = snapshot();
-    dirty.value = false;
-    saveStatus.value = "saved";
-  } catch (error) {
-    saveStatus.value = "error";
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
-  } finally {
-    saving.value = false;
-  }
+  return saveQueue.save(force);
 }
 
 async function flushSave() {
-  if (!dirty.value || saving.value) return;
-  try {
-    await saveCanvas(props.canvasId, {
-      toonflowCanvas: true,
-      version: 2,
-      ...currentDocument(),
-      viewport: { ...flow.viewport.value },
-      meta: { ...documentMeta.value, name: nameDraft.value },
-    });
-  } catch {
-    /* 页面卸载时无法提示，保留未保存状态等下次打开重试 */
-  }
+  if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
+  if (loaded.value) history.commit();
+  return save(true);
 }
 
 async function commitName() {
-  const name = nameDraft.value.trim() || "未命名画布";
-  nameDraft.value = name;
-  if (name === props.canvasName) return;
-  try {
-    await renameCanvas(props.canvasId, name);
-    projectCanvases.value = projectCanvases.value.map((item) => item.id === props.canvasId ? { ...item, name } : item);
-    emit("rename", name);
-    if (!dirty.value) saveStatus.value = "saved";
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "重命名失败");
-  }
+  nameDraft.value = nameDraft.value.trim() || "未命名画布";
+  if (nameDraft.value !== persistedName) await save(true);
 }
+
+defineExpose({ flushSave });
 
 // ---------- 菜单 ----------
 function openAddMenu(

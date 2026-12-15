@@ -3,6 +3,9 @@ dist/
 data/
 .cache/
 .env
+build/
+.hutch/
+.cottontail-tmp/
 scripts/h3-edge-tunnel.local.ps1
 scripts/h3-edge-tunnel.local.log
 scripts/h3-edge-tunnel.ssh.log

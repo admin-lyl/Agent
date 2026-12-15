@@ -29,6 +29,7 @@
     </div>
       <div class="nodeFooter">
       <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
+      <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
       <el-button type="primary" size="small" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
     <template #bottom>
@@ -80,6 +81,7 @@
           <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="0.1" :max="120" :step="0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
+        <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
         <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable || !prompt.trim()" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
       </section>
@@ -90,7 +92,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { userFacingApiError } from "../../../lib/apiErrors";
 import { snapshotImageReference } from "../canvasApi";
 import { clearFrameReference, frameReferenceHealth, lockFrameReference, type FrameReferenceSource } from "../frameReferences";
@@ -101,9 +103,12 @@ import nodeSkeleton from "../nodeSkeleton.vue";
 import { productionContextKey } from "../productionContext";
 import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
 import { resolveConnectedPrompt } from "../connectedInputs";
-import { getModelDefaults, listModels, type ModelRecord } from "../../workspace/workspaceApi";
+import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
+import { openModelSetup } from "../../../lib/modelSetup";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const stopping = ref(false);
+const canStopTracking = computed(() => !!props.data.jobId && !props.data.productionManaged && props.data.status !== "done" && !["succeeded", "failed", "cancelled", "detached"].includes(props.data.jobStatus || ""));
 const flow = useVueFlow();
 const production = inject(productionContextKey, undefined);
 const running = ref(false);
@@ -114,24 +119,29 @@ let disposed = false;
 onBeforeUnmount(() => {
   disposed = true;
   lifetime.abort();
+  window.removeEventListener("model-settings-changed", loadModels);
 });
 const connectionHint = ref("状态按所选视频模型检查");
 const videoModels = ref<ModelRecord[]>([]);
-onMounted(() => {
+function loadModels() {
   void Promise.all([listModels("video", true), getModelDefaults()]).then(([items, defaults]) => {
+    if (disposed) return;
     videoModels.value = items;
     if (!props.data.modelId) props.data.modelId = props.data.model === "minimax-h3-local" ? "local-h3-model" : props.data.model || defaults.video;
     const selected = items.find(item => item.id === props.data.modelId);
     if (selected?.providerName) connectionHint.value = `${selected.providerName} · ${selected.displayName}`;
-    if (selected?.routes.some(route => route.taskType === "video" && route.adapterType === "comfyui-h3-video")) void updateHealth();
+    if (selected?.routes.some(route => route.taskType === "video" && route.adapterType === "comfyui-h3-video")) void updateHealth(selected);
   }).catch(() => undefined);
+}
+onMounted(() => {
+  loadModels();
+  window.addEventListener("model-settings-changed", loadModels);
   if (props.data.status === "running" && !props.data.productionManaged) void resume();
 });
-async function updateHealth() {
+async function updateHealth(selected: ModelRecord) {
   try {
-    const response = await request("/api/model/health");
-    const payload = await response.json() as { data?: { ready?: boolean; error?: string } };
-    connectionHint.value = payload.data?.ready ? "MiniMax H3 已连接" : payload.data?.error || "本地 H3 尚未就绪";
+    const check = await probeProvider({ providerId: selected.providerId, adapterType: "comfyui-h3-video", modelKey: selected.modelKey });
+    if (props.data.modelId === selected.id) connectionHint.value = check.ready ? "MiniMax H3 已连接" : check.message || "本地 H3 尚未就绪";
   } catch {
     connectionHint.value = "无法连接项目后端";
   }
@@ -325,7 +335,8 @@ async function readJob(response: Response): Promise<Job> {
 }
 
 function applyJob(job: Job) {
-    props.data.jobId = job.jobId;
+  props.data.jobId = job.jobId;
+  props.data.jobStatus = job.status;
   if (job.status === "succeeded") {
     const url = job.assets?.find((item) => item.url)?.url;
     if (!url) throw new Error("任务已完成，但没有返回视频地址");
@@ -406,6 +417,8 @@ async function resume() {
 }
 
 async function generate() {
+  if (stopping.value) return;
+  if (props.data.jobStatus === "submission_unknown") return void ElMessage.warning("上次提交结果尚未确认，请先核对远端任务；需要放弃该任务时可停止跟踪");
   if (snapshotUnavailable.value) {
     ElMessage.warning("锁定的首帧快照无法读取，请先更新或清除参考。");
     return;
@@ -424,12 +437,14 @@ async function generate() {
     ElMessage.warning("请先填写视频提示词。");
     return;
   }
-  if (!model.value) { ElMessage.warning("请先在设置中配置可用的视频模型"); return; }
+  if (!model.value) { openModelSetup("video"); return; }
+  if (!videoModels.value.some(item => item.id === model.value)) { ElMessage.warning("所选视频模型不可用，请重新选择或配置模型"); return; }
   running.value = true;
   props.data.status = "running";
   props.data.model = model.value;
   props.data.promptId = undefined;
   props.data.jobId = undefined;
+  props.data.jobStatus = "submitting";
   props.data.clientRequestId = crypto.randomUUID();
   try {
     props.data.message = "正在提交视频模型任务…";
@@ -456,6 +471,16 @@ async function generate() {
   } finally {
     running.value = false;
   }
+}
+
+async function stopTracking() {
+  if (!props.data.jobId || stopping.value || props.data.productionManaged) return;
+  const accepted = await ElMessageBox.confirm("应用会尝试取消任务；若供应商无法取消，将停止跟踪，远端仍可能执行或计费。确认继续？", "停止跟踪视频任务", { confirmButtonText: "停止跟踪", cancelButtonText: "继续等待", type: "warning" }).then(() => true, () => false);
+  if (!accepted) return;
+  stopping.value = true;
+  try { applyJob(await cancelMediaJob(props.data.jobId)); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : "停止跟踪失败"); }
+  finally { stopping.value = false; }
 }
 </script>
 

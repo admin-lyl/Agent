@@ -19,6 +19,14 @@ export const adapters = [
 export function modelError(code: string, message: string, status = 400) {
   return Object.assign(new Error(message), { errorCode: code, status });
 }
+export function restoreMaskedHeaders(headers: Record<string, string>, saved: Record<string, string>) {
+  return Object.fromEntries(Object.entries(headers).map(([name, value]) => {
+    if (value !== "••••••") return [name, value];
+    const previousName = Object.keys(saved).find(key => key.toLowerCase() === name.toLowerCase());
+    if (!previousName) throw modelError("CREDENTIAL_REQUIRED", "自定义认证头没有已保存的密钥，请填写真实值或移除该字段");
+    return [name, saved[previousName]];
+  }));
+}
 export function normalizeBaseUrl(value: string) {
   let url: URL;
   try { url = new URL(value.trim()); } catch { throw modelError("INVALID_URL", "请输入有效的 HTTP/HTTPS 服务地址"); }
@@ -127,7 +135,7 @@ export function createModelStore(db: Database, dataDirectory: string) {
     const parsed = providerSchema.parse(input);
     const old = db.query("SELECT * FROM model_providers WHERE id=?").get(id) as ProviderRow | null;
     if (old) {
-      const oldData = JSON.parse(old.data);
+      const oldData = providerSchema.parse(provider(id));
       const next = { ...parsed }; const previous = { ...oldData };
       for (const name of ["name","enabled","models","credential","credentialAction"] as const) { delete (next as Record<string, unknown>)[name]; delete previous[name]; }
       if (JSON.stringify(next) !== JSON.stringify(previous) || parsed.credentialAction !== "keep") checkLock(id);
@@ -136,7 +144,6 @@ export function createModelStore(db: Database, dataDirectory: string) {
     data.baseUrl = normalizeBaseUrl(data.baseUrl);
     for (const [name, value] of Object.entries(data.headers)) {
       if (!/^[A-Za-z0-9-]+$/.test(name) || /^(host|content-length|authorization|cookie|connection|x-api-key)$/i.test(name) || /[\r\n]/.test(value)) throw modelError("INVALID_HEADERS", "自定义请求头包含不允许的字段或换行");
-      if (value === "••••••" && old) data.headers[name] = JSON.parse(old.data).headers?.[name] || "";
     }
     if (credentialAction === "replace" && !credential?.trim()) throw modelError("CREDENTIAL_REQUIRED", "更换密钥时请填写新 API Key");
     let oldSecret: { credential: string; sensitiveHeaders: Record<string, string> } = { credential: "", sensitiveHeaders: {} };
@@ -146,10 +153,10 @@ export function createModelStore(db: Database, dataDirectory: string) {
     }
     const newCredential = credentialAction === "replace" ? credential!.trim() : credentialAction === "clear" ? "" : oldSecret.credential;
     const sensitiveHeaders: Record<string,string> = {};
+    data.headers = restoreMaskedHeaders(data.headers, oldSecret.sensitiveHeaders);
     for (const name of Object.keys(data.headers)) if (/key|token|secret/i.test(name)) {
       const value = data.headers[name];
-      if (value === "••••••") sensitiveHeaders[name] = oldSecret.sensitiveHeaders[name] || "";
-      else if (value.trim()) sensitiveHeaders[name] = value;
+      if (value.trim()) sensitiveHeaders[name] = value;
       delete data.headers[name];
     }
     (data as Record<string, unknown>).sensitiveHeaderNames = Object.keys(sensitiveHeaders);
@@ -188,7 +195,7 @@ export function createModelStore(db: Database, dataDirectory: string) {
   function listModels(taskType?: TaskType) {
     return allProviders().flatMap(item => item.models.map(model => ({...model,providerName:item.name,location:item.location,providerEnabled:item.enabled}))).filter(model => !taskType || model.routes.some(route=>route.taskType===taskType && adapters.some(adapter=>adapter.id===route.adapterType&&adapter.implemented)));
   }
-  function defaults() { return { text:getSetting(db,"defaultModel.text") || "", image:getSetting(db,"defaultModel.image") || "", video:getSetting(db,"defaultModel.video") || "", textMode:getSetting(db,"defaultTextMode") || "model" }; }
+  function defaults() { return { text:getSetting(db,"defaultModel.text") || "", image:getSetting(db,"defaultModel.image") || "", video:getSetting(db,"defaultModel.video") || "", textMode:getSetting(db,"defaultTextMode") || (getSetting(db,"defaultModel.text") ? "model" : "rules") }; }
   function saveDefaults(input: Record<string,unknown>, projectId?: string) {
     const data: Record<string,string> = projectId ? JSON.parse((db.query("SELECT data FROM project_model_defaults WHERE projectId=?").get(projectId) as {data:string}|null)?.data || "{}") : defaults();
     for (const taskType of ["text","image","video"] as TaskType[]) if (input[taskType] !== undefined) {
@@ -223,15 +230,24 @@ export function createModelStore(db: Database, dataDirectory: string) {
     return row ? { id: row.id, clientRequestId: row.clientRequestId, providerId: row.providerId, modelId: row.modelId, nodeId: row.nodeId || undefined, status: row.status, ...JSON.parse(row.data) } : undefined;
   }
   if (!getSetting(db,"modelProvidersMigrationV1")) db.transaction(() => {
+    // Only migrate an existing workspace. A new installation has no model service
+    // until its owner connects one; loopback addresses are discovery hints only.
+    const hasProjects = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='projects'").get()
+      && db.query("SELECT id FROM projects LIMIT 1").get();
+    const legacyWorkspace = hasProjects || getSetting(db,"h3BaseUrl") || getSetting(db,"defaultModel.video") || getSetting(db,"defaultModel.text");
+    if (legacyWorkspace) {
     if (!db.query("SELECT id FROM model_providers WHERE id='local-h3-provider'").get()) saveProvider({name:"本地 H3 / ComfyUI",providerType:"comfyui",location:"local",authType:"none",baseUrl:getSetting(db,"h3BaseUrl")||process.env.H3_BASE_URL||"http://127.0.0.1:8188"}, "local-h3-provider");
     if (!db.query("SELECT id FROM model_models WHERE id='local-h3-model'").get()) addModel("local-h3-provider",{displayName:"MiniMax H3（本地）",modelKey:"minimax-h3-local",routes:[{taskType:"video",adapterType:"comfyui-h3-video",params:{durations:[5,10,15],fps:24,firstFrame:true}}]},"local-h3-model");
     if (!db.query("SELECT id FROM model_providers WHERE id='local-qwen-provider'").get()) saveProvider({name:"本地 Qwen 分镜服务",providerType:"qwen",location:"local",authType:"none",baseUrl:process.env.H3_STORYBOARD_URL||"http://127.0.0.1:8399"},"local-qwen-provider");
     if (!db.query("SELECT id FROM model_models WHERE id='local-qwen-model'").get()) addModel("local-qwen-provider",{displayName:"本地 Qwen",modelKey:"qwen-storyboard",routes:[{taskType:"text",adapterType:"local-qwen-storyboard"}]},"local-qwen-model");
     if (!getSetting(db,"defaultModel.text")) setSetting(db,"defaultModel.text","local-qwen-model");
     if (!getSetting(db,"defaultModel.video")) setSetting(db,"defaultModel.video","local-h3-model");
+    }
     setSetting(db,"modelProvidersMigrationV1","1");
   })();
   return { db, provider, providers:allProviders, models:listModels, addModel, saveProvider, resolve, connection, defaults, saveDefaults, checkLock, createJob, updateJob, findJob,
+    hasActiveTasks: () => [...textLocks.values()].some(count => count > 0)
+      || !!db.query("SELECT id FROM model_jobs WHERE status NOT IN ('succeeded','failed','cancelled','detached') LIMIT 1").get(),
     lockText: (providerId: string) => { textLocks.set(providerId,(textLocks.get(providerId)||0)+1); return ()=>textLocks.set(providerId,Math.max(0,(textLocks.get(providerId)||1)-1)); },
     deleteProvider: (id:string) => {checkLock(id);if(models(id).length || db.query("SELECT id FROM model_jobs WHERE providerId=? LIMIT 1").get(id)) throw modelError("CONFIG_REFERENCED","供应商仍关联模型或任务，请先停用",409);db.query("DELETE FROM model_providers WHERE id=?").run(id);},
     deleteModel: (id:string) => {const model=models().find(m=>m.id===id);if(!model)throw modelError("MODEL_UNAVAILABLE","模型不存在",404);checkLock(model.providerId);if(db.query("SELECT id FROM model_jobs WHERE modelId=? LIMIT 1").get(id)||Object.values(defaults()).includes(id))throw modelError("CONFIG_REFERENCED","模型仍被默认值或任务引用，请先停用",409); db.query("DELETE FROM model_models WHERE id=?").run(id);},

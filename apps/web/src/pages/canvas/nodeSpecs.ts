@@ -45,6 +45,7 @@ export type H3NodeData = {
   label: string;
   modelId?: string;
   jobId?: string;
+  jobStatus?: string;
   clientRequestId?: string;
   resultAssets?: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>;
   status?: NodeStatus;

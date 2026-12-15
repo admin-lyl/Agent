@@ -1,5 +1,5 @@
 <template>
-  <div class="appShell">
+  <div class="appShell" :inert="initializing || draftSaving || desktopFlushing">
     <homePage
       v-show="page === 'home'"
       :active="page === 'home'"
@@ -18,6 +18,7 @@
       @cancel="goHome"
       @confirm="createFromStoryboard" />
     <canvasPage
+      ref="canvasRef"
       v-else-if="page === 'canvas' && canvas && project"
       :key="canvas.id"
       :canvas-id="canvas.id"
@@ -30,12 +31,13 @@
       @back="backFromCanvas"
       @open-canvas="openCanvas"
       @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
-    <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" />
+    <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" @quick-setup="openSetup" />
+    <modelSetupDialog v-model="setupVisible" :initial-mode="setupMode" :initial-task-type="setupTaskType" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { h, onMounted, ref } from "vue";
+import { h, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import homePage from "./pages/home/index.vue";
 import storyboardPage from "./pages/storyboard/index.vue";
@@ -43,14 +45,18 @@ import type { StoryboardPlan } from "./pages/storyboard/storyboardApi";
 import canvasPage from "./pages/canvas/index.vue";
 import productionPlayer from "./pages/player/index.vue";
 import settingsDialog from "./pages/settings/settingsDialog.vue";
+import modelSetupDialog from "./pages/settings/modelSetupDialog.vue";
+import { uiStorage } from "./lib/uiStorage";
 import {
   createProjectCanvas,
+  getModelSetup,
   createProject,
   getProject,
   openProject as openProjectById,
   type Project,
   type ProjectCanvas,
   type ProjectDetail,
+  type ModelTaskType,
 } from "./pages/workspace/workspaceApi";
 
 const page = ref<"home" | "storyboard" | "canvas" | "player">("home");
@@ -68,6 +74,61 @@ const draftSaveDirectory = ref("");
 const storyboardSubmitting = ref(false);
 const settingsVisible = ref(false);
 const settingsCategory = ref<"text" | "image" | "media">("text");
+const setupVisible = ref(false);
+const setupMode = ref<"welcome" | "api" | "local">("welcome");
+const setupTaskType = ref<ModelTaskType>("text");
+const canvasRef = ref<InstanceType<typeof canvasPage>>();
+const initializing = ref(true);
+const draftSaving = ref(false);
+const desktopFlushing = ref(false);
+let startup: Promise<void> = Promise.resolve();
+let flushRequestId = "";
+
+async function flushDesktopShell(event: Event) {
+  if (new URLSearchParams(window.location.search).get("desktop") !== "1") return;
+  const requestId = String((event as CustomEvent<{ requestId?: string }>).detail?.requestId || "");
+  if (!requestId) return;
+  flushRequestId = requestId;
+  desktopFlushing.value = true;
+  let saved = false;
+  try {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await startup;
+    await nextTick();
+    if (storyboardSubmitting.value) throw new Error("正在创建项目，请稍后再退出");
+    if (page.value === "canvas" && !await canvasRef.value?.flushSave()) throw new Error("画布保存失败，请重试");
+    await uiStorage.flush();
+    saved = true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "保存创作进度失败");
+  }
+  if (flushRequestId === requestId) {
+    await fetch(`/api/desktop/save-flushed?saved=${saved ? 1 : 0}&requestId=${encodeURIComponent(requestId)}`, { method: "POST" }).catch(() => undefined);
+  }
+}
+
+function resumeDesktopEditing() { flushRequestId = ""; desktopFlushing.value = false; }
+onMounted(() => {
+  window.addEventListener("h3-desktop:flush-save", flushDesktopShell);
+  window.addEventListener("h3-desktop:resume-editing", resumeDesktopEditing);
+  window.addEventListener("open-model-setup", handleModelSetup);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("h3-desktop:flush-save", flushDesktopShell);
+  window.removeEventListener("h3-desktop:resume-editing", resumeDesktopEditing);
+  window.removeEventListener("open-model-setup", handleModelSetup);
+});
+
+function openSetup(mode: "welcome" | "api" | "local", taskType: ModelTaskType = "text") {
+  settingsVisible.value = false;
+  setupMode.value = mode;
+  setupTaskType.value = taskType;
+  setupVisible.value = true;
+}
+function handleModelSetup(event: Event) {
+  const taskType = (event as CustomEvent<{ taskType: ModelTaskType }>).detail?.taskType;
+  if (["text", "image", "video"].includes(taskType)) openSetup("welcome", taskType);
+}
 
 function openSettings(category: "text" | "image" | "media") {
   settingsCategory.value = category;
@@ -85,13 +146,18 @@ function syncUrl(projectId?: string, canvasId?: string) {
   window.history.replaceState(null, "", url);
 }
 
-function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string; saveDirectory?: string }) {
+async function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string; saveDirectory?: string }) {
+  if (draftSaving.value) return;
+  draftSaving.value = true;
   draftPrompt.value = payload.prompt;
   draftSaveDirectory.value = payload.saveDirectory || "";
   draftTextMode.value = payload.textMode || "rules";
   draftTextModelId.value = payload.textModelId || "";
-  localStorage.setItem("h3-creation-draft-v1", JSON.stringify({ version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value, saveDirectory: draftSaveDirectory.value }));
   page.value = "storyboard";
+  try {
+    await uiStorage.set("h3-creation-draft-v1", { version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value, saveDirectory: draftSaveDirectory.value });
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "草稿保存失败"); }
+  finally { draftSaving.value = false; }
 }
 
 async function resolveProjectCanvas(detail: ProjectDetail, requestedId?: string): Promise<ProjectCanvas> {
@@ -122,8 +188,10 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
   if (storyboardSubmitting.value) return;
   storyboardSubmitting.value = true;
   try {
+    await uiStorage.flush();
     const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate, directory: draftSaveDirectory.value || undefined });
-    localStorage.removeItem("h3-creation-draft-v1");
+    try { await uiStorage.set("h3-creation-draft-v1", null); }
+    catch { ElMessage.warning("项目已创建，但草稿清理失败；退出时会再次保存，请勿重复创建项目"); }
     draftSaveDirectory.value = "";
     project.value = { id: detail.id, name: detail.name };
     if (detail.firstCanvas) {
@@ -140,9 +208,10 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
         syncUrl(detail.id, detail.firstCanvas.id);
       }
     } else {
-      goHome();
+      await goHome();
     }
   } catch (error) {
+    if (["MODEL_SELECTION_REQUIRED", "MODEL_UNAVAILABLE"].includes((error as { errorCode?: string })?.errorCode || "")) openSetup("welcome", "video");
     ElMessage.error(error instanceof Error ? error.message : "创建项目失败");
   } finally {
     storyboardSubmitting.value = false;
@@ -220,9 +289,10 @@ function openCanvas(target: ProjectCanvas) {
   syncUrl(project.value.id, target.id);
 }
 
-function goHome() {
+async function goHome() {
   if (page.value === "storyboard") {
-    localStorage.removeItem("h3-creation-draft-v1");
+    try { await uiStorage.set("h3-creation-draft-v1", null); }
+    catch (error) { ElMessage.error(error instanceof Error ? error.message : "清理草稿失败"); return; }
     draftSaveDirectory.value = "";
   }
   page.value = "home";
@@ -235,13 +305,14 @@ function goHome() {
   syncUrl();
 }
 
-onMounted(async () => {
+async function restoreSession() {
+  await uiStorage.initialize();
   const params = new URLSearchParams(window.location.search);
   const projectId = params.get("project");
   const canvasId = params.get("canvas");
   if (!projectId) {
     try {
-      const draft = JSON.parse(localStorage.getItem("h3-creation-draft-v1") || "null");
+      const draft = await uiStorage.get("h3-creation-draft-v1");
       if (draft?.version === 1 && typeof draft.prompt === "string" && draft.prompt.trim()) {
         draftPrompt.value = draft.prompt; draftTextMode.value = draft.textMode === "model" ? "model" : "rules"; draftTextModelId.value = String(draft.textModelId || ""); draftSaveDirectory.value = typeof draft.saveDirectory === "string" ? draft.saveDirectory : ""; page.value = "storyboard";
       }
@@ -264,6 +335,13 @@ onMounted(async () => {
   } catch {
     /* 深链接失效时回到创作台 */
   }
+}
+
+onMounted(() => {
+  startup = restoreSession()
+    .then(async () => { if (!(await getModelSetup()).completed) openSetup("welcome"); })
+    .catch(error => { ElMessage.error(error instanceof Error ? error.message : "恢复创作进度失败"); })
+    .finally(() => { initializing.value = false; });
 });
 </script>
 

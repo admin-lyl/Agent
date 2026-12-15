@@ -18,7 +18,11 @@ import { createH3Client, type VideoJobState } from "./h3Client";
 import { createProductionManager } from "./production";
 import { createModelStore, modelError } from "./modelStore";
 import { installModelSettings } from "./modelSettings";
+import { createLocalModelManager, type LocalModelDependencies } from "./localModels/manager";
+import { installLocalModelRoutes } from "./localModels/routes";
 import { createModelMedia } from "./modelMedia";
+import { installUiState } from "./uiState";
+import { createActivity } from "./activity";
 import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
 import { composeVideoPrompt } from "./videoPrompt";
 import { assistantRequestSchema, assistantShotSchema, modelShotProposal, shotPlanningPrompt } from "./agentProposal";
@@ -314,42 +318,29 @@ async function storyboardServiceError(response: Response, fallback: string) {
 }
 
 async function requestH3Storyboard(input: z.infer<typeof storyboardPlanSchema>, timeoutMs = 20 * 60_000, connection?: { baseUrl: string; credential: string }, strict = false) {
+  if (!connection && !process.env.H3_STORYBOARD_URL) return null;
   const baseUrl = (connection?.baseUrl || process.env.H3_STORYBOARD_URL || "http://127.0.0.1:8399").replace(/\/$/, "");
-  const keyCandidates = [
-    connection?.credential,
-    process.env.H3_STORYBOARD_KEY,
-    "lenovo",
-    ...[
-      String.raw`\\wsl.localhost\H3-Ubuntu-24.04\home\h3\H3_project_app\webui_1116\extracted\data\access_key.txt`,
-      String.raw`D:\H3_project\data_snapshot\webui\access_key.txt`,
-    ].flatMap((file) => {
-      try { return existsSync(file) ? [readFileSync(file, "utf8").trim()] : []; } catch { return []; }
-    }),
-  ].filter((value, index, values): value is string => !!value && values.indexOf(value) === index);
+  // An explicit connection owns its credentials. Never try a developer's key
+  // or read credentials from another application's data directory.
+  const key = connection ? connection.credential : process.env.H3_STORYBOARD_KEY || "";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const planningBrief = buildStoryboardPlanningBrief(input.prompt, input);
-    let key = keyCandidates[0] || "";
-    let response: Response | undefined;
-    for (const candidate of keyCandidates) {
-      key = candidate;
-      response = await fetch(`${baseUrl}/api/storyboard?key=${encodeURIComponent(key)}`, {
+    const response = await fetch(`${baseUrl}/api/storyboard${key ? `?key=${encodeURIComponent(key)}` : ""}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         body: JSON.stringify({ brief: planningBrief, durationSeconds: input.duration, segments: input.shots, ratio: input.ratio, style: normalizeH3StoryboardStyle(input.style), pace: input.pace }),
         signal: controller.signal,
+        redirect: "error",
       });
-      if (response.status !== 401) break;
-    }
-    if (!response) return null;
     if (!response.ok) throw await storyboardServiceError(response, "本地分镜服务拒绝了这次规划");
     const started = await response.json() as { planning_id?: string };
     if (!started.planning_id) throw modelError("STORYBOARD_SERVICE_ERROR", "本地分镜服务没有返回 planning_id", 502);
     let payload: { status?: string; message?: string; result?: { title?: string; source?: string; durationSeconds?: number; shots?: Array<Record<string, unknown>> } } | undefined;
     while (!controller.signal.aborted) {
-      const status = await fetch(`${baseUrl}/api/storyboard/${encodeURIComponent(started.planning_id)}?key=${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${key}` }, signal: controller.signal,
+      const status = await fetch(`${baseUrl}/api/storyboard/${encodeURIComponent(started.planning_id)}${key ? `?key=${encodeURIComponent(key)}` : ""}`, {
+        headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: controller.signal, redirect: "error",
       });
       if (!status.ok) throw await storyboardServiceError(status, "本地分镜服务在查询进度时返回错误");
       payload = await status.json();
@@ -429,8 +420,12 @@ function canonicalProjectDirectory(directory: string) {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-export function createApp(database: Database, options: { dataDirectory: string }) {
+export function createApp(database: Database, options: { dataDirectory: string; webDirectory?: string; configure?: (app: express.Express) => void; localModels?: Partial<LocalModelDependencies> }) {
   const app = express();
+  options.configure?.(app);
+  const activity = createActivity();
+  const tracked = activity.track;
+  app.use(activity.middleware);
   const projectColumns = (database.query("PRAGMA table_info(projects)").all() as { name: string }[]).map((column) => column.name);
   if (!projectColumns.includes("source")) database.exec("ALTER TABLE projects ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'");
   if (!projectColumns.includes("lastOpenedAt")) database.exec("ALTER TABLE projects ADD COLUMN lastOpenedAt INTEGER NOT NULL DEFAULT 0");
@@ -463,7 +458,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
 
   const workspaceRoot = () => getWorkspaceRoot(database, options.dataDirectory);
   const defaultH3BaseUrl = () => (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/+$/, "");
-  const h3BaseUrl = () => modelStore.provider("local-h3-provider").baseUrl;
+  const h3BaseUrl = () => modelStore.providers().find(provider => provider.id === "local-h3-provider")?.baseUrl || getSetting(database, "h3BaseUrl") || defaultH3BaseUrl();
   const h3Client = () => createH3Client({ baseUrl: h3BaseUrl() });
   let production: ReturnType<typeof createProductionManager>;
 
@@ -627,6 +622,13 @@ export function createApp(database: Database, options: { dataDirectory: string }
       return { id: selected.model.id, duration };
     },
   });
+  const hasBackgroundWork = () => production.hasPendingWork() || modelMedia.hasPendingWork() || modelStore.hasActiveTasks()
+    || listProjects.all().some(project => production.isActive(project.id));
+  const localModels = createLocalModelManager(modelStore, options.dataDirectory, hasBackgroundWork, options.localModels);
+  app.locals.hasActiveTasks = () => activity.isActive() || hasBackgroundWork();
+  app.locals.beginShutdown = () => activity.beginShutdown(hasBackgroundWork);
+  app.locals.resumeAfterShutdown = activity.resume;
+  app.locals.prepareShutdown = () => localModels.shutdown();
   // Restarting the API resumes saved jobs using their existing ComfyUI task IDs.
   queueMicrotask(() => {
     for (const project of listProjects.all()) {
@@ -636,8 +638,10 @@ export function createApp(database: Database, options: { dataDirectory: string }
     }
   });
 
+  installUiState(app, database);
   app.use(express.json({ limit: "64mb" }));
-  installModelSettings(app, modelStore);
+  installModelSettings(app, modelStore, tracked);
+  installLocalModelRoutes(app, localModels, tracked);
   app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", immutable: true, fallthrough: false }));
 
   app.get("/api/settings/model", (_req, res) => {
@@ -661,11 +665,12 @@ export function createApp(database: Database, options: { dataDirectory: string }
       }, "请输入有效的 HTTP 或 HTTPS 服务地址"),
     }).parse(req.body);
     const normalized = baseUrl.replace(/\/+$/, "");
-    modelStore.saveProvider({ ...modelStore.provider("local-h3-provider"), baseUrl: normalized || defaultH3BaseUrl() }, "local-h3-provider");
+    const existing = modelStore.providers().find(provider => provider.id === "local-h3-provider");
+    modelStore.saveProvider({ name: "本地 H3 / ComfyUI", providerType: "comfyui", location: "local", authType: "none", ...existing, models: undefined, baseUrl: normalized || defaultH3BaseUrl() }, "local-h3-provider");
     res.json({ code: 200, data: { baseUrl: normalized || defaultH3BaseUrl(), configured: Boolean(normalized) }, message: "已保存" });
   });
 
-  app.post("/api/settings/model/test", async (req, res, next) => {
+  app.post("/api/settings/model/test", tracked(async (req, res, next) => {
     try {
       const { baseUrl } = z.object({ baseUrl: z.string().trim().min(1).max(2048).refine((value) => {
         try {
@@ -679,7 +684,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // ---------- 保存位置与目录浏览 ----------
   app.get("/api/workspace", (_req, res) => {
@@ -748,6 +753,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
         autoGenerate: z.boolean().optional(),
       })
       .parse(req.body);
+    // Fail before creating a project on disk when one-click production has no
+    // usable model. The user can configure one and retry the same draft safely.
+    if (autoGenerate && storyboard) modelStore.resolve(storyboard.videoModelId, "video");
     const root = workspaceRoot();
     const parent = normalizedProjectDirectory(directory ? resolve(directory) : root);
     if (!directoryExists(parent)) return res.status(404).json({ code: 404, data: null, message: "保存位置不存在，请重新选择" });
@@ -910,14 +918,14 @@ export function createApp(database: Database, options: { dataDirectory: string }
     res.sendFile(resolve(production.outputFile(project)));
   });
 
-  app.get("/api/projects/:id/production/poster", async (req, res, next) => {
+  app.get("/api/projects/:id/production/poster", tracked(async (req, res, next) => {
     try {
       const project = requireProject(req.params.id);
       if (!project || !await production.ensurePoster(project)) return res.status(404).json({ message: "成片封面尚未生成" });
       res.set({ "Cache-Control": "private, max-age=0, must-revalidate", "X-Content-Type-Options": "nosniff" });
       res.type("png").sendFile(resolve(production.posterFile(project)));
     } catch (error) { next(error); }
-  });
+  }));
 
   app.get("/api/projects/:id/production/shots/:shotId/tail-frame", (req, res) => {
     const project = requireProject(req.params.id);
@@ -1069,7 +1077,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     res.json({ code: 200, data: { id: canvas.id, name }, message: "已重命名" });
   });
 
-  app.delete("/api/canvases/:id", async (req, res, next) => {
+  app.delete("/api/canvases/:id", tracked(async (req, res, next) => {
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
     const project = findProject.get(canvas.projectId);
@@ -1090,7 +1098,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // ---------- 上传 ----------
   app.post("/api/uploads", express.raw({ type: () => true, limit: "512mb" }), (req, res) => {
@@ -1113,16 +1121,16 @@ export function createApp(database: Database, options: { dataDirectory: string }
   // 全局素材库：跨项目共用的图片 / 视频 / 音频文件树，页面按路径读写。
   const assetQuery = z.object({ path: z.string().trim().min(1).max(1024) });
 
-  app.get("/api/assets/list", async (_req, res, next) => {
+  app.get("/api/assets/list", tracked(async (_req, res, next) => {
     try {
       res.set("Cache-Control", "no-store");
       res.json({ code: 200, data: await listAssetTree(options.dataDirectory), message: "成功" });
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.get("/api/assets/read", async (req, res, next) => {
+  app.get("/api/assets/read", tracked(async (req, res, next) => {
     try {
       const path = typeof req.query.path === "string" ? req.query.path : "";
       const file = await readAssetFile(options.dataDirectory, path);
@@ -1134,9 +1142,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.put("/api/assets/save", express.raw({ type: () => true, limit: "100mb" }), async (req, res, next) => {
+  app.put("/api/assets/save", express.raw({ type: () => true, limit: "100mb" }), tracked(async (req, res, next) => {
     try {
       const path = typeof req.query.path === "string" ? req.query.path : "";
       const body = req.body as Buffer | undefined;
@@ -1150,9 +1158,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.post("/api/assets/mkdir", async (req, res, next) => {
+  app.post("/api/assets/mkdir", tracked(async (req, res, next) => {
     try {
       const { path } = assetQuery.parse(req.body);
       res
@@ -1161,9 +1169,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.post("/api/assets/rename", async (req, res, next) => {
+  app.post("/api/assets/rename", tracked(async (req, res, next) => {
     try {
       const { path, target } = z
         .object({ path: z.string().trim().min(1).max(1024), target: z.string().trim().min(1).max(1024) })
@@ -1172,9 +1180,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.delete("/api/assets/remove", async (req, res, next) => {
+  app.delete("/api/assets/remove", tracked(async (req, res, next) => {
     try {
       const { path } = assetQuery.parse(req.body);
       await removeAsset(options.dataDirectory, path);
@@ -1182,10 +1190,10 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // ---------- 项目内素材（插入画布时复制，项目文件夹自包含） ----------
-  app.get("/api/projects/:id/assets", async (req, res, next) => {
+  app.get("/api/projects/:id/assets", tracked(async (req, res, next) => {
     try {
       const project = requireProject(req.params.id);
       if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
@@ -1199,9 +1207,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.put("/api/projects/:id/assets", express.raw({ type: () => true, limit: "100mb" }), async (req, res, next) => {
+  app.put("/api/projects/:id/assets", express.raw({ type: () => true, limit: "100mb" }), tracked(async (req, res, next) => {
     try {
       const project = requireProject(req.params.id);
       if (!project) return res.status(404).json({ code: 404, data: null, message: "项目不存在" });
@@ -1231,10 +1239,10 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // ---------- 本地 MiniMax H3 / Agent ----------
-  app.post("/api/storyboard/analyze", async (req, res, next) => {
+  app.post("/api/storyboard/analyze", tracked(async (req, res, next) => {
     try {
       const { prompt } = z.object({ prompt: z.string().trim().min(1).max(12_000) }).parse(req.body);
       const brief = parseStoryboardBrief(prompt);
@@ -1295,9 +1303,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.post("/api/storyboard/plan", async (req, res, next) => {
+  app.post("/api/storyboard/plan", tracked(async (req, res, next) => {
     try {
       const input = storyboardPlanSchema.parse(req.body);
       const selected = input.textMode !== "rules" && (input.textMode === "model" || input.textModelId) ? modelStore.resolve(input.textModelId, "text") : undefined;
@@ -1411,7 +1419,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   const videoResult = (state: VideoJobState) => {
     if (!state.file) return state;
@@ -1423,7 +1431,7 @@ export function createApp(database: Database, options: { dataDirectory: string }
     return { ...state, url: `/api/model/output?${query}` };
   };
 
-  app.post("/api/model/jobs", async (req, res, next) => {
+  app.post("/api/model/jobs", tracked(async (req, res, next) => {
     try {
       const canvas = findCanvas.get(String(req.body.canvasId || ""));
       if (!canvas || canvas.projectId !== req.body.projectId) throw modelError("CANVAS_NOT_FOUND", "画布不属于当前项目", 404);
@@ -1432,17 +1440,17 @@ export function createApp(database: Database, options: { dataDirectory: string }
       const data = await modelMedia.submit({ ...req.body, prompt: req.body.taskType === "video" ? composeVideoPrompt(req.body) : req.body.prompt });
       res.status(202).json({ code: 202, data, message: "生成任务已提交" });
     } catch (error) { next(error); }
-  });
-  app.get("/api/model/jobs/:jobId", async (req, res, next) => {
+  }));
+  app.get("/api/model/jobs/:jobId", tracked(async (req, res, next) => {
     try { res.json({ code: 200, data: await modelMedia.refresh(req.params.jobId), message: "成功" }); }
     catch (error) { next(error); }
-  });
-  app.post("/api/model/jobs/:jobId/cancel", async (req, res, next) => {
+  }));
+  app.post("/api/model/jobs/:jobId/cancel", tracked(async (req, res, next) => {
     try { res.json({ code: 200, data: await modelMedia.cancel(req.params.jobId), message: "任务状态已更新" }); }
     catch (error) { next(error); }
-  });
+  }));
 
-  app.post("/api/model/video", async (req, res, next) => {
+  app.post("/api/model/video", tracked(async (req, res, next) => {
     try {
       const parsed = videoInputSchema.parse(req.body);
       const input = await prepareVideoInput(parsed);
@@ -1451,9 +1459,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.get("/api/model/video/status/:promptId", async (req, res, next) => {
+  app.get("/api/model/video/status/:promptId", tracked(async (req, res, next) => {
     try {
       const promptId = z.string().trim().min(1).max(128).parse(req.params.promptId);
       const state = await h3Client().videoStatus(promptId);
@@ -1461,9 +1469,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.post("/api/model/video/recover", async (req, res, next) => {
+  app.post("/api/model/video/recover", tracked(async (req, res, next) => {
     try {
       const parsed = videoInputSchema.parse(req.body);
       const input = await prepareVideoInput(parsed);
@@ -1473,9 +1481,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.get("/api/model/output", async (req, res, next) => {
+  app.get("/api/model/output", tracked(async (req, res, next) => {
     try {
       const file = z.object({ filename: z.string().min(1), subfolder: z.string().optional(), type: z.string().optional() }).parse(req.query);
       const output = await h3Client().output(file, req.headers.range);
@@ -1494,9 +1502,9 @@ export function createApp(database: Database, options: { dataDirectory: string }
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  app.post("/api/agent/chat", async (req, res, next) => {
+  app.post("/api/agent/chat", tracked(async (req, res, next) => {
     try {
       const { message, canvasId, shot: snapshot } = assistantRequestSchema.parse(req.body);
       const canvas = findCanvas.get(canvasId);
@@ -1520,18 +1528,18 @@ export function createApp(database: Database, options: { dataDirectory: string }
       const proposal = modelShotProposal(shot, result, message);
       res.json({ code: 200, data: { proposal }, message: "建议已生成，确认后才会修改画布" });
     } catch (error) { next(error); }
-  });
+  }));
 
-  app.get("/api/model/health", async (_req, res, next) => {
+  app.get("/api/model/health", tracked(async (_req, res, next) => {
     try {
       res.json({ code: 200, data: await h3Client().health(), message: "成功" });
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // 生产模式下直接托管已构建的前端，SPA 路由回退到 index.html。
-  const webDist = resolve(import.meta.dir, "../../web/dist");
+  const webDist = options.webDirectory ?? resolve(import.meta.dir, "../../web/dist");
   if (existsSync(webDist)) {
     app.use(express.static(webDist));
     app.use((req, res, next) => {

@@ -1,0 +1,12 @@
+{
+  "name": "@h3-video/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/build.ts dev",
+    "build": "bun scripts/build.ts build",
+    "package": "bun scripts/build.ts package",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": { "electrobun": "2.0.7", "typescript": "^5.8.0", "bun-types": "^1.2.0" }
+}

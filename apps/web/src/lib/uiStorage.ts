@@ -1,0 +1,117 @@
+export type CreationDraft = {
+  version: 1;
+  draftId: string;
+  prompt: string;
+  textMode: "model" | "rules";
+  textModelId: string;
+  saveDirectory: string;
+};
+export type UiState = {
+  "h3-creation-draft-v1": CreationDraft | null;
+  "h3-recent-save-directories-v1": string[] | null;
+};
+type Key = keyof UiState;
+const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1"];
+
+export function createUiStorage(options: {
+  desktop: boolean;
+  local: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  request?: typeof fetch;
+}) {
+  const request = options.request ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const cache: Partial<UiState> = {};
+  let initialized: Promise<void> | undefined;
+  let tail: Promise<void> = Promise.resolve();
+  const pending = new Map<Key, { value: UiState[Key] }>();
+
+  function localValue(key: Key): UiState[Key] {
+    try {
+      const value = JSON.parse(options.local.getItem(key) || "null");
+      if (key === "h3-recent-save-directories-v1") return Array.isArray(value) && value.every(item => typeof item === "string") ? value.slice(0, 5) : null;
+      return value?.version === 1 && typeof value.prompt === "string" && typeof value.draftId === "string" ? value : null;
+    } catch { return null; }
+  }
+
+  async function remoteWrite(key: Key, value: UiState[Key]) {
+    const response = await request(`/api/ui-state/${key}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error("创作进度保存失败，请重试后再退出");
+  }
+
+  function initialize(): Promise<void> {
+    if (!initialized) initialized = (async () => {
+      if (options.desktop) {
+        const response = await request("/api/ui-state", { signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) throw new Error("恢复创作进度失败，请重试");
+        const { data } = await response.json() as { data: Partial<UiState> };
+        for (const key of keys) {
+          if (Object.hasOwn(data, key)) Object.assign(cache, { [key]: data[key] });
+          else {
+            const value = localValue(key);
+            if (value !== null) await remoteWrite(key, value);
+            Object.assign(cache, { [key]: value });
+          }
+          // Delete a legacy entry only after its persistent copy (or tombstone) is known.
+          try { options.local.removeItem(key); } catch { /* WebView storage may be disabled. */ }
+        }
+      } else {
+        for (const key of keys) Object.assign(cache, { [key]: localValue(key) });
+      }
+    })().catch(error => { initialized = undefined; throw error; });
+    return initialized;
+  }
+
+  function enqueue(work: () => Promise<void>) {
+    const result = tail.then(work);
+    // Retain failed values for flush(), but keep the queue usable for later edits/deletions.
+    tail = result.catch(() => undefined);
+    return result;
+  }
+
+  async function write(key: Key, change: { value: UiState[Key] }) {
+    await initialize();
+    if (options.desktop) await remoteWrite(key, change.value);
+    else if (change.value === null) options.local.removeItem(key);
+    else options.local.setItem(key, JSON.stringify(change.value));
+    Object.assign(cache, { [key]: change.value });
+    if (pending.get(key) === change) pending.delete(key);
+  }
+
+  return {
+    initialize,
+    async get<K extends Key>(key: K): Promise<UiState[K]> {
+      await initialize();
+      await tail;
+      return structuredClone((pending.has(key) ? pending.get(key)!.value : cache[key] ?? null) as UiState[K]);
+    },
+    set<K extends Key>(key: K, value: UiState[K]) {
+      // Vue refs may contain proxies, which structuredClone cannot copy. Persist a JSON snapshot.
+      const change = { value: JSON.parse(JSON.stringify(value)) as UiState[K] };
+      pending.set(key, change);
+      return enqueue(() => write(key, change));
+    },
+    async flush() {
+      await initialize();
+      // Include writes queued while an earlier save is still running.
+      for (;;) {
+        const current = tail;
+        await current;
+        if (tail !== current) continue;
+        if (!pending.size) return;
+        for (const [key, change] of [...pending]) await enqueue(() => write(key, change));
+      }
+    },
+  };
+}
+
+export const uiStorage = createUiStorage({
+  desktop: typeof window !== "undefined" && new URLSearchParams(window.location.search).get("desktop") === "1",
+  // Access lazily so tests and environments with disabled browser storage can import this module.
+  local: {
+    getItem: key => localStorage.getItem(key),
+    setItem: (key, value) => localStorage.setItem(key, value),
+    removeItem: key => localStorage.removeItem(key),
+  },
+});

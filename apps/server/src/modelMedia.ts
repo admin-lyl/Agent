@@ -97,8 +97,25 @@ function safeRemoteUrl(value: string) {
 
 export function createModelMedia(options: MediaOptions) {
   const active = new Map<string, Promise<unknown>>();
+  const submitting = new Set<string>();
+  // A restarted process cannot know whether an interrupted POST reached its provider.
+  for (const row of options.store.db.query("SELECT id FROM model_jobs WHERE status='submitting'").all() as { id: string }[]) {
+    options.store.updateJob(row.id, "submission_unknown", { errorCode: "SUBMISSION_UNKNOWN", error: "应用在提交期间退出，结果尚未确认；请先核对远端任务或停止跟踪" });
+  }
+  let pendingOperations = 0;
+  async function track<T>(work: () => Promise<T>) {
+    pendingOperations++;
+    try { return await work(); }
+    finally { pendingOperations--; }
+  }
   const readJob = (id: string) => options.store.findJob(id) as StoredJob;
-  const update = (id: string, status: string, data: Record<string, unknown> = {}) => options.store.updateJob(id, status, data) as StoredJob;
+  const update = (id: string, status: string, data: Record<string, unknown> = {}) => {
+    const current = readJob(id);
+    // A late polling/materialization result must not restart a detached task.
+    if (current && ["cancelled", "detached"].includes(current.status)) return current;
+    if (current?.status === "failed" && current.errorCode === "LOCAL_SERVICE_STOPPED") return current;
+    return options.store.updateJob(id, status, data) as StoredJob;
+  };
   const resolveForJob = (job: StoredJob) => {
     const model = options.store.resolve(job.modelId, job.taskType, job.projectId, true);
     const snapshot = job.routeSnapshot;
@@ -194,6 +211,7 @@ export function createModelMedia(options: MediaOptions) {
       data: { taskType: input.taskType, projectId: input.projectId, canvasId: input.canvasId, nodeId: input.nodeId, inputSnapshot: input, effectiveParams: effectiveInput.params, requestFingerprint,
         routeSnapshot: { routeId: model.route.id, adapterType: model.route.adapterType, modelKey: model.model.modelKey, baseUrl: model.baseUrl, params: model.route.params } } }) as StoredJob;
     if (job.reused) return publicJob(readJob(job.id));
+    submitting.add(job.id);
     try {
       if (model.route.adapterType === "comfyui-h3-video") {
         const client = createH3Client({ baseUrl: model.baseUrl });
@@ -226,8 +244,12 @@ export function createModelMedia(options: MediaOptions) {
     } catch (error) {
       const uncertain = (error as { submissionUncertain?: boolean }).submissionUncertain === true;
       if (job.status === "materializing") return publicJob(update(job.id, "output_pending", { errorCode: (error as any)?.errorCode || "OUTPUT_SAVE_FAILED", error: error instanceof Error ? error.message : String(error) }));
-      update(job.id, uncertain ? "submission_unknown" : "failed", { errorCode: (error as any)?.errorCode || "MEDIA_SUBMIT_FAILED", error: error instanceof Error ? error.message : String(error) });
+      const failed = update(job.id, uncertain ? "submission_unknown" : "failed", { errorCode: (error as any)?.errorCode || "MEDIA_SUBMIT_FAILED", error: error instanceof Error ? error.message : String(error) });
+      // Return the persisted ID so callers can inspect or explicitly detach an uncertain job.
+      if (uncertain) return publicJob(failed);
       throw error;
+    } finally {
+      submitting.delete(job.id);
     }
   }
 
@@ -295,9 +317,12 @@ export function createModelMedia(options: MediaOptions) {
   }
 
   async function cancel(id: string) {
+    if (active.has(id)) await active.get(id);
     const job = readJob(id);
     if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
-    if (terminal.has(job.status)) return publicJob(job);
+    if (terminal.has(job.status) && job.status !== "submission_unknown") return publicJob(job);
+    if (job.status === "submitting" && submitting.has(id)) throw modelError("SUBMISSION_IN_PROGRESS", "任务正在提交，请等待提交结果后再停止跟踪", 409);
+    if (job.status === "submission_unknown" || job.status === "submitting") return publicJob(update(id, "detached", { error: "提交结果尚未确认，已停止跟踪；远端任务可能仍会执行或计费" }));
     const model = resolveForJob(job);
     if (model.route.adapterType === "comfyui-h3-video" && job.remoteJobId) {
       const result = await createH3Client({ baseUrl: model.baseUrl }).cancelVideo(job.remoteJobId);
@@ -305,5 +330,11 @@ export function createModelMedia(options: MediaOptions) {
     }
     return publicJob(update(id, "detached", { error: "供应商不支持可靠取消，应用已停止跟踪；远端任务可能仍会执行或计费" }));
   }
-  return { submit, refresh, cancel, get: (id: string) => publicJob(readJob(id)) };
+  return {
+    submit: (input: unknown) => track(() => submit(input)),
+    refresh: (id: string) => track(() => refresh(id)),
+    cancel: (id: string) => track(() => cancel(id)),
+    hasPendingWork: () => pendingOperations > 0,
+    get: (id: string) => publicJob(readJob(id)),
+  };
 }

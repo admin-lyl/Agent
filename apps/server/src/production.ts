@@ -996,7 +996,15 @@ export function createProductionManager(options: {
     const state = read(project);
     if (!state) throw Object.assign(new Error("项目没有制作任务"), { status: 404 });
     if (state.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请先重试停止并等待确认"), { status: 409 });
-    for (const shot of state.shots) if (shot.status === "failed") { shot.status = "pending"; shot.error = undefined; }
+    for (const shot of state.shots) if (shot.status === "failed") {
+      if (shot.jobId && options.media && ["failed", "cancelled", "detached"].includes(options.media.get(shot.jobId).status)) {
+        shot.jobId = undefined;
+        shot.promptId = undefined;
+        shot.clientRequestId = `production-retry-${randomUUID()}`;
+        shot.submissionUncertain = false;
+      }
+      shot.status = "pending"; shot.error = undefined;
+    }
     if (state.merge.status === "failed") state.merge = { status: "pending" };
     state.progress = Math.round(state.shots.filter((shot) => shot.status === "done").length / state.shots.length * 85);
     state.status = "queued";
@@ -1109,6 +1117,7 @@ export function createProductionManager(options: {
 
   return {
     read, summary, detail, create, start, remix, regenerateShot, pause, retry, stop, ensure, syncCanvas,
+    hasPendingWork: () => active.size > 0 || stopping.size > 0 || posterTasks.size > 0,
     isActive: (id: string) => {
       const project = options.findProject(id);
       return (!!runtimes.get(id)?.started && active.has(id)) || stopping.has(id) || !!(project && read(project)?.status === "stopping");

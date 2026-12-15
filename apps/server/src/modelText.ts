@@ -16,19 +16,30 @@ export async function modelRequest(model: ResolvedModel, path: string, body?: un
   const base = normalizeBaseUrl(model.baseUrl);
   const url = base+"/"+path.replace(/^\/+/,"");
   const controller = AbortSignal.timeout(options.timeoutMs || model.provider.timeoutMs);
-  const init: RequestInit = {method:options.method || (body===undefined?"GET":"POST"),headers:connectionHeaders(model),body:body===undefined?undefined:JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error"};
+  const method = (options.method || (body === undefined ? "GET" : "POST")).toUpperCase();
+  const safeToRetry = method === "GET" || method === "HEAD";
+  const init: RequestInit = {method,headers:connectionHeaders(model),body:body===undefined?undefined:JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error"};
+  const connectionFailure = (error: unknown) => Object.assign(
+    modelError(safeToRetry ? "CONNECTION_FAILED" : "SUBMISSION_UNKNOWN", redact(
+      connectionErrorMessage(error) + (safeToRetry ? "" : "；提交结果不确定，请先核对远端任务，避免重复生成"),
+      [model.credential, ...Object.values(model.headers)],
+    ), 502),
+    { submissionUncertain: !safeToRetry },
+  );
   let response: Response | undefined;
-  // 连接被对端重置（Bun 报 socket connection was closed）时重试一次：这类失败发生在拿到响应之前，不会重复生成。
+  // A lost response does not prove that a generation request was rejected.
   for (let attempt = 0; attempt < 2; attempt++) {
     try { response = await fetch(url, init); break; }
     catch (error) {
-      const retryable = attempt === 0 && isConnectionReset(error) && !options.signal?.aborted && !controller.aborted;
+      const retryable = safeToRetry && attempt === 0 && isConnectionReset(error) && !options.signal?.aborted && !controller.aborted;
       if (retryable) { await new Promise(resolve => setTimeout(resolve, 300)); continue; }
-      throw modelError("CONNECTION_FAILED", redact(connectionErrorMessage(error),[model.credential,...Object.values(model.headers)]),502);
+      throw connectionFailure(error);
     }
   }
   if (!response) throw modelError("CONNECTION_FAILED", "模型服务连接失败", 502);
-  const text = await response.text();
+  let text: string;
+  try { text = await response.text(); }
+  catch (error) { throw connectionFailure(error); }
   if(text.length>16*1024*1024)throw modelError("RESPONSE_TOO_LARGE","模型响应过大",502);
   let result: Record<string,any>; try { result=JSON.parse(text); } catch { result={message:text}; }
   if (!response.ok) {
@@ -43,7 +54,7 @@ function isConnectionReset(error: unknown) {
 }
 function connectionErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  if (/ECONNRESET|socket connection was closed|connection closed|other side closed/i.test(message)) return "模型服务连接被重置（已自动重试 1 次），请稍后重试";
+  if (/ECONNRESET|socket connection was closed|connection closed|other side closed/i.test(message)) return "模型服务连接被重置";
   if (/ECONNREFUSED/i.test(message)) return "模型服务拒绝连接，请检查服务地址与端口";
   return "模型服务连接失败：" + message;
 }

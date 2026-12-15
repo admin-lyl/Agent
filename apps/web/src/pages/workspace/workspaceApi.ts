@@ -23,6 +23,12 @@ export type ModelProvider = { id: string; name: string; providerType: string; lo
 export type ModelAdapterInfo = { id: string; label: string; taskType: ModelTaskType; implemented: boolean };
 export type ModelDefaults = { text: string; image: string; video: string; textMode: "model" | "rules" };
 export type ModelConnectionCheck = { endpoint?: string; authentication?: string; model?: string; message?: string; ready?: boolean; reachable?: boolean; checkedAt?: number };
+export type ConnectionPreset = {
+  id: string; name: string; providerType: string; baseUrl: string;
+  location: "cloud" | "local"; authType: "none" | "bearer" | "anthropic-api-key";
+  capabilities: Array<{ taskType: ModelTaskType; adapterType: string; modelHint: string; modelKey?: string }>;
+};
+export type LocalServiceCheck = ModelConnectionCheck & { presetId: string; baseUrl: string };
 
 export type WorkspaceEntry = { name: string; path: string; type: "directory" };
 
@@ -118,15 +124,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
   const raw = response.clone();
   const payload = (await response.json().catch(() => undefined)) as
-    | { code: number; data: T; message: string }
+    | { code: number; data: T; message: string; errorCode?: string }
     | undefined;
   if (!response.ok) {
     const responseText = payload?.message ? "" : await raw.text().catch(() => "");
     const snippet = responseText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
     const message = payload?.message || (snippet ? `请求失败（HTTP ${response.status}）：${snippet}` : `请求失败（HTTP ${response.status}）`);
-    const error = new Error(message) as Error & { status?: number; data?: unknown };
+    const error = new Error(message) as Error & { status?: number; data?: unknown; errorCode?: string };
     error.status = response.status;
     error.data = payload?.data;
+    error.errorCode = payload?.errorCode;
     throw error;
   }
   return payload?.data as T;
@@ -167,6 +174,10 @@ export function getModelDefaults() { return request<ModelDefaults>("/api/setting
 export function saveModelDefaults(input: Partial<ModelDefaults>) { return request<ModelDefaults>("/api/settings/model-defaults", json(input, "PUT")); }
 export function probeProvider(input: Record<string, unknown>) { return request<ModelConnectionCheck>("/api/settings/providers/probe", json(input)); }
 export function readProviderCatalog(input: Record<string, unknown>) { return request<Array<{ modelKey: string; displayName: string }>>("/api/settings/providers/catalog", json(input)); }
+export function getModelSetup() { return request<{ completed: boolean; presets: ConnectionPreset[] }>("/api/settings/setup"); }
+export function completeModelSetup() { return request<{ completed: boolean }>("/api/settings/setup/complete", json({})); }
+export function discoverLocalServices() { return request<LocalServiceCheck[]>("/api/settings/setup/discover", json({})); }
+export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults }>("/api/settings/setup/connection", json(input)); }
 export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
 export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
 export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }

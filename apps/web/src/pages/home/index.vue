@@ -166,14 +166,13 @@
           <div v-if="loading" class="projectLoading">正在读取项目…</div>
           <div v-else-if="projects.length" class="projectGrid">
             <projectMediaCard v-for="project in projects.slice(0, 5)" :key="project.id" :project="project" @open="openMedia" @open-canvas="openProductionCanvas" @rename="rename" @remove="remove" />
-            <button class="newProjectCard" @click="openCreateDialog">
-              <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
+            <button class="newProjectCard" type="button" @click="openExistingProject">
+              <span class="newProjectIcon">↗</span><strong>打开已有项目</strong><span>选择项目文件夹并打开</span>
             </button>
           </div>
-          <button v-else class="firstProjectCard" @click="openCreateDialog">
-            <span class="newProjectIcon">＋</span><strong>创建第一个项目</strong>
-            <span>新建项目，或打开已有项目文件夹</span>
-            <b>新建项目　↗</b>
+          <button v-else class="firstProjectCard" type="button" @click="openExistingProject">
+            <span class="newProjectIcon">↗</span><strong>打开已有项目</strong>
+            <span>选择项目文件夹并打开</span>
           </button>
         </section>
       </div>
@@ -193,8 +192,8 @@
         </div>
         <div v-if="projects.length" class="projectGrid">
           <projectMediaCard v-for="project in projects" :key="project.id" :project="project" @open="openMedia" @open-canvas="openProductionCanvas" @rename="rename" @remove="remove" />
-          <button class="newProjectCard" @click="openCreateDialog">
-            <span class="newProjectIcon">＋</span><strong>新建项目</strong><span>新建，或打开已有项目文件夹</span>
+          <button class="newProjectCard" type="button" @click="openExistingProject">
+            <span class="newProjectIcon">↗</span><strong>打开已有项目</strong><span>选择项目文件夹并打开</span>
           </button>
         </div>
         <div v-else class="emptyProjects">
@@ -233,6 +232,7 @@ import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
 import projectMediaCard from "./projectMediaCard.vue";
 import { listAssets } from "../../lib/assetApi";
+import { uiStorage } from "../../lib/uiStorage";
 import { getModelDefaults, listModels, type ModelRecord } from "../workspace/workspaceApi";
 import {
   deleteProject,
@@ -268,6 +268,7 @@ const workspace = ref<WorkspaceInfo>();
 const saveDirectory = ref("");
 const prompt = ref("");
 const textChoice = ref("");
+let scriptChoiceWasPicked = false;
 const textModels = ref<ModelRecord[]>([]);
 const promptEl = ref<HTMLTextAreaElement>();
 const modelPopoverRef = ref<{ hide: () => void }>();
@@ -284,10 +285,11 @@ const scriptChoices = computed(() => [
   })),
 ]);
 const selectedScriptModel = computed(() => textModels.value.find((model) => model.id === textChoice.value));
-const scriptModelLabel = computed(() => scriptChoices.value.find((item) => item.value === textChoice.value)?.label ?? "正在读取模型…");
+const scriptModelLabel = computed(() => scriptChoices.value.find((item) => item.value === textChoice.value)?.label ?? (textChoice.value ? "模型不可用，请重新选择" : "选择文本模型"));
 const scriptModelTitle = computed(() => selectedScriptModel.value ? modelLabel(selectedScriptModel.value) : "脚本模型：决定分镜规划与镜头脚本");
 const scriptModelIsRemote = computed(() => !!selectedScriptModel.value && selectedScriptModel.value.location !== "local");
 function pickScriptModel(value: string) {
+  scriptChoiceWasPicked = true;
   textChoice.value = value;
   modelPopoverRef.value?.hide();
 }
@@ -300,7 +302,7 @@ async function loadTextModels() {
   try {
     const [models, defaults] = await Promise.all([listModels("text", true), getModelDefaults()]);
     textModels.value = models;
-    if (!textChoice.value) textChoice.value = defaults.textMode === "rules" ? "rules" : defaults.text;
+    if (!scriptChoiceWasPicked) textChoice.value = defaults.textMode === "rules" ? "rules" : defaults.text;
   } catch { if (!textChoice.value) textChoice.value = "rules"; }
 }
 onMounted(() => { void loadTextModels(); window.addEventListener("model-settings-changed", loadTextModels); });
@@ -400,8 +402,8 @@ async function load(background = false) {
     workspace.value = workspaceInfo;
     if (!saveDirectory.value) saveDirectory.value = workspaceInfo.root;
     if (!recentSaveDirectories.value.length) {
-      try { recentSaveDirectories.value = JSON.parse(localStorage.getItem("h3-recent-save-directories-v1") || "[]"); } catch { recentSaveDirectories.value = []; }
-      rememberSaveDirectory(workspaceInfo.root);
+      recentSaveDirectories.value = await uiStorage.get("h3-recent-save-directories-v1") || [];
+      await rememberSaveDirectory(workspaceInfo.root);
     }
     projects.value = projectList.map((project) => productionBusy.value[project.id] ? projects.value.find((item) => item.id === project.id) ?? project : project);
     errorMessage.value = "";
@@ -476,10 +478,10 @@ async function onPickerSelect(path: string) {
   await selectSaveDirectory(path);
 }
 
-function rememberSaveDirectory(directory: string) {
+async function rememberSaveDirectory(directory: string) {
   if (!directory) return;
   recentSaveDirectories.value = [directory, ...recentSaveDirectories.value.filter((item) => item !== directory)].slice(0, 5);
-  localStorage.setItem("h3-recent-save-directories-v1", JSON.stringify(recentSaveDirectories.value));
+  await uiStorage.set("h3-recent-save-directories-v1", recentSaveDirectories.value);
 }
 
 async function selectSaveDirectory(directory: string) {
@@ -487,7 +489,7 @@ async function selectSaveDirectory(directory: string) {
     const result = await setWorkspace(directory);
     workspace.value = { ...result, exists: true };
     saveDirectory.value = result.root;
-    rememberSaveDirectory(result.root);
+    await rememberSaveDirectory(result.root);
     savePopoverRef.value?.hide();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "更新保存位置失败");

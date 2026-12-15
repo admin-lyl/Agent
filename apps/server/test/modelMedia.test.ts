@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createModelMedia } from "../src/modelMedia";
 import { createModelStore } from "../src/modelStore";
 import { writeProjectAsset } from "../src/projectAssets";
@@ -52,6 +54,40 @@ afterEach(() => {
 });
 
 describe("unified media jobs", () => {
+  test("keeps an uncertain submission addressable, deduplicated and explicitly detachable", async () => {
+    let accepted = 0;
+    const resetServer = createServer((req) => {
+      req.resume();
+      req.on("end", () => { accepted++; req.socket.destroy(); });
+    });
+    await new Promise<void>(resolve => resetServer.listen(0, "127.0.0.1", resolve));
+    try {
+      store.saveProvider({ ...store.provider("test-image-provider"), models: undefined, baseUrl: `http://127.0.0.1:${(resetServer.address() as AddressInfo).port}` }, "test-image-provider");
+      const project = { id: "project-1", directory: join(directory, "project") };
+      const media = createModelMedia({ store, findProject: () => project, readReference: async () => { throw new Error("not used"); }, writeAsset: async () => { throw new Error("not used"); } });
+      const input = { clientRequestId: "uncertain-request-001", taskType: "image", modelId: "test-image-model", projectId: project.id, canvasId: "canvas-1", nodeId: "node-1", prompt: "mock only" };
+      const job = await media.submit(input);
+      expect(job.status).toBe("submission_unknown");
+      expect((await media.submit(input)).jobId).toBe(job.jobId);
+      expect(accepted).toBe(1);
+      expect(store.hasActiveTasks()).toBe(true);
+      await expect(media.submit({ ...input, clientRequestId: "uncertain-request-002" })).rejects.toMatchObject({ errorCode: "NODE_BUSY" });
+      expect((await media.cancel(job.jobId)).status).toBe("detached");
+      expect(store.hasActiveTasks()).toBe(false);
+    } finally {
+      await new Promise<void>(resolve => { resetServer.close(() => resolve()); resetServer.closeAllConnections(); });
+    }
+  });
+
+  test("recovered submissions from an interrupted process can be detached without a new POST", async () => {
+    const job = store.createJob({ clientRequestId: "interrupted-request", providerId: "test-image-provider", modelId: "test-image-model" });
+    const media = createModelMedia({ store, findProject: () => null, readReference: async () => { throw new Error("not used"); }, writeAsset: async () => { throw new Error("not used"); } });
+    expect(media.get(job.id).status).toBe("submission_unknown");
+    expect((await media.cancel(job.id)).status).toBe("detached");
+    expect(submitted).toBe(0);
+    expect(store.hasActiveTasks()).toBe(false);
+  });
+
   test("deduplicates submission, polls ComfyUI, and materializes its output", async () => {
     const project = { id: "project-1", directory: join(directory, "project") };
     const media = createModelMedia({ store, findProject: id => id === project.id ? project : null,
@@ -144,6 +180,40 @@ describe("unified media jobs", () => {
 });
 
 describe("provider credentials", () => {
+  test("preserves masked authentication headers through edits and honors replacement, clearing and removal", () => {
+    const id = "header-provider";
+    store.saveProvider({ name: "Custom", baseUrl: "https://example.com", headers: { "X-Custom-Token": "private-token", "X-Region": "test" } }, id);
+    const editable = store.provider(id);
+    expect(editable.headers).toEqual({ "X-Custom-Token": "••••••", "X-Region": "test" });
+    store.saveProvider({ ...editable, name: "Renamed" }, id);
+    expect(store.connection(id).headers).toEqual({ "X-Custom-Token": "private-token", "X-Region": "test" });
+    const row = db.query("SELECT data,secret FROM model_providers WHERE id=?").get(id);
+    expect(JSON.stringify(row)).not.toContain("private-token");
+
+    store.saveProvider({ ...store.provider(id), headers: { "x-custom-token": "••••••" } }, id);
+    expect(store.connection(id).headers).toEqual({ "x-custom-token": "private-token" });
+    store.saveProvider({ ...store.provider(id), headers: { "x-custom-token": "replacement" } }, id);
+    expect(store.connection(id).headers["x-custom-token"]).toBe("replacement");
+    store.saveProvider({ ...store.provider(id), headers: { "x-custom-token": "" } }, id);
+    expect(store.connection(id).headers).toEqual({});
+    store.saveProvider({ ...store.provider(id), headers: { "X-Custom-Token": "another" } }, id);
+    store.saveProvider({ ...store.provider(id), headers: {} }, id);
+    expect(store.connection(id).headers).toEqual({});
+    expect(() => store.saveProvider({ ...store.provider(id), headers: { "X-Custom-Token": "••••••" } }, id)).toThrow("没有已保存的密钥");
+  });
+
+  test("allows display-name edits with masked headers while retaining connection locks", () => {
+    const id = "busy-header-provider";
+    store.saveProvider({ name: "Busy", baseUrl: "https://example.com", headers: { "X-Token": "secret" } }, id);
+    const job = store.createJob({ clientRequestId: "busy-request-001", providerId: id, modelId: "model" });
+    store.saveProvider({ ...store.provider(id), name: "Renamed" }, id);
+    expect(store.connection(id).headers["X-Token"]).toBe("secret");
+    expect(() => store.saveProvider({ ...store.provider(id), headers: {} }, id)).toThrow("未完成任务");
+    store.updateJob(job.id, "detached");
+    store.saveProvider({ ...store.provider(id), headers: {} }, id);
+    expect(store.connection(id).headers).toEqual({});
+  });
+
   test("encrypts credentials at rest and never returns plaintext", () => {
     store.saveProvider({ name: "Cloud", providerType: "custom", location: "cloud", baseUrl: "https://example.com/v1", authType: "bearer", credentialAction: "replace", credential: "sk-super-secret", headers: {}, timeoutMs: 10_000, enabled: true }, "cloud-provider");
     store.addModel("cloud-provider", { displayName: "Text", modelKey: "text-model", routes: [{ taskType: "text", adapterType: "openai-chat" }] }, "cloud-model");

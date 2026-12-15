@@ -7,6 +7,33 @@ import { copySingleShotOutput, createProductionManager, type ProductionShot } fr
 const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;
 let comfyServer: ReturnType<typeof Bun.serve> | undefined;
+
+test("retrying a confirmed failed media job creates a new request instead of reusing the failed job", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "h3-production-retry-"));
+  temporaryDirectories.push(directory);
+  const project = { id: "retry-project", name: "Retry", directory };
+  const canvas = { id: "retry-canvas", file: join(directory, "canvas.json") };
+  writeFileSync(canvas.file, JSON.stringify({ nodes: [{ id: "video", type: "videoGeneration", data: { shotId: "shot-1", shotNumber: 1, videoPrompt: "paper boat", modelId: "managed-h3", targetDuration: 5, params: { duration: 5 } } }], edges: [], meta: { storyboard: { shots: [] } } }));
+  const requests: string[] = [];
+  const jobs = new Map<string, any>();
+  const media = {
+    submit: async (input: {clientRequestId:string}) => {
+      requests.push(input.clientRequestId);
+      const job = { jobId: `job-${requests.length}`, status: "failed", error: "local service stopped", assets: [] };
+      jobs.set(job.jobId, job); return job;
+    },
+    refresh: async (id: string) => jobs.get(id),
+    get: (id: string) => jobs.get(id),
+  };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {}, media: media as never, resolveModel: () => ({ id: "managed-h3", duration: 5 }) });
+  manager.start(project, canvas);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(manager.read(project)?.status).toBe("failed");
+  manager.retry(project);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).not.toBe(requests[0]);
+});
 afterEach(() => {
   comfyServer?.stop(true);
   comfyServer = undefined;
@@ -379,6 +406,8 @@ describe("project production", () => {
     const manager = createProductionManager({ findProject: (id) => id === project.id ? project : null, findCanvas: (id) => id === canvas.id ? canvas : null, touch: () => undefined });
     manager.create(project, canvas);
     manager.start(project, canvas);
+    expect(manager.isActive(project.id)).toBe(false);
+    expect(manager.hasPendingWork()).toBe(true);
     const stopping = manager.stop(project);
     expect(stopping.status).toBe("stopping");
     const deadline = Date.now() + 5_000;

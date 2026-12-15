@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "ESNext", "moduleResolution": "Bundler",
+    "strict": true, "skipLibCheck": true, "types": ["bun-types"],
+    "paths": { "electrobun/main": ["../../.hutch/devkit/api/sdks/main/index.ts"] }
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "../../electrobun.config.ts"]
+}
