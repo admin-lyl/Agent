@@ -87,6 +87,8 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('.setupChoices button').length"), 3);
     await evaluate("document.querySelectorAll('.setupChoices button')[2].click()");
     await until("document.querySelector('.hardwareSummary') && document.querySelector('.localPackage')", "Local model manager or hardware detection did not open");
+    assert(await evaluate("!!document.querySelector('.localServiceSection')"), "Saved local service management is missing");
+    assert.equal(await evaluate("document.querySelector('.localRecommendations').open"), false, "Recommended downloads should start collapsed");
     const localCatalog = await api("/api/local-models");
     assert.equal(localCatalog.packages[0].id, "h3-hifi-windows");
     assert(localCatalog.packages[0].downloadBytes > 60 * 1024 ** 3);
@@ -125,10 +127,12 @@ try {
     await clickButton("继续配置其他模型");
     await evaluate("document.querySelectorAll('.setupChoices button')[1].click()");
     await until("document.querySelectorAll('.localServices button').length === 3 && !document.querySelector('.localServices button').disabled", "Local detection did not finish");
+    await select(0, "图片");
+    await until("document.querySelectorAll('.localServices button').length === 1 && !document.querySelector('.localServices button').disabled", "Image service detection did not finish");
     await evaluate("[...document.querySelectorAll('.localServices button')].find(button => button.textContent.includes('ComfyUI 图片')).click()");
     await fill('input[aria-label="服务地址"]', mock.url.toString());
     await clickButton("读取模型");
-    await select(0, "test.safetensors");
+    await select(1, "test.safetensors");
     await clickButton("保存模型");
     await until("document.querySelector('.setupSuccess')", "Local checkpoint was not connected");
     await screenshot("models-ready");
@@ -145,10 +149,17 @@ try {
   assert(!JSON.stringify(providers).includes("isolated-smoke-key"));
   const defaults = await api("/api/settings/model-defaults");
   assert(defaults.text && defaults.image && !defaults.video);
+  const reused = await api("/api/settings/setup/connection", { requestId: crypto.randomUUID(), presetId: "openai-compatible", taskType: "text",
+    baseUrl: `${mock.url}v1`, credential: "isolated-smoke-key", modelKey: "mock-text", setDefault: false });
+  assert.equal(reused.model.id, defaults.text, "Repeated setup changed the saved model identity");
+  assert.equal(reused.reusedProvider, true, "Packaged backend did not reuse the saved connection");
+  assert.equal(reused.reusedModel, true, "Packaged backend did not reuse the saved model");
+  assert.equal((await api("/api/settings/providers")).length, 2, "Repeated setup duplicated a provider");
+  assert.deepEqual(await api("/api/settings/model-defaults"), defaults);
   const analysis = await api("/api/storyboard/analyze", { prompt: "A seaside walk", textMode: "model" });
   assert.equal(analysis.executionSource.modelId, defaults.text);
   assert.equal(generated, 1);
   assert.deepEqual(errors, []);
-  writeFileSync(join(directory, `first-run-${phase}.json`), JSON.stringify({ passed: true, origin, mockUrl: mock.url.toString(), fixture, browser: browser.product, defaults, checks: ["no account", "empty defaults", "local model management", "hardware detection", "no automatic downloads", "skip setup", "canvas save", "API wizard", "encrypted credentials", "local checkpoint", "mixed defaults", "explicit generation", "restart persistence"] }, null, 2));
+  writeFileSync(join(directory, `first-run-${phase}.json`), JSON.stringify({ passed: true, origin, mockUrl: mock.url.toString(), fixture, browser: browser.product, defaults, checks: ["no account", "empty defaults", "local model management", "hardware detection", "no automatic downloads", "skip setup", "canvas save", "API wizard", "encrypted credentials", "local checkpoint", "mixed defaults", "repeated setup reuses models", "explicit generation", "restart persistence"] }, null, 2));
   console.info("Native first-run verification passed:", phase);
 } finally { socket?.close(); mock.stop(true); }
