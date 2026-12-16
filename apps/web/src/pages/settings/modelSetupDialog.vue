@@ -1,28 +1,28 @@
 <template>
-  <el-dialog v-model="visible" class="modelSetupDialog" width="min(760px, calc(100vw - 32px))" top="6vh" append-to-body :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" destroy-on-close @open="load" @closed="credential = ''">
+  <el-dialog v-model="visible" class="modelSetupDialog" width="min(760px, calc(100vw - 32px))" top="6vh" append-to-body :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" destroy-on-close @open="load" @closed="closed">
     <div v-loading="loading" class="setupContent">
       <header class="setupHeader">
         <span class="setupEyebrow">{{ mode === 'welcome' ? '开始创作' : mode === 'done' ? '配置已保存' : '连接你的模型' }}</span>
         <h2>{{ mode === 'welcome' ? '选择适合你的创作方式' : mode === 'api' ? '配置供应商 API' : mode === 'local' ? '连接已有本地模型' : mode === 'managed' ? '本地模型管理' : '可以开始使用了' }}</h2>
-        <p>{{ mode === 'welcome' ? '无需注册或登录。项目和配置保存在这台电脑上。' : mode === 'local' ? '先启动已有的模型服务，再检测并接入。' : mode === 'managed' ? '检查硬件、下载模型，并在软件内启动服务。' : mode === 'done' ? '文本、图片和视频可以使用不同来源的模型。' : '使用你自己的账户密钥，费用由对应供应商收取。' }}</p>
+        <p>{{ mode === 'welcome' ? '无需注册或登录。项目和配置保存在运行 XiaoF Video 的电脑上。' : mode === 'local' ? '先启动已有的模型服务，再按用途检测并接入。' : mode === 'managed' ? '查看电脑配置、管理已有服务，按需选择推荐安装方案。' : mode === 'done' ? '文本、图片和视频可以使用不同来源的模型。' : '使用你自己的账户密钥，费用由对应供应商收取。' }}</p>
       </header>
       <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
       <template v-if="mode === 'welcome'">
         <div class="setupChoices">
           <button type="button" @click="enter('api')"><IconCloud :size="28" /><strong>配置 API</strong><span>没有本地模型也能使用。填写供应商地址、密钥和模型。</span><b>开始配置 →</b></button>
-          <button type="button" @click="enter('local')"><IconDeviceDesktop :size="28" /><strong>连接本地模型</strong><span>接入已经运行的 ComfyUI / H3 或 Qwen 分镜服务。</span><b>检测本地服务 →</b></button>
-          <button type="button" @click="mode = 'managed'"><IconDownload :size="28" /><strong>安装本地模型</strong><span>检查电脑条件，下载并管理受支持的 H3 模型环境。</span><b>检查电脑 →</b></button>
+          <button type="button" @click="enter('local')"><IconDeviceDesktop :size="28" /><strong>连接本地模型</strong><span>接入 Ollama、LM Studio、ComfyUI / H3 或 Qwen 分镜服务。</span><b>检测本地服务 →</b></button>
+          <button type="button" @click="enterManaged"><IconCpu :size="28" /><strong>本地模型管理</strong><span>查看电脑配置和已连接服务，推荐安装方案按需展开。</span><b>查看本地服务 →</b></button>
         </div>
         <p class="setupHint">也可以先创建项目、编辑画布和保存素材，需要 AI 生成时再配置。</p>
         <footer class="setupFooter"><el-button :loading="saving" :disabled="loading" @click="finish">稍后配置，进入项目</el-button></footer>
       </template>
       <template v-else-if="mode === 'managed'">
         <localModelsPanel @connect-existing="enter('local')" @configure-api="enter('api')" />
-        <footer class="setupFooter"><el-button @click="back">返回</el-button><el-button type="primary" :loading="saving" @click="finish">进入项目</el-button></footer>
+        <footer class="setupFooter"><el-button @click="back">返回</el-button><el-button type="primary" :loading="saving" @click="finish">{{ returnToSettings ? '返回设置' : '进入项目' }}</el-button></footer>
       </template>
       <template v-else-if="mode === 'api' || mode === 'local'">
         <div v-if="mode === 'local'" class="localDetection">
-          <div class="detectionHeading"><span>常用本地服务</span><el-button text :loading="discovering" :disabled="busy" @click="discover">重新检测</el-button></div>
+          <div class="detectionHeading"><span>{{ taskLabel }}模型 · 常用本地服务</span><el-button text :loading="discovering" :disabled="busy" @click="discover">重新检测</el-button></div>
           <div class="localServices">
             <button v-for="item in localPresets" :key="item.id" type="button" :class="{ selected: presetId === item.id }" :disabled="busy" @click="selectLocal(item)">
               <strong>{{ item.name }}</strong><span :class="{ found: serviceCheck(item.id)?.endpoint === 'passed' }">{{ discovering ? '正在检测…' : serviceCheck(item.id)?.endpoint === 'passed' ? '服务已响应' : '尚未连接' }}</span>
@@ -31,29 +31,29 @@
           <p v-if="serviceCheck(presetId)" class="setupHint">{{ serviceCheck(presetId)?.message }}</p>
         </div>
         <div class="setupFields">
-          <label v-if="mode === 'api'">用途<el-select v-model="taskType" aria-label="模型用途" :disabled="busy" @change="changeTask"><el-option v-for="item in tasks" :key="item.value" :label="item.label" :value="item.value" /></el-select></label>
+          <label>用途<el-select v-model="taskType" aria-label="模型用途" :disabled="busy || lockTaskType" @change="changeTask"><el-option v-for="item in tasks" :key="item.value" :label="item.label" :value="item.value" /></el-select></label>
           <label v-if="mode === 'api'">供应商 / 接口<el-select v-model="presetId" aria-label="供应商" :disabled="busy" @change="applyPreset"><el-option v-for="item in apiPresets" :key="item.id" :label="item.name" :value="item.id" /></el-select></label>
           <label class="full">服务地址<el-input v-model="baseUrl" aria-label="服务地址" :disabled="busy" :placeholder="mode === 'local' ? 'http://127.0.0.1:8188' : 'https://服务地址/v1'" /></label>
           <template v-if="mode === 'api'">
             <label class="full">API Key<el-input v-model="credential" aria-label="API Key" :disabled="busy || noAuth" type="password" show-password autocomplete="new-password" placeholder="输入你自己的 API Key" /></label>
             <el-checkbox v-if="presetId === 'openai-compatible'" v-model="noAuth" class="full" :disabled="busy">此服务无需 API Key（例如本机 Ollama）</el-checkbox>
           </template>
-          <label v-if="presetId === 'qwen-storyboard'" class="full">访问密钥（可选）<el-input v-model="credential" type="password" show-password autocomplete="new-password" :disabled="busy" placeholder="本地分镜服务启用访问保护时填写" aria-label="本地访问密钥" /></label>
+          <label v-if="mode === 'local'" class="full">访问密钥（可选）<el-input v-model="credential" type="password" show-password autocomplete="new-password" :disabled="busy" placeholder="服务启用访问保护时填写" aria-label="本地访问密钥" /></label>
           <label class="full">{{ presetId === 'comfyui-image' ? 'Checkpoint 模型' : '模型 ID' }}
             <div class="setupModelRow"><el-select v-model="modelKey" filterable allow-create default-first-option :disabled="busy || !!capability?.modelKey" :placeholder="capability?.modelHint || '输入模型 ID，或从服务读取'" aria-label="模型 ID"><el-option v-for="item in catalogItems" :key="item.modelKey" :label="item.displayName" :value="item.modelKey" /><el-option v-if="capability?.modelKey" :label="capability.modelHint" :value="capability.modelKey" /></el-select><el-button v-if="!capability?.modelKey" :disabled="busy" :loading="catalogLoading" @click="catalog">读取模型</el-button></div>
           </label>
         </div>
-        <p class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在本机。' : '支持修改地址和端口。仅有模型文件时，需要先用匹配的运行环境启动服务。通用 Qwen / Ollama 可通过“配置 API → OpenAI 兼容服务”接入。' }}</p>
-        <el-button v-if="mode === 'local'" text :disabled="busy" @click="mode = 'managed'">还没有运行环境？安装和管理本地模型</el-button>
+        <p class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在运行 XiaoF Video 的电脑上。' : '支持修改地址和端口。127.0.0.1 指运行 XiaoF Video 的电脑；使用远程网页时，请填写该电脑能访问的模型服务地址。模型文件需要通过对应的运行环境启动后才能连接。' }}</p>
+        <el-button v-if="mode === 'local' && taskType === 'video'" text :disabled="busy" @click="enterManaged">查看电脑配置和推荐安装方案</el-button>
         <el-checkbox v-model="setDefault" :disabled="busy">设为默认{{ taskLabel }}模型{{ defaults[taskType] ? '（替换当前默认选择）' : '' }}</el-checkbox>
         <el-alert v-if="check" :title="check.message || '检测完成'" :type="check.endpoint === 'failed' || check.ready === false ? 'warning' : 'success'" show-icon :closable="false" />
-        <footer class="setupFooter"><el-button :disabled="busy" @click="back">返回</el-button><span class="footerSpacer" /><el-button :loading="testing" :disabled="busy && !testing" @click="probe">检测连接</el-button><el-button type="primary" :loading="saving" :disabled="busy && !saving" @click="save">保存模型</el-button></footer>
+        <footer class="setupFooter"><el-button :disabled="busy" @click="back">{{ returnToSettings ? '取消并返回设置' : '返回' }}</el-button><span class="footerSpacer" /><el-button :loading="testing" :disabled="busy && !testing" @click="probe">检测连接</el-button><el-button type="primary" :loading="saving" :disabled="busy && !saving" @click="save">保存模型</el-button></footer>
       </template>
       <template v-else>
-        <div class="setupSuccess"><IconCircleCheck :size="36" /><strong>{{ savedName }}</strong><span>{{ taskLabel }}模型已保存，可在项目中选择使用。</span></div>
+        <div class="setupSuccess"><IconCircleCheck :size="36" /><strong>{{ savedName }}</strong><span>{{ savedNotice }}</span></div>
         <div class="setupSummary"><span v-for="item in tasks" :key="item.value">{{ item.label }}<b :class="{ configured: defaults[item.value] }">{{ defaults[item.value] ? '已选择默认模型' : '可稍后配置' }}</b></span></div>
         <p class="setupHint">保存和连接检测不会发起生成。你可以在项目中主动提交一次生成，验证所选模型的实际效果。</p>
-        <footer class="setupFooter"><el-button :disabled="saving" @click="back">继续配置其他模型</el-button><el-button type="primary" :loading="saving" @click="finish">开始创作</el-button></footer>
+        <footer class="setupFooter"><el-button v-if="!returnToSettings" :disabled="saving" @click="back">继续配置其他模型</el-button><el-button type="primary" :loading="saving" @click="finish">{{ returnToSettings ? '返回设置' : '开始创作' }}</el-button></footer>
       </template>
     </div>
   </el-dialog>
@@ -61,14 +61,16 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { IconCloud, IconDeviceDesktop, IconCircleCheck, IconDownload } from "@tabler/icons-vue";
+import { IconCloud, IconDeviceDesktop, IconCircleCheck, IconCpu } from "@tabler/icons-vue";
 import localModelsPanel from "./localModelsPanel.vue";
 import { completeModelSetup, discoverLocalServices, getModelDefaults, getModelSetup, probeProvider, readProviderCatalog, saveSetupConnection, type ConnectionPreset, type LocalServiceCheck, type ModelConnectionCheck, type ModelDefaults, type ModelTaskType } from "../workspace/workspaceApi";
 
 type Mode = "welcome" | "api" | "local" | "managed" | "done";
-const props = withDefaults(defineProps<{ initialMode?: "welcome" | "api" | "local"; initialTaskType?: ModelTaskType }>(), { initialMode: "welcome", initialTaskType: "text" });
+const props = withDefaults(defineProps<{ initialMode?: "welcome" | "api" | "local"; initialTaskType?: ModelTaskType; returnToSettings?: boolean; lockTaskType?: boolean }>(), { initialMode: "welcome", initialTaskType: "text", returnToSettings: false, lockTaskType: false });
+const emit = defineEmits<{ closed: [] }>();
 const visible = defineModel<boolean>({ required: true });
 const mode = ref<Mode>("welcome");
+const managedReturnMode = ref<"welcome" | "local">("welcome");
 const tasks: Array<{ value: ModelTaskType; label: string }> = [{ value: "text", label: "文本" }, { value: "image", label: "图片" }, { value: "video", label: "视频" }];
 const taskType = ref<ModelTaskType>("text");
 const taskLabel = computed(() => tasks.find(item => item.value === taskType.value)!.label);
@@ -77,7 +79,7 @@ const presetId = ref("");
 const preset = computed(() => presets.value.find(item => item.id === presetId.value));
 const capability = computed(() => preset.value?.capabilities.find(item => item.taskType === taskType.value));
 const apiPresets = computed(() => presets.value.filter(item => item.location === "cloud" && item.capabilities.some(cap => cap.taskType === taskType.value)));
-const localPresets = computed(() => presets.value.filter(item => item.location === "local"));
+const localPresets = computed(() => presets.value.filter(item => item.location === "local" && item.capabilities.some(cap => cap.taskType === taskType.value)));
 const defaults = ref<ModelDefaults>({ text: "", image: "", video: "", textMode: "rules" });
 const baseUrl = ref("");
 const credential = ref("");
@@ -92,6 +94,7 @@ const check = ref<ModelConnectionCheck>();
 const catalogItems = ref<Array<{ modelKey: string; displayName: string }>>([]);
 const localChecks = ref<LocalServiceCheck[]>([]);
 const savedName = ref("");
+const savedNotice = ref("");
 const serviceCheck = (id: string) => localChecks.value.find(item => item.presetId === id);
 const fail = (reason: unknown) => { error.value = reason instanceof Error ? reason.message : "操作失败，请重试"; };
 
@@ -102,6 +105,10 @@ async function load() {
   loading.value = true;
   error.value = "";
   credential.value = "";
+  check.value = undefined;
+  catalogItems.value = [];
+  presetId.value = "";
+  modelKey.value = "";
   localChecks.value = [];
   mode.value = props.initialMode;
   taskType.value = props.initialTaskType;
@@ -124,34 +131,45 @@ function applyPreset() {
   error.value = "";
 }
 function changeTask() {
-  if (!apiPresets.value.some(item => item.id === presetId.value)) presetId.value = apiPresets.value[0]?.id || "";
+  const available = mode.value === "local" ? localPresets.value : apiPresets.value;
+  if (!available.some(item => item.id === presetId.value)) presetId.value = available[0]?.id || "";
   applyPreset();
+  if (mode.value === "local") void discover();
 }
 function selectLocal(item: ConnectionPreset) {
-  taskType.value = item.capabilities[0]!.taskType;
   presetId.value = item.id;
   applyPreset();
 }
 function enter(next: "api" | "local") {
   mode.value = next;
-  if (next === "api") changeTask();
-  else {
-    const initial = localPresets.value.find(item => item.capabilities.some(cap => cap.taskType === taskType.value)) || localPresets.value[0];
-    if (initial) selectLocal(initial);
-    void discover();
-  }
+  changeTask();
 }
-function back() { mode.value = "welcome"; credential.value = ""; check.value = undefined; error.value = ""; }
+function enterManaged() { managedReturnMode.value = mode.value === "local" ? "local" : "welcome"; mode.value = "managed"; }
+function back() {
+  credential.value = ""; check.value = undefined; error.value = "";
+  if (mode.value === "managed") mode.value = managedReturnMode.value;
+  else if (props.returnToSettings) visible.value = false;
+  else mode.value = "welcome";
+}
+function closed() { credential.value = ""; emit("closed"); }
 function connectionInput() {
   if (!preset.value || !capability.value) throw new Error("请选择供应商和模型用途");
   if (!baseUrl.value.trim()) throw new Error("请填写服务地址");
   if (mode.value === "api" && !noAuth.value && !credential.value.trim()) throw new Error("请填写 API Key");
-  return { draft: { ...preset.value, baseUrl: baseUrl.value.trim(), authType: noAuth.value ? "none" : presetId.value === "qwen-storyboard" && credential.value.trim() ? "bearer" : preset.value.authType,
+  return { draft: { ...preset.value, baseUrl: baseUrl.value.trim(), authType: noAuth.value ? "none" : mode.value === "local" && credential.value.trim() ? "bearer" : preset.value.authType,
     credentialAction: credential.value.trim() ? "replace" : "clear", credential: credential.value }, adapterType: capability.value.adapterType, modelKey: modelKey.value.trim() };
 }
 async function discover() {
+  const currentTask = taskType.value, currentPreset = presetId.value, currentUrl = baseUrl.value;
   discovering.value = true;
-  try { localChecks.value = await discoverLocalServices(); }
+  try {
+    const results = await discoverLocalServices(currentTask);
+    if (!visible.value || mode.value !== "local" || taskType.value !== currentTask) return;
+    localChecks.value = results;
+    if (presetId.value === currentPreset && baseUrl.value === currentUrl) {
+      baseUrl.value = serviceCheck(currentPreset)?.baseUrl || currentUrl;
+    }
+  }
   catch (reason) { fail(reason); }
   finally { discovering.value = false; }
 }
@@ -182,6 +200,10 @@ async function save() {
       baseUrl: input.draft.baseUrl, authType: input.draft.authType, credential: credential.value, modelKey: input.modelKey, setDefault: setDefault.value });
     defaults.value = result.defaults;
     savedName.value = result.model.displayName;
+    const enabled = result.provider.enabled && result.model.enabled && result.model.routes.some(route => route.taskType === taskType.value && route.enabled);
+    savedNotice.value = !enabled ? "已保留已有配置及停用状态，需要使用时请在模型设置中启用。"
+      : result.reusedModel ? "已复用现有连接和模型，可在项目中选择使用。"
+        : result.reusedProvider ? "模型已添加到已有连接，可在项目中选择使用。" : `${taskLabel.value}模型已保存，可在项目中选择使用。`;
     credential.value = "";
     mode.value = "done";
     window.dispatchEvent(new Event("model-settings-changed"));

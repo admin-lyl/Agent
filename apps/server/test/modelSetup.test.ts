@@ -11,6 +11,7 @@ let runtime: ServerRuntime;
 let remote: ReturnType<typeof Bun.serve>;
 let generated: number;
 let serviceRequests: string[];
+let legacyQwenReady: boolean | undefined;
 const secret = "setup-test-key-do-not-return";
 const nodes = { CheckpointLoaderSimple: { input: { required: { ckpt_name: [["test.safetensors"]] } } }, CLIPTextEncode: {}, EmptyLatentImage: {}, KSampler: {}, VAEDecode: {}, SaveImage: {} };
 
@@ -18,12 +19,22 @@ beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), "h3-model-setup-"));
   generated = 0;
   serviceRequests = [];
+  legacyQwenReady = true;
   remote = Bun.serve({ port: 0, async fetch(request) {
     const path = new URL(request.url).pathname;
     serviceRequests.push(path);
     if (path === "/system_stats") return Response.json({ system: { comfyui_version: "test" } });
     if (path === "/object_info") return Response.json(nodes);
-    if (path === "/api/config" || path === "/openapi.json") return new Response("<html>Please log in</html>", { headers: { "Content-Type": "text/html" } });
+    if (path === "/api/config" || path === "/openapi.json" || path === "/health") return new Response("<html>Please log in</html>", { headers: { "Content-Type": "text/html" } });
+    if (path.startsWith("/legacy-qwen/")) {
+      if (path === "/legacy-qwen/health") return Response.json({ ok: true, service: "H3 LongVideo Plus" });
+      if (request.headers.get("authorization") !== `Bearer ${secret}` || new URL(request.url).searchParams.get("key") !== secret) {
+        return Response.json({ error: "Access key required" }, { status: 401 });
+      }
+      if (path === "/legacy-qwen/api/education/info") return Response.json({ text_model_ready: legacyQwenReady, templates: [] });
+      if (path === "/legacy-qwen/openapi.json") return Response.redirect(new URL("/", remote.url).href, 303);
+      return new Response("<html>H3 LongVideo Plus</html>", { headers: { "Content-Type": "text/html" } });
+    }
     if (path === "/qwen/api/config") return request.headers.get("authorization") === `Bearer ${secret}` && new URL(request.url).searchParams.get("key") === secret
       ? Response.json({ model: "qwen" }) : Response.json({ message: "Access key required" }, { status: 401 });
     if (path === "/qwen/api/storyboard" && request.headers.get("authorization") === `Bearer ${secret}` && new URL(request.url).searchParams.get("key") === secret) {
@@ -52,6 +63,9 @@ async function request(path: string, body?: unknown, method = body === undefined
 }
 function cloud(overrides: Record<string, unknown> = {}) {
   return { requestId: crypto.randomUUID(), presetId: "openai-compatible", taskType: "text", baseUrl: `${remote.url}v1`, credential: secret, modelKey: "mock-text", setDefault: true, ...overrides };
+}
+function legacyQwen(overrides: Record<string, unknown> = {}) {
+  return { requestId: crypto.randomUUID(), presetId: "qwen-storyboard", taskType: "text", baseUrl: `${remote.url}legacy-qwen`, modelKey: "qwen-storyboard", credential: secret, authType: "bearer", ...overrides };
 }
 
 test("a clean install opens and saves projects without models; skipping setup survives restart", async () => {
@@ -135,6 +149,53 @@ test("a protected Qwen service uses only the user's configured access key", asyn
   expect(generated).toBe(1);
 });
 
+test("H3 LongVideo Plus can be probed and saved without following its OpenAPI login redirect", async () => {
+  const input = legacyQwen();
+  const probe = await request("/api/settings/providers/probe", {
+    draft: { ...input, name: "Local Qwen", providerType: "qwen", location: "local", credentialAction: "replace" },
+    adapterType: "local-qwen-storyboard", modelKey: input.modelKey,
+  });
+  expect(probe.status).toBe(200);
+  expect(probe.data).toMatchObject({ endpoint: "passed", authentication: "passed", model: "passed", ready: true });
+  const saved = await request("/api/settings/setup/connection", input);
+  expect(saved.status).toBe(200);
+  expect(saved.data.provider.credentialConfigured).toBe(true);
+  expect(saved.data.defaults.text).toBe(saved.data.model.id);
+  expect(JSON.stringify({ probe, saved })).not.toContain(secret);
+  expect(generated).toBe(0);
+  expect(serviceRequests).toEqual([
+    "/legacy-qwen/api/config", "/legacy-qwen/health", "/legacy-qwen/api/education/info",
+    "/legacy-qwen/api/config", "/legacy-qwen/health", "/legacy-qwen/api/education/info",
+  ]);
+});
+
+test("H3 LongVideo Plus still requires a valid access key", async () => {
+  for (const credentials of [{ credential: "", authType: "none" }, { credential: "wrong-key", authType: "bearer" }]) {
+    const response = await request("/api/settings/setup/connection", legacyQwen(credentials));
+    expect(response.status).toBe(401);
+  }
+  expect((await request("/api/settings/providers")).data).toEqual([]);
+  expect(generated).toBe(0);
+});
+
+test("H3 LongVideo Plus reports missing Qwen weights without saving an unusable model", async () => {
+  legacyQwenReady = false;
+  const response = await request("/api/settings/setup/connection", legacyQwen());
+  expect(response.status).toBe(400);
+  expect(response.message).toContain("缺少本地 Qwen 模型权重");
+  expect((await request("/api/settings/providers")).data).toEqual([]);
+  expect(generated).toBe(0);
+});
+
+test("H3 LongVideo Plus health alone is insufficient when model info is invalid", async () => {
+  legacyQwenReady = undefined;
+  const response = await request("/api/settings/setup/connection", legacyQwen());
+  expect(response.status).toBe(400);
+  expect(response.message).toContain("未返回有效的本地文字模型状态");
+  expect((await request("/api/settings/providers")).data).toEqual([]);
+  expect(generated).toBe(0);
+});
+
 test("an OpenAI-compatible local service can be configured without an API key", async () => {
   const saved = await request("/api/settings/setup/connection", cloud({ credential: "", authType: "none" }));
   expect(saved.status).toBe(200);
@@ -151,12 +212,15 @@ test("rejects unsupported capabilities and missing credentials before saving", a
 
 test("optional defaults do not replace user selections; a failed default save rolls back the connection", async () => {
   const first = await request("/api/settings/setup/connection", cloud());
-  const second = await request("/api/settings/setup/connection", cloud({ setDefault: false }));
+  const second = await request("/api/settings/setup/connection", cloud({ modelKey: "another-text-model", setDefault: false }));
   expect(second.data.defaults.text).toBe(first.data.model.id);
+  expect(second.data.provider.id).toBe(first.data.provider.id);
+  expect(second.data.model.id).not.toBe(first.data.model.id);
   runtime.database.exec("CREATE TRIGGER fail_default BEFORE UPDATE ON settings WHEN new.key='defaultModel.text' BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;");
-  const failed = await request("/api/settings/setup/connection", cloud());
+  const failed = await request("/api/settings/setup/connection", cloud({ baseUrl: "https://failed.example.test/v1" }));
   expect(failed.status).toBe(500);
-  expect((await request("/api/settings/providers")).data).toHaveLength(2);
+  expect((await request("/api/settings/providers")).data).toHaveLength(1);
+  expect((await request("/api/settings/providers")).data[0].models).toHaveLength(2);
   expect((await request("/api/settings/model-defaults")).data.text).toBe(first.data.model.id);
   runtime.database.exec("DROP TRIGGER fail_default");
 });

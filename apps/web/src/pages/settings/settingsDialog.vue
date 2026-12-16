@@ -7,12 +7,12 @@
         <div class="settingsSidebarFoot">XiaoF Video<br /><span>本地与云端模型</span></div>
       </aside>
       <main class="settingsContent">
-        <header class="settingsTopbar"><div><button v-if="editing" class="backButton" @click="back">‹ 返回供应商列表</button><h2>{{ title }}</h2><p>{{ category === 'local' ? '检查电脑条件，安装并管理受支持的本地模型。' : editing ? '连接配置跨项目复用，模型按能力选择执行接口。' : '先配置供应商，再在创作台和画布中选择模型。' }}</p></div><button class="closeButton" aria-label="关闭设置" @click="visible = false"><IconX :size="20" /></button></header>
+        <header class="settingsTopbar"><div><button v-if="editing" class="backButton" @click="back">‹ 返回供应商列表</button><h2>{{ title }}</h2><p>{{ category === 'local' ? '查看电脑配置、管理已有服务，按需选择推荐安装方案。' : editing ? '连接配置跨项目复用，模型按能力选择执行接口。' : '先配置供应商，再在创作台和画布中选择模型。' }}</p></div><button class="closeButton" aria-label="关闭设置" @click="visible = false"><IconX :size="20" /></button></header>
         <section v-loading="loading" class="settingsSection">
           <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-          <localModelsPanel v-if="category === 'local'" @connect-existing="emit('quick-setup', 'local', 'video')" @configure-api="emit('quick-setup', 'api', 'video')" />
+          <localModelsPanel v-if="category === 'local'" @connect-existing="emit('quick-setup', 'local', 'text', category)" @configure-api="emit('quick-setup', 'api', 'text', category)" @models-changed="refresh(false).catch(fail)" />
           <template v-else-if="!editing">
-            <div class="quickSetupRow"><div><strong>快速接入模型</strong><p class="fieldHint">填写 API 或连接已有本地服务，文字、图片和视频可以分别配置。</p></div><el-button @click="emit('quick-setup', 'api', taskType)">配置 API</el-button><el-button @click="emit('quick-setup', 'local', taskType)">连接本地模型</el-button></div>
+            <div class="quickSetupRow"><div><strong>快速接入模型</strong><p class="fieldHint">填写 API 或连接已有本地服务，文字、图片和视频可以分别配置。</p></div><el-button @click="emit('quick-setup', 'api', taskType, category)">配置 API</el-button><el-button @click="emit('quick-setup', 'local', taskType, category)">连接本地模型</el-button></div>
             <div class="defaultRow"><span>应用默认模型</span><el-select v-model="defaults[taskType]" clearable placeholder="请选择默认模型" @change="setDefault"><el-option v-for="model in selectableModels" :key="model.id" :label="modelLabel(model)" :value="model.id" /></el-select></div>
             <article v-for="provider in filteredProviders" :key="provider.id" class="providerCard"><div class="providerHeading"><div><h3>{{ provider.name }}</h3><p>{{ provider.baseUrl }}</p></div><span class="connectionBadge">{{ locationLabel(provider.location) }} · {{ provider.enabled ? '已启用' : '已停用' }}</span></div><footer><span>{{ provider.models.filter(m => m.routes.some(r => r.taskType === taskType)).length }} 个模型</span><div><button @click="edit(provider)"><IconEdit :size="14" />编辑</button><button @click="toggleProvider(provider)">{{ provider.enabled ? '停用' : '启用' }}</button><button class="dangerText" @click="removeProvider(provider)"><IconTrash :size="14" />删除</button></div></footer></article>
             <p v-if="!filteredProviders.length" class="fieldHint">此分类尚未添加供应商。可新建连接，或复用已有连接。</p>
@@ -63,10 +63,10 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { IconSettings, IconX, IconPlus, IconEdit, IconTrash, IconMessage, IconMovie, IconPhoto, IconDeviceDesktop } from "@tabler/icons-vue";
 import localModelsPanel from "./localModelsPanel.vue";
 import { listModelAdapters, listModelProviders, createModelProvider, updateModelProvider, deleteModelProvider, addProviderModel, updateModel, deleteModel, getModelDefaults, saveModelDefaults, probeProvider, readProviderCatalog, type ModelProvider, type ModelRecord, type ModelAdapterInfo, type ModelTaskType, type ModelConnectionCheck, type ModelDefaults } from "../workspace/workspaceApi";
-type Category = "text" | "image" | "media" | "local";
+import type { SettingsCategory as Category } from "../../lib/modelSetup";
 const props = withDefaults(defineProps<{ initialCategory?: Category }>(), { initialCategory: "text" });
 const visible = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ "quick-setup": [mode: "api" | "local", taskType: ModelTaskType] }>();
+const emit = defineEmits<{ "quick-setup": [mode: "api" | "local", taskType: ModelTaskType, category: Category] }>();
 const categories = [{key:"text" as Category,label:"文本模型",icon:IconMessage},{key:"image" as Category,label:"图片模型",icon:IconPhoto},{key:"media" as Category,label:"媒体模型",icon:IconMovie},{key:"local" as Category,label:"本地模型管理",icon:IconDeviceDesktop}];
 const category=ref<Category>("text"), providers=ref<ModelProvider[]>([]), adapters=ref<ModelAdapterInfo[]>([]);
 const taskType=computed<ModelTaskType>(()=>category.value==="media"||category.value==="local"?"video":category.value);
@@ -88,7 +88,7 @@ function locationLabel(value?:string){return value==="local"?"本地":value==="s
 function modelLabel(model:ModelRecord){return locationLabel(model.location)+" · "+(model.providerName||form.value.name)+" · "+model.displayName;}
 function fail(e:unknown){error.value=e instanceof Error?e.message:"操作失败";ElMessage.error(error.value);}
 async function load(){category.value=props.initialCategory;editing.value=false;error.value="";loading.value=true;try{await refresh();adapters.value=await listModelAdapters();}catch(e){fail(e);}finally{loading.value=false;}}
-async function refresh(){[providers.value,defaults.value]=await Promise.all([listModelProviders(),getModelDefaults()]);if(form.value.id)form.value=providers.value.find(p=>p.id===form.value.id)||form.value;window.dispatchEvent(new Event("model-settings-changed"));}
+async function refresh(notify=true){[providers.value,defaults.value]=await Promise.all([listModelProviders(),getModelDefaults()]);if(form.value.id)form.value=providers.value.find(p=>p.id===form.value.id)||form.value;if(notify)window.dispatchEvent(new Event("model-settings-changed"));}
 function selectCategory(value:Category){category.value=value;editing.value=false;error.value="";}
 function back(){editing.value=false;check.value=undefined;error.value="";}
 function edit(provider:ModelProvider){form.value=JSON.parse(JSON.stringify(provider));credential.value="";clearCredential.value=false;headersText.value=JSON.stringify(provider.headers,null,2);timeoutSeconds.value=provider.timeoutMs/1000;probeAdapter.value=provider.models.flatMap(m=>m.routes).find(r=>r.taskType===taskType.value)?.adapterType||defaultAdapter();editing.value=true;check.value=undefined;error.value="";}
@@ -112,7 +112,7 @@ async function removeModel(model:ModelRecord){try{await ElMessageBox.confirm("�
 <style>
 .settingsDialog.el-dialog { --el-dialog-bg-color: #171918; --el-dialog-padding-primary: 0; overflow: hidden; border: 1px solid #303431; border-radius: 12px; background: #171918; box-shadow: 0 24px 80px rgb(0 0 0 / 48%); }
 .settingsDialog .el-dialog__header, .settingsDialog .el-dialog__body, .settingsDialog .el-dialog__footer { padding: 0; }
-.settingsLayout { display: flex; min-height: min(650px, 82vh); color: #edf1ec; }
+.settingsLayout { display: flex; min-height: min(650px, 82vh); max-height: 92vh; color: #edf1ec; }
 .settingsSidebar { display: flex; flex: 0 0 180px; flex-direction: column; padding: 22px 12px 18px; border-right: 1px solid #2c302e; background: #121413; }
 .settingsNavTitle { display: flex; align-items: center; gap: 9px; padding: 0 10px 24px; color: #dfe5df; }
 .settingsNavTitle svg { color: #aab2ac; }
@@ -141,7 +141,8 @@ async function removeModel(model:ModelRecord){try{await ElMessageBox.confirm("�
 @media (max-width: 680px) { .settingsLayout { flex-direction: column; }.settingsSidebar { flex: 0 0 auto; padding: 16px 12px 10px; border-right: 0; border-bottom: 1px solid #2c302e; }.settingsNavTitle { padding: 0 8px 12px; }.settingsNavGroup, .settingsSidebarFoot { display: none; }.settingsNav { flex-direction: row; }.settingsNav button { justify-content: center; }.settingsTopbar, .settingsSection { padding-left: 20px; padding-right: 20px; }.settingsFooter { padding-left: 20px; padding-right: 20px; }.infoGrid { grid-template-columns: 1fr; }.urlRow { flex-direction: column; } }
 </style>
 <style scoped>
+.settingsContent,.settingsSection{min-height:0}.settingsTopbar,.settingsFooter,.settingsSection>*{flex-shrink:0}.providerCard h3,.providerCard p{overflow-wrap:anywhere}
 .quickSetupRow{display:flex;align-items:center;gap:8px;padding:16px;border:1px solid #3b4836;border-radius:9px;background:#20271f}.quickSetupRow>div{flex:1}.quickSetupRow strong{font-size:13px}.quickSetupRow .fieldHint{margin-top:6px}.quickSetupRow .el-button+.el-button{margin-left:0}@media(max-width:760px){.quickSetupRow{flex-wrap:wrap}.quickSetupRow>div{flex-basis:100%}}
 .settingsSection{max-height:70vh;display:flex;flex-direction:column;gap:16px}.providerCard{flex-shrink:0}.formGrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.formGrid label,.routeRow label{display:flex;flex-direction:column;gap:7px;font-size:12px}.formGrid .wide{grid-column:1/-1}.toolbar{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.toolbar>.el-select{min-width:220px;flex:1}.defaultRow{display:flex;align-items:center;gap:12px;font-size:12px}.defaultRow>span{flex:0 0 96px}.defaultRow>.el-select{min-width:0;flex:1}.modelRow{display:flex;align-items:center;gap:8px;padding:14px 0;border-bottom:1px solid #343b35}.modelRow>div{min-width:0;flex:1}.modelRow small{display:block;margin-top:6px;color:#919b94;overflow-wrap:anywhere}.presetGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.presetGrid .el-button{margin:0}.routeRow{display:grid;gap:12px;padding:16px 0}.catalogList{max-height:50vh;overflow:auto;display:flex;flex-direction:column;margin-top:16px}.catalogList label{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}.modelCard{margin:0}.editorCard{max-width:none}
-@media(max-width:680px){.formGrid{grid-template-columns:1fr}.defaultRow{align-items:stretch;flex-direction:column}.presetGrid{grid-template-columns:1fr 1fr}.modelRow{flex-wrap:wrap}.modelRow>div{flex-basis:100%}}
+@media(max-width:680px){.settingsNav{display:grid;grid-template-columns:1fr 1fr}.formGrid{grid-template-columns:1fr}.defaultRow{align-items:stretch;flex-direction:column}.defaultRow>span{flex-basis:auto}.presetGrid{grid-template-columns:1fr 1fr}.modelRow{flex-wrap:wrap}.modelRow>div{flex-basis:100%}}
 </style>

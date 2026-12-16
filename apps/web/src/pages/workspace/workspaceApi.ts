@@ -176,8 +176,8 @@ export function probeProvider(input: Record<string, unknown>) { return request<M
 export function readProviderCatalog(input: Record<string, unknown>) { return request<Array<{ modelKey: string; displayName: string }>>("/api/settings/providers/catalog", json(input)); }
 export function getModelSetup() { return request<{ completed: boolean; presets: ConnectionPreset[] }>("/api/settings/setup"); }
 export function completeModelSetup() { return request<{ completed: boolean }>("/api/settings/setup/complete", json({})); }
-export function discoverLocalServices() { return request<LocalServiceCheck[]>("/api/settings/setup/discover", json({})); }
-export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults }>("/api/settings/setup/connection", json(input)); }
+export function discoverLocalServices(taskType?: ModelTaskType) { return request<LocalServiceCheck[]>("/api/settings/setup/discover", json({ taskType })); }
+export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults; reusedProvider?: boolean; reusedModel?: boolean }>("/api/settings/setup/connection", json(input)); }
 export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
 export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
 export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }

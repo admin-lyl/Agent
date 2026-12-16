@@ -11,7 +11,7 @@ export function installLocalModelRoutes(app: Express, manager: ReturnType<typeof
     const origin = req.get("origin");
     if (!local.includes(req.socket.remoteAddress || "") || !["127.0.0.1", "localhost", "::1"].includes(host)
       || req.get("sec-fetch-site") === "cross-site" || origin && origin !== `${req.protocol}://${req.get("host")}`) {
-      res.status(403).json({ code: 403, message: "本地模型管理仅允许从本机应用访问" }); return;
+      res.status(403).json({ code: 403, errorCode: "LOCAL_MODEL_ACCESS_DENIED", message: "本地模型管理仅允许从本机应用访问" }); return;
     }
     res.setHeader("Cache-Control", "no-store");
     next();

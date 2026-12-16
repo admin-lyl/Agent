@@ -51,13 +51,26 @@ export async function probeConnection(model: ResolvedModel, timeoutMs = 10_000):
   }
   if (model.route.adapterType === "local-qwen-storyboard") {
     // A login page (or any HTML fallback with status 200) is not a working API.
-    // The supported storyboard service exposes its model configuration here.
+    // Some versions expose model configuration; H3 LongVideo Plus exposes
+    // health and education info instead, and serves HTML for unknown paths.
     let config: Record<string, any> = {};
     const keyQuery = model.credential ? `?key=${encodeURIComponent(model.credential)}` : "";
     try { config = await modelRequest(model, "api/config" + keyQuery, undefined, { signal }); }
     catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     const settings = config.data || config.config || config;
     if (!(settings.models || settings.model || settings.text_model || settings.llm || settings.providers || settings.defaults)) {
+      let health: Record<string, any> = {};
+      try { health = await modelRequest(model, "health", undefined, { signal }); }
+      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+      if (health.ok === true && health.service === "H3 LongVideo Plus") {
+        const info = await modelRequest(model, "api/education/info" + keyQuery, undefined, { signal });
+        if (typeof info.text_model_ready !== "boolean") {
+          throw modelError("SERVICE_MISMATCH", "分镜服务未返回有效的本地文字模型状态");
+        }
+        return { ...common, endpoint: "passed", authentication: model.credential ? "passed" : "not-applicable",
+          model: info.text_model_ready ? "passed" : "failed", ready: info.text_model_ready,
+          message: info.text_model_ready ? "分镜服务已连接，本地 Qwen 权重已就绪；模型将在生成时按需加载" : "分镜服务已连接，但缺少本地 Qwen 模型权重，请先在分镜服务中安装模型" };
+      }
       const schema = await modelRequest(model, "openapi.json" + keyQuery, undefined, { signal });
       if (!schema.paths?.["/api/storyboard"]?.post || !Object.entries(schema.paths || {}).some(([path, value]) => path.startsWith("/api/storyboard/{") && (value as { get?: unknown }).get)) {
         throw modelError("SERVICE_MISMATCH", "未识别为受支持的 Qwen 分镜服务；通用 Qwen / Ollama 服务请使用 OpenAI 兼容接口");

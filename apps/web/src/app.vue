@@ -32,7 +32,7 @@
       @open-canvas="openCanvas"
       @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
     <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" @quick-setup="openSetup" />
-    <modelSetupDialog v-model="setupVisible" :initial-mode="setupMode" :initial-task-type="setupTaskType" />
+    <modelSetupDialog v-model="setupVisible" :initial-mode="setupMode" :initial-task-type="setupTaskType" :return-to-settings="setupReturnCategory !== null" :lock-task-type="setupReturnCategory !== null && setupReturnCategory !== 'local'" @closed="closeSetup" />
   </div>
 </template>
 
@@ -47,6 +47,7 @@ import productionPlayer from "./pages/player/index.vue";
 import settingsDialog from "./pages/settings/settingsDialog.vue";
 import modelSetupDialog from "./pages/settings/modelSetupDialog.vue";
 import { uiStorage } from "./lib/uiStorage";
+import type { SettingsCategory } from "./lib/modelSetup";
 import {
   createProjectCanvas,
   getModelSetup,
@@ -73,10 +74,11 @@ const draftTextModelId = ref("");
 const draftSaveDirectory = ref("");
 const storyboardSubmitting = ref(false);
 const settingsVisible = ref(false);
-const settingsCategory = ref<"text" | "image" | "media">("text");
+const settingsCategory = ref<SettingsCategory>("text");
 const setupVisible = ref(false);
 const setupMode = ref<"welcome" | "api" | "local">("welcome");
 const setupTaskType = ref<ModelTaskType>("text");
+const setupReturnCategory = ref<SettingsCategory | null>(null);
 const canvasRef = ref<InstanceType<typeof canvasPage>>();
 const initializing = ref(true);
 const draftSaving = ref(false);
@@ -119,18 +121,26 @@ onBeforeUnmount(() => {
   window.removeEventListener("open-model-setup", handleModelSetup);
 });
 
-function openSetup(mode: "welcome" | "api" | "local", taskType: ModelTaskType = "text") {
+function openSetup(mode: "welcome" | "api" | "local", taskType: ModelTaskType = "text", returnCategory?: SettingsCategory) {
+  setupReturnCategory.value = returnCategory ?? null;
   settingsVisible.value = false;
   setupMode.value = mode;
   setupTaskType.value = taskType;
   setupVisible.value = true;
+}
+function closeSetup() {
+  if (setupReturnCategory.value !== null) {
+    settingsCategory.value = setupReturnCategory.value;
+    setupReturnCategory.value = null;
+    settingsVisible.value = true;
+  }
 }
 function handleModelSetup(event: Event) {
   const taskType = (event as CustomEvent<{ taskType: ModelTaskType }>).detail?.taskType;
   if (["text", "image", "video"].includes(taskType)) openSetup("welcome", taskType);
 }
 
-function openSettings(category: "text" | "image" | "media") {
+function openSettings(category: SettingsCategory) {
   settingsCategory.value = category;
   settingsVisible.value = true;
 }
