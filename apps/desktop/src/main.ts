@@ -8,6 +8,7 @@ import { installDesktopGuard } from "./security";
 import { localModelPackages } from "../../server/src/localModels/catalog";
 import { desktopAppName, desktopDataDirectoryName } from "./branding";
 import { setWindowsWindowIcons } from "./windowsIcon";
+import { directoryExists } from "../../server/src/workspace";
 
 const dataDirectory = process.env.H3_DATA_DIR || resolve(Utils.paths.appData, desktopDataDirectoryName);
 const webDirectory = resolve(PATHS.RESOURCES_FOLDER, "app/views/mainview");
@@ -70,8 +71,6 @@ async function start() {
     mainWindow?.activate();
   });
   if (!instanceServer) { Utils.quit(); return; }
-  const defaultWorkspace = resolve(dataDirectory, "workspace");
-  mkdirSync(defaultWorkspace, { recursive: true });
   desktopServer = await startServer({
     dataDirectory,
     webDirectory,
@@ -94,10 +93,14 @@ async function start() {
         }
         res.sendStatus(204);
       });
-      app.post("/api/desktop/choose-directory", async (_req, res) => {
+      let choosingDirectory = false;
+      app.post("/api/desktop/choose-directory", async (req, res) => {
+        if (choosingDirectory) { res.status(409).json({ message: "目录选择器已打开" }); return; }
+        choosingDirectory = true;
         try {
+          const initialPath = typeof req.query.path === "string" ? req.query.path : "";
           const selected = await Utils.openFileDialog({
-            startingFolder: defaultWorkspace,
+            ...(directoryExists(initialPath) ? { startingFolder: initialPath } : {}),
             canChooseFiles: false,
             canChooseDirectory: true,
             allowsMultipleSelection: false,
@@ -105,6 +108,8 @@ async function start() {
           res.json({ path: selected[0] ?? null });
         } catch (error) {
           res.status(500).json({ message: error instanceof Error ? error.message : "选择目录失败" });
+        } finally {
+          choosingDirectory = false;
         }
       });
     },

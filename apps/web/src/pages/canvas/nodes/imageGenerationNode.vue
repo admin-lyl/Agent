@@ -1,245 +1,200 @@
 <template>
-  <nodeSkeleton
-    :id="id"
-    :data="data"
-    :selected="selected"
-    node-type="imageGeneration"
-    :detail="statusText[data.status ?? 'idle']">
-    <div class="generationBody">
-      <textarea
-        v-model="prompt"
-        class="genPrompt nodrag nowheel"
-        placeholder="描述画面主体、场景与风格…"
-        aria-label="图片生成提示词"
-        :disabled="Boolean(connectedPrompt)"
-        @pointerdown.stop
-        @dblclick.stop
-        @wheel.stop />
-      <div v-if="connectedPrompt" class="inputHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点{{ connectedPrompt.text.trim() ? '' : '，请先填写文本' }}</div>
-      <div class="paramRow">
-        <el-select v-model="model" size="small" class="paramSelect" aria-label="图片模型">
-          <el-option v-for="item in imageModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" />
-        </el-select>
-        <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例">
-          <el-option label="16:9" value="16:9" />
-          <el-option label="9:16" value="9:16" />
-          <el-option label="1:1" value="1:1" />
-          <el-option label="4:3" value="4:3" />
-        </el-select>
+  <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']">
+    <div class="generationBody nodrag nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
+      <textarea v-model="prompt" class="genPrompt" placeholder="描述画面主体、场景与风格…" aria-label="图片生成提示词" :disabled="!!connectedPrompt || running" />
+      <small v-if="connectedPrompt">提示词来自「{{ connectedPrompt.sourceLabel }}」</small>
+      <imageSettings v-model:model-id="model" v-model:params="params" :models="imageModels" :disabled="running" />
+      <button v-if="!imageModels.length" class="textAction" type="button" @click="openModelSetup('image')">配置图片模型</button>
+      <div v-if="batches.length" class="batchHeader">
+        <select v-model="selectedBatchId" aria-label="图片历史批次"><option v-for="(batch, index) in batches" :key="batch.jobId" :value="batch.jobId">第 {{ batches.length - index }} 批 · {{ batch.assets.length }}{{ resultForBatch(batch).complete ? '' : '/' + resultForBatch(batch).requestedCount }} 张{{ resultForBatch(batch).complete ? '' : terminal.includes(batch.status) ? ' · 待补齐' : ' · 生成中' }}</option></select>
+        <button type="button" class="textAction" :disabled="running" @click="reuseBatch">使用本批提示词</button>
       </div>
-      <el-button v-if="!imageModels.length" size="small" text @click.stop="openModelSetup('image')">配置图片模型</el-button>
-      <div class="resultArea" :class="{ empty: !data.url }">
-        <img v-if="data.url" :src="data.url" alt="生成结果" draggable="false" />
-        <template v-else>
-          <IconWand :size="20" aria-hidden="true" />
-          <span>生成结果会显示在这里</span>
-        </template>
+      <div v-if="visibleBatch?.assets.length" class="imageCandidates" :class="{ single: visibleBatch.assets.length === 1 }">
+        <article v-for="asset in visibleBatch.assets" :key="asset.assetId" class="candidate">
+          <el-image :src="asset.url" fit="contain" :preview-src-list="visibleBatch.assets.map(a => a.url)" :initial-index="visibleBatch.assets.indexOf(asset)" preview-teleported hide-on-click-modal />
+          <div class="candidateActions">
+            <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset)">采用</button>
+            <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset, true)">转视频</button>
+            <a :href="asset.url + '&download=true'" download>下载</a>
+          </div>
+        </article>
       </div>
-    </div>
-    <div class="nodeFooter">
-      <span class="footerHint">{{ data.message || '输入提示词后生成图片' }}</span>
-      <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
-      <el-button type="primary" size="small" :loading="data.status === 'running'" @click.stop="generate">生成</el-button>
+      <img v-else-if="data.url" class="legacyImage" :src="data.url" alt="生成结果" />
+      <div v-else class="emptyResults"><IconWand :size="25" /><span>{{ running ? '正在生成，可在此等待结果' : '生成结果会显示在这里' }}</span></div>
+      <p class="jobMessage" :class="{ countWarning: showBatchResult && visibleResult && !visibleResult.complete }" role="status">{{ showBatchResult && visibleBatch ? visibleResult?.message || `已生成 ${visibleBatch.assets.length} 张图片，点击图片可放大预览` : data.message || '设置参数后生成图片，旧批次会保留' }}</p>
+      <div class="nodeFooter">
+        <button v-if="canStopTracking" type="button" class="textAction" :disabled="stopping" @click="stopTracking">{{ stopping ? '正在停止…' : '停止跟踪' }}</button>
+        <el-button v-if="visibleBatch?.canCompleteImages" type="primary" :disabled="running || stopping || restoring" @click.stop="completeBatch">补齐剩余 {{ resultForBatch(visibleBatch).requestedCount - visibleBatch.assets.length }} 张</el-button>
+        <el-button type="primary" :disabled="running || stopping || restoring" @click.stop="generate">{{ restoring ? '正在恢复…' : running ? '正在生成…' : resumable ? '继续查询 / 提交' : batches.length ? '再生成一批' : '生成图片' }}</el-button>
+      </div>
     </div>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { useVueFlow } from "@vue-flow/core";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { IconWand } from "@tabler/icons-vue";
-import { statusText, type H3NodeData } from "../nodeSpecs";
-import nodeSkeleton from "../nodeSkeleton.vue";
-import { getModelDefaults, listModels, submitMediaJob, readMediaJob, cancelMediaJob, type MediaJob, type ModelRecord } from "../../workspace/workspaceApi";
-import { resolveConnectedPrompt } from "../connectedInputs";
-import { openModelSetup } from "../../../lib/modelSetup";
-
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useVueFlow } from '@vue-flow/core';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { IconWand } from '@tabler/icons-vue';
+import { imageCapability, imageParamsError, defaultImageParams, type ImageParams } from '../../../../../../shared/imageGeneration';
+import { imageResultInfo } from '../../../../../../shared/imageResults';
+import { statusText, type H3NodeData } from '../nodeSpecs';
+import nodeSkeleton from '../nodeSkeleton.vue';
+import imageSettings from '../../home/imageSettings.vue';
+import { getModelDefaults, listModels, submitImageJob, readMediaJob, cancelMediaJob, completeImageBatch, readImageHistory, type ImageBatch, type MediaJob, type ModelRecord } from '../../workspace/workspaceApi';
+import { resolveConnectedPrompt } from '../connectedInputs';
+import { canvasNodeActionsKey } from '../canvasContext';
+import { openModelSetup } from '../../../lib/modelSetup';
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
-const running = ref(false);
-const stopping = ref(false);
-const canStopTracking = computed(() => !!props.data.jobId && props.data.status !== "done" && !["succeeded", "failed", "cancelled", "detached"].includes(props.data.jobStatus || ""));
+const actions = inject(canvasNodeActionsKey);
+const running = ref(false), stopping = ref(false), restoring = ref(true);
 const imageModels = ref<ModelRecord[]>([]);
-let disposed = false;
-onBeforeUnmount(() => { disposed = true; window.removeEventListener("model-settings-changed", loadModels); });
-function loadModels() {
-  void Promise.all([listModels("image", true), getModelDefaults()]).then(([items, defaults]) => { if (disposed) return; imageModels.value = items; if (!props.data.modelId) props.data.modelId = defaults.image; }).catch(() => undefined);
+const batches = ref<ImageBatch[]>(props.data.imageBatches || []);
+const selectedBatchId = ref(batches.value[0]?.jobId || '');
+const visibleBatch = computed(() => batches.value.find(b => b.jobId === selectedBatchId.value) || batches.value[0]);
+function resultForBatch(batch: ImageBatch) {
+  return batch.imageResult || imageResultInfo(Number(batch.effectiveParams?.count ?? batch.params?.count ?? 1), batch.assets.length, batch.assets.length);
 }
-onMounted(() => {
-  loadModels();
-  window.addEventListener("model-settings-changed", loadModels);
-  if (props.data.status === "running" && props.data.jobId) void resume();
-});
+const visibleResult = computed(() => visibleBatch.value ? resultForBatch(visibleBatch.value) : undefined);
+const showBatchResult = computed(() => !running.value && props.data.status === 'done' && !!visibleBatch.value);
+const terminal = ['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'];
+const resumable = computed(() => !!props.data.clientRequestId && !terminal.includes(props.data.jobStatus || ''));
+const canStopTracking = computed(() => !!props.data.jobId && !['succeeded', 'failed', 'cancelled', 'detached'].includes(props.data.jobStatus || ''));
+let disposed = false;
+let polling = 0;
 const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
-const prompt = computed({
-  get: () => connectedPrompt.value?.text ?? props.data.prompt ?? "",
-  set: (value: string) => { if (!connectedPrompt.value) props.data.prompt = value; },
+const prompt = computed({ get: () => connectedPrompt.value?.text ?? props.data.prompt ?? '', set: (value: string) => { if (!connectedPrompt.value) props.data.prompt = value; } });
+const model = computed({ get: () => props.data.modelId || '', set: (value: string) => { props.data.modelId = value; props.data.model = value; } });
+const params = computed<ImageParams>({
+  get: () => ({ ratio: String(props.data.params?.ratio || '1:1'), resolution: String(props.data.params?.resolution || 'standard'), count: Number(props.data.params?.count || 1), background: String(props.data.params?.background || 'auto') }),
+  set: value => { props.data.params = { ...props.data.params, ...value }; },
 });
-const model = computed({
-  get: () => props.data.modelId || "",
-  set: (value: string) => { props.data.modelId = value; props.data.model = value; },
-});
-const ratio = computed({
-  get: () => String(props.data.params?.ratio ?? "16:9"),
-  set: (value: string) => { props.data.params = { ...props.data.params, ratio: value }; },
-});
-
+async function loadModels() {
+  const [models, defaults] = await Promise.all([listModels('image', true), getModelDefaults()]);
+  if (disposed) return;
+  imageModels.value = models;
+  if (!model.value) { model.value = defaults.image; params.value = defaultImageParams(imageCapability(models.find(m => m.id === model.value))); }
+}
 function applyJob(job: MediaJob) {
-  props.data.jobId = job.jobId;
-  props.data.jobStatus = job.status;
-  if (job.status === "succeeded") {
-    const asset = job.assets[0];
-    if (!asset) throw new Error("任务已完成，但没有返回图片");
-    props.data.url = asset.url; props.data.resultAssets = job.assets; props.data.status = "done"; props.data.message = "图片生成完成";
-    return true;
+  props.data.jobId = job.jobId; props.data.jobStatus = job.status; props.data.clientRequestId = job.clientRequestId;
+  if (job.assets.length || job.status === 'succeeded') {
+    const batch = job as ImageBatch;
+    const index = batches.value.findIndex(b => b.jobId === job.jobId);
+    if (index < 0) batches.value.unshift(batch); else batches.value.splice(index, 1, batch);
+    selectedBatchId.value = job.jobId;
+    props.data.imageBatches = batches.value;
+    props.data.url = job.assets[0]?.url; props.data.resultAssets = job.assets;
   }
-  if (["failed", "submission_unknown", "detached", "cancelled"].includes(job.status)) {
-    props.data.status = "failed"; props.data.message = job.error || "图片任务失败"; return true;
+  if (job.status === 'succeeded') {
+    props.data.status = job.assets.length ? 'done' : 'failed';
+    props.data.message = job.imageResult?.message || (job.assets.length ? `已生成 ${job.assets.length} 张图片，点击图片可放大预览` : '任务完成但没有返回图片');
+    props.data.imagePendingInput = undefined;
+  } else if (terminal.includes(job.status)) {
+    props.data.status = 'failed'; props.data.message = job.error || (job.status === 'detached' ? '已停止跟踪' : '图片生成失败');
+    if (job.status !== 'submission_unknown') props.data.imagePendingInput = undefined;
+  } else {
+    props.data.status = 'running';
+    props.data.message = job.error || (job.imageProgress ? `已生成 ${job.imageProgress.completed}/${job.imageProgress.total} 张，${job.status === 'materializing' ? '正在保存图片' : '正在生成第 ' + Math.min(job.imageProgress.completed + 1, job.imageProgress.total) + ' 张'}…` : ({ submitting: '正在提交图片任务…', materializing: '正在保存图片…', output_pending: '图片已生成，正在重试保存…' }[job.status] || '正在生成图片…'));
   }
-  props.data.status = "running"; props.data.message = job.status === "materializing" ? "正在保存图片…" : "所选模型正在生成图片…";
-  return false;
+  return terminal.includes(job.status);
 }
 async function poll(job: MediaJob) {
-  const started = Date.now();
-  while (!disposed && !applyJob(job)) {
-    if (Date.now() - started > 20 * 60_000) throw new Error("等待超过 20 分钟，可稍后点击生成按钮继续查询");
-    await new Promise((resolve) => setTimeout(resolve, 1800));
-    job = await readMediaJob(job.jobId);
-  }
-}
-async function resume() {
-  if (!props.data.jobId || running.value) return;
+  const token = ++polling; const start = Date.now();
   running.value = true;
-  try { await poll(await readMediaJob(props.data.jobId)); }
-  catch (error) { props.data.message = error instanceof Error ? error.message : "查询图片任务失败"; ElMessage.warning(props.data.message); }
+  try {
+    while (!disposed && token === polling) {
+      if (applyJob(job)) break;
+      if (Date.now() - start > 20 * 60_000) { props.data.message = '等待较久，稍后可继续查询同一任务'; break; }
+      await new Promise(resolve => setTimeout(resolve, 1600));
+      if (disposed || token !== polling) break;
+      try { job = await readMediaJob(job.jobId); }
+      catch (error) { props.data.message = error instanceof Error ? error.message : '连接中断，可继续查询'; break; }
+    }
+  } finally { if (token === polling) running.value = false; }
+}
+async function history() { return readImageHistory(props.data.projectId!, props.data.canvasId!, props.id); }
+onMounted(async () => {
+  try {
+    await loadModels();
+    if (props.data.projectId && props.data.canvasId) {
+      const jobs = await history();
+      if (disposed) return;
+      const complete = jobs.filter(j => j.status === 'succeeded' || j.assets.length > 0);
+      if (complete.length) { batches.value = complete; props.data.imageBatches = complete; selectedBatchId.value = complete[0].jobId; }
+      const latest = jobs[0];
+      // A saved new request may not have reached the server. Do not erase it
+      // with an older completed batch while recovering the canvas.
+      if (latest && (!resumable.value || latest.clientRequestId === props.data.clientRequestId)) {
+        restoring.value = false; await poll(latest);
+      } else if (resumable.value) props.data.message = '尚未找到本次提交，可点击继续查询 / 提交恢复同一请求';
+    }
+  } catch (error) { props.data.message = error instanceof Error ? error.message : '恢复图片任务失败，可重试'; }
+  finally { restoring.value = false; }
+  if (!disposed) window.addEventListener('model-settings-changed', reloadModels);
+});
+function reloadModels() { void loadModels().catch(error => ElMessage.error(error.message)); }
+onBeforeUnmount(() => { disposed = true; polling++; window.removeEventListener('model-settings-changed', reloadModels); });
+function reuseBatch() {
+  const batch = visibleBatch.value; if (!batch || connectedPrompt.value) return;
+  prompt.value = batch.prompt; model.value = batch.modelId; props.data.params = { ...batch.params };
+}
+async function completeBatch() {
+  const batch = visibleBatch.value;
+  if (!batch?.canCompleteImages || running.value || stopping.value) return;
+  running.value = true;
+  try {
+    const job = await completeImageBatch(batch.jobId);
+    applyJob(job);
+    await actions?.flushSave();
+    await poll(job);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '补齐图片失败'); }
   finally { running.value = false; }
 }
 async function generate() {
   if (running.value || stopping.value) return;
-  if (props.data.jobStatus === "submission_unknown") return void ElMessage.warning("上次提交结果尚未确认，请先核对远端任务；需要放弃该任务时可停止跟踪");
-  if (props.data.status === "running" && props.data.jobId) return resume();
-  if (!prompt.value.trim()) return void ElMessage.warning("请先填写图片提示词");
-  if (!model.value) { openModelSetup("image"); return; }
-  if (!imageModels.value.some(item => item.id === model.value)) return void ElMessage.warning("所选图片模型不可用，请重新选择或配置模型");
-  if (!props.data.projectId || !props.data.canvasId) return void ElMessage.warning("请先保存当前项目画布");
+  if (props.data.jobStatus === 'submission_unknown') return void ElMessage.warning('提交结果尚未确认，请核对远端任务或明确停止跟踪后再生成');
+  if (!props.data.projectId || !props.data.canvasId) return void ElMessage.warning('请先保存项目画布');
   running.value = true;
-  props.data.status = "running";
-  props.data.message = "正在提交图片任务…";
-  props.data.jobId = undefined;
-  props.data.jobStatus = "submitting";
-  props.data.clientRequestId = crypto.randomUUID();
   try {
-    const job = await submitMediaJob({ clientRequestId: props.data.clientRequestId, taskType: "image", modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim(), params: { ...props.data.params, ratio: ratio.value } });
-    props.data.jobId = job.jobId;
-    await poll(job);
+    if (resumable.value) {
+      const jobs = await history();
+      const found = jobs.find(j => j.clientRequestId === props.data.clientRequestId);
+      if (found) { await poll(found); return; }
+    }
+    let input = resumable.value ? props.data.imagePendingInput : undefined;
+    if (!input) {
+      if (!prompt.value.trim()) throw new Error('请先填写图片提示词');
+      if (!model.value) { openModelSetup('image'); return; }
+      const error = imageParamsError(imageCapability(imageModels.value.find(m => m.id === model.value)), params.value);
+      if (error) throw new Error(error);
+      input = { clientRequestId: resumable.value ? props.data.clientRequestId : crypto.randomUUID(), taskType: 'image', modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim(), params: { ...props.data.params, ...params.value } };
+    }
+    props.data.imagePendingInput = input; props.data.clientRequestId = String(input.clientRequestId);
+    props.data.jobId = undefined; props.data.jobStatus = 'submitting'; props.data.status = 'running'; props.data.message = '正在提交图片任务…';
+    if (!actions || !await actions.flushSave()) throw new Error('画布保存失败，尚未提交生成，请重试');
+    const job = await submitImageJob(input);
+    if (!disposed) await poll(job);
   } catch (error) {
-    props.data.status = "failed";
-    props.data.message = error instanceof Error ? error.message : "图片生成失败";
+    props.data.message = error instanceof Error ? error.message : '图片生成失败';
+    // Retain input and request ID on network errors, including a lost response.
+    const status = (error as { status?: number }).status;
+    if (status && status >= 400 && status < 500 && status !== 409) { props.data.jobStatus = 'failed'; props.data.status = 'failed'; props.data.imagePendingInput = undefined; }
     ElMessage.error(props.data.message);
-  } finally {
-    running.value = false;
-  }
+  } finally { running.value = false; }
 }
-
 async function stopTracking() {
   if (!props.data.jobId || stopping.value) return;
-  const accepted = await ElMessageBox.confirm("停止跟踪后可退出应用；远端图片任务可能仍会执行或计费。确认停止跟踪？", "停止跟踪图片任务", { confirmButtonText: "停止跟踪", cancelButtonText: "继续等待", type: "warning" }).then(() => true, () => false);
+  const accepted = await ElMessageBox.confirm('远端任务可能仍会执行或计费。停止跟踪后保留已有结果，确认停止跟踪？', '停止跟踪图片任务', { confirmButtonText: '停止跟踪', cancelButtonText: '继续等待' }).then(() => true, () => false);
   if (!accepted) return;
   stopping.value = true;
-  try { applyJob(await cancelMediaJob(props.data.jobId)); }
-  catch (error) { ElMessage.error(error instanceof Error ? error.message : "停止跟踪失败"); }
+  try { const job = await cancelMediaJob(props.data.jobId); polling++; running.value = false; applyJob(job); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : '停止跟踪失败'); }
   finally { stopping.value = false; }
 }
 </script>
 
 <style scoped>
-.generationBody {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.genPrompt {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 64px;
-  max-height: 180px;
-  padding: 6px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--el-border-radius-small);
-  outline: none;
-  background: var(--el-fill-color-lighter);
-  color: var(--el-text-color-primary);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.6;
-  resize: vertical;
-}
-
-.genPrompt:focus {
-  border-color: var(--el-color-primary);
-}
-
-.genPrompt:disabled {
-  cursor: not-allowed;
-  opacity: 0.72;
-}
-
-.inputHint {
-  color: var(--el-color-primary);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.genPrompt::placeholder {
-  color: var(--el-text-color-placeholder);
-}
-
-.paramRow {
-  display: flex;
-  gap: 6px;
-}
-
-.paramSelect {
-  flex: 1;
-  min-width: 0;
-}
-
-.resultArea {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 96px;
-  padding: 8px;
-  border-radius: var(--el-border-radius-small);
-  background: var(--el-fill-color-lighter);
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-}
-
-.resultArea img {
-  display: block;
-  width: 100%;
-  max-height: 260px;
-  object-fit: contain;
-}
-
-.nodeFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 6px;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-}
-
-.footerHint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.jobMessage.countWarning{padding:9px 10px;border:1px solid #836533;border-radius:8px;background:#372d1c;color:#ffd08b}
+.generationBody{display:flex;flex-direction:column;gap:10px}.genPrompt{box-sizing:border-box;width:100%;min-height:90px;max-height:260px;resize:vertical;padding:9px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-fill-color-light);color:var(--el-text-color-primary);font:inherit;font-size:12px;line-height:1.7}.genPrompt:focus{outline:1px solid var(--el-color-primary)}.batchHeader{display:flex;gap:8px;justify-content:space-between}.batchHeader select{min-width:0;background:var(--el-fill-color);color:var(--el-text-color-primary);border:1px solid var(--el-border-color);border-radius:6px;font-size:12px}.imageCandidates{display:grid;grid-template-columns:1fr 1fr;gap:9px}.imageCandidates.single{grid-template-columns:1fr}.candidate{min-width:0;border:1px solid var(--el-border-color);border-radius:8px;overflow:hidden;background:var(--el-fill-color-light)}.candidate .el-image{display:block;width:100%;height:150px;cursor:zoom-in}.single .el-image{height:250px}.candidateActions{display:flex;justify-content:space-around;gap:3px;padding:8px 3px}.candidateActions button,.candidateActions a,.textAction{padding:3px;border:0;background:none;color:var(--el-color-primary);text-decoration:none;font:inherit;font-size:11px;cursor:pointer}.textAction:disabled{opacity:.5;cursor:default}.emptyResults{min-height:140px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:var(--el-fill-color-light);border-radius:8px;color:var(--el-text-color-secondary);font-size:12px}.legacyImage{max-width:100%;max-height:280px;object-fit:contain}.jobMessage{margin:0;line-height:1.6;font-size:11px;color:var(--el-text-color-secondary);white-space:pre-wrap;overflow-wrap:anywhere}.nodeFooter{display:flex;justify-content:flex-end;align-items:center;gap:12px}
 </style>

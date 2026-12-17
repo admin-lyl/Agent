@@ -1,0 +1,30 @@
+<template>
+  <button class="generationTaskButton" :class="{ working: running > 0, uncertain: !!error || checking > 0 }" type="button"
+    aria-haspopup="dialog" :aria-expanded="opened" aria-label="查看生成任务" @click="open()">
+    <IconLoader2 v-if="running > 0 && !error" :size="16" class="spinning" />
+    <IconAlertCircle v-else-if="error || checking" :size="16" />
+    <IconListDetails v-else :size="16" />
+    <span>{{ label }}</span>
+    <span v-if="active.length && !error" class="taskCount">{{ active.length }}</span>
+    <i v-if="unreadFailures.size" class="failureDot" aria-label="有新的失败任务" />
+  </button>
+</template>
+<script setup lang="ts">
+import { computed } from "vue";
+import { IconAlertCircle, IconListDetails, IconLoader2 } from "@tabler/icons-vue";
+import { useGenerationTasks } from "../lib/generationTasks";
+const { opened, error, running, queued, checking, active, unreadFailures, open } = useGenerationTasks();
+const label = computed(() => error.value ? "状态连接异常" : running.value ? "生成中" : queued.value ? "等待中" : checking.value ? "状态待确认" : "生成任务");
+</script>
+<style scoped>
+.generationTaskButton { position: relative; display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; min-height: 34px; padding: 7px 11px; border: 1px solid #3b4238; border-radius: 8px; background: #20251e; color: #c7d0c0; font-size: 12px; cursor: pointer; }
+.generationTaskButton:hover { border-color: #81965c; background: #293022; }
+.generationTaskButton:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: 3px; }
+.working { color: var(--h3-accent); border-color: #586f35; }
+.uncertain { color: #e3b86a; }
+.taskCount { min-width: 18px; padding: 1px 5px; border-radius: 5px; background: #b8ff4520; text-align: center; font-variant-numeric: tabular-nums; }
+.failureDot { position: absolute; right: -3px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #f47772; }
+.spinning { animation: taskSpin 1.4s linear infinite; }
+@keyframes taskSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinning { animation: none; } }
+</style>

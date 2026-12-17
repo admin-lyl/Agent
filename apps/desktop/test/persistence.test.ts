@@ -84,7 +84,9 @@ test("drafts and recent directories survive a desktop restart on a different por
 test("a standalone media job blocks shutdown until it is completed or explicitly detached", async () => {
   const remote = Bun.serve({ port: 0, fetch: () => Response.json({ prompt_id: "isolated-image-job" }) });
   remotes.push(remote);
+  const selectedDirectory = directory();
   const { runtime, api } = await boot();
+  await api("/api/workspace", "PUT", { root: selectedDirectory });
   const provider = await api("/api/settings/providers", "POST", {
     name: "Local test", baseUrl: `http://127.0.0.1:${remote.port}`, authType: "none", location: "local",
     models: [{ displayName: "Image", modelKey: "test.safetensors", routes: [{ taskType: "image", adapterType: "comfyui-checkpoint-image" }] }],

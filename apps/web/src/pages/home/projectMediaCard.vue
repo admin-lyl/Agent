@@ -1,12 +1,13 @@
 <template>
-  <article class="mediaCard" @mouseenter="enter" @mouseleave="leave">
+  <article class="mediaCard" :class="{ textCard: !poster }" :style="{ '--cover-hue': coverHue }" @mouseenter="enter" @mouseleave="leave">
     <button class="mediaEntry" type="button" :aria-label="'打开 ' + project.name" @click="emit('open', project)">
-      <img v-if="poster && !posterFailed" class="poster" :src="poster" alt="" loading="lazy" @error="posterFailed = true" />
+      <img v-if="poster" :key="poster.url" class="poster" :src="poster.url" alt="" loading="lazy" @error="rejectPoster" @load="posterLoaded" />
       <video v-if="previewReady && project.media?.kind === 'video' && project.media.isFinal" ref="preview" class="preview" :src="project.media.url" muted playsinline preload="none" @canplay="play" @timeupdate="limitPreview" />
-      <span v-if="!poster || posterFailed" class="placeholder"><IconMovie :size="35" stroke="1" /><small>{{ project.exists ? '等待作品画面' : '项目目录缺失' }}</small></span>
-      <span v-if="statusLabel" class="status">{{ statusLabel }}</span>
-      <span class="caption"><strong>{{ project.name }}</strong><small v-if="duration">{{ duration }}</small></span>
+      <span v-if="!poster" class="textCover"><span class="coverEyebrow">{{ kindLabel }} · {{ textState }}</span><strong>{{ project.name }}</strong><span class="coverPrompt">{{ coverPrompt }}</span><span class="coverAction">{{ project.exists ? '进入画布继续创作 ↗' : '打开项目信息查看位置' }}</span></span>
+      <span v-else class="caption"><strong>{{ project.name }}</strong><small><template v-if="duration">{{ duration }} · </template>{{ poster.label }}</small></span>
     </button>
+    <button v-if="statusLabel" class="status" type="button" :class="{ uncertain: !!taskError || statusTask?.status === 'checking', failed: statusTask?.status === 'failed' }"
+      :aria-label="project.name + '：' + statusLabel + '，查看详情'" @click.stop="showStatus">{{ statusLabel }} <span aria-hidden="true">↗</span></button>
     <el-tooltip content="查看制作过程" placement="top" :show-after="250">
       <button class="process" type="button" aria-label="查看制作过程" :disabled="!project.exists" @click.stop="emit('open-canvas', project, project.media?.canvasId || project.production?.canvasId)"><IconGitBranch :size="18" /></button>
     </el-tooltip>
@@ -22,24 +23,67 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { IconDots, IconGitBranch, IconMovie } from '@tabler/icons-vue';
+import { IconDots, IconGitBranch } from '@tabler/icons-vue';
+import type { CoverCandidate } from '../../../../../shared/projectCover';
 import type { Project } from '../workspace/workspaceApi';
+import { useGenerationTasks } from '../../lib/generationTasks';
+import { activeGenerationStatuses, generationStatusLabels } from '../../../../../shared/generationTasks';
 
 const props = defineProps<{ project: Project }>();
+const { overview, error: taskError, open: openTasks } = useGenerationTasks();
+const projectTasks = computed(() => overview.value.tasks.filter(task => task.projectId === props.project.id));
+const activeTasks = computed(() => projectTasks.value.filter(task => activeGenerationStatuses.has(task.status)));
+const statusTask = computed(() => activeTasks.value.find(task => task.kind === 'production') || activeTasks.value[0] || projectTasks.value[0]);
 const emit = defineEmits<{ open: [project: Project]; 'open-canvas': [project: Project, canvasId?: string]; rename: [project: Project]; remove: [project: Project] }>();
 const preview = ref<HTMLVideoElement>();
 const previewReady = ref(false);
-const posterFailed = ref(false);
-const poster = computed(() => props.project.media?.kind === 'image' ? props.project.media.url : props.project.media?.posterUrl);
+const failedPosters = ref(new Set<string>());
+const posters = computed<CoverCandidate[]>(() => {
+  if (props.project.cover) return props.project.cover.candidates;
+  const url = props.project.media?.kind === 'image' ? props.project.media.url : props.project.media?.posterUrl;
+  return url ? [{ url, label: props.project.media?.kind === 'image' ? '生成图片' : '镜头画面' }] : [];
+});
+const poster = computed(() => posters.value.find(candidate => !failedPosters.value.has(candidate.url)));
+let posterRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let posterRetryDelay = 30_000;
+function retryPosters() {
+  clearTimeout(posterRetryTimer); posterRetryTimer = undefined;
+  failedPosters.value = new Set();
+}
+function recoverPosters() { posterRetryDelay = 30_000; retryPosters(); }
+function rejectPoster(event: Event) {
+  const url = (event.target as HTMLImageElement).getAttribute('src');
+  if (url) failedPosters.value = new Set([...failedPosters.value, url]);
+  if (!posterRetryTimer && navigator.onLine) {
+    posterRetryTimer = setTimeout(retryPosters, posterRetryDelay);
+    posterRetryDelay = Math.min(posterRetryDelay * 2, 300_000);
+  }
+}
+function posterLoaded(event: Event) {
+  if ((event.target as HTMLImageElement).getAttribute('src') === posters.value[0]?.url) recoverPosters();
+}
+const kindLabel = computed(() => ({ image: '图片创作', video: '视频创作', text: '创作草稿' }[props.project.cover?.kind || 'text']));
+const textState = computed(() => !props.project.exists ? '目录缺失' : ({ draft: '未开始生成', running: '生成中', failed: '生成失败', ready: '作品已生成' }[props.project.cover?.status || 'draft']));
+const coverPrompt = computed(() => {
+  const prompt = props.project.cover?.prompt;
+  if (prompt && prompt !== props.project.name) return prompt;
+  return props.project.cover?.status === 'failed' ? '本次生成未完成，可进入画布查看原因并继续创作。' : props.project.cover?.status === 'ready' ? '作品已保留，进入画布查看生成结果。' : '从这个想法出发，在画布中继续完善你的作品。';
+});
+const coverHue = computed(() => [...props.project.id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 360, 0));
 const duration = computed(() => { const value = Math.floor(props.project.media?.duration || 0); return value > 0 ? String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0') : ''; });
 const statusLabel = computed(() => {
-  const status = props.project.production?.status;
-  if (!status || status === 'done') return '';
-  if (status === 'failed') return '制作失败';
-  if (status === 'paused') return '已暂停';
-  if (status === 'stopping') return '正在停止';
-  return '制作中 · ' + props.project.production!.completedShots + '/' + props.project.production!.totalShots;
+  const task = statusTask.value;
+  if (!task || task.status === 'succeeded') return props.project.cover?.status === 'failed' ? '本次生成失败' : props.project.cover?.status === 'running' ? '生成中' : '';
+  if (taskError.value) return '状态待确认';
+  const label = task.status === 'running' ? '生成中' : generationStatusLabels[task.status];
+  if (activeTasks.value.length > 1) return label + ' · ' + activeTasks.value.length + ' 项任务';
+  if (task.status === 'running' && task.currentShot && task.totalShots) return `生成中 · 镜头 ${task.currentShot}/${task.totalShots}`;
+  return label;
 });
+function showStatus() {
+  if (statusTask.value && statusTask.value.status !== 'succeeded') openTasks(props.project.id);
+  else emit('open-canvas', props.project, props.project.media?.canvasId || props.project.production?.canvasId);
+}
 let hovered = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const previewEvent = 'h3-project-preview';
@@ -62,13 +106,28 @@ function command(value: string) {
   if (value === 'remove') emit('remove', props.project);
   if (value === 'info') void ElMessageBox.alert(props.project.directory + '\n' + props.project.canvasCount + ' 个画布', props.project.name, { confirmButtonText: '关闭' });
 }
-watch(poster, () => { posterFailed.value = false; });
+watch(() => props.project.id, recoverPosters);
+watch(posters, candidates => {
+  const urls = new Set(candidates.map(candidate => candidate.url));
+  failedPosters.value = new Set([...failedPosters.value].filter(url => urls.has(url)));
+  if (!failedPosters.value.size) { clearTimeout(posterRetryTimer); posterRetryTimer = undefined; }
+});
 window.addEventListener(previewEvent, anotherPreview);
-onBeforeUnmount(() => { leave(); window.removeEventListener(previewEvent, anotherPreview); });
+window.addEventListener('online', recoverPosters);
+onBeforeUnmount(() => { leave(); clearTimeout(posterRetryTimer); window.removeEventListener('online', recoverPosters); window.removeEventListener(previewEvent, anotherPreview); });
 </script>
 
 <style scoped>
 .mediaCard{position:relative;min-height:230px;overflow:hidden;border:1px solid #333833;border-radius:13px;background:#282a28;transition:transform .18s,border-color .18s}.mediaCard:hover,.mediaCard:focus-within{border-color:#66735d;transform:translateY(-2px)}
 .mediaEntry{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:#282a28;color:#fff;text-align:left;cursor:pointer}.poster,.preview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.preview{z-index:1;background:#282a28}.placeholder{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;background:radial-gradient(ellipse at top,#333b31,#212521);color:#82907d}.placeholder small{font-size:11px}.caption{position:absolute;z-index:2;right:0;bottom:0;left:0;display:grid;gap:5px;padding:46px 58px 13px 14px;background:linear-gradient(transparent,#060806d9);pointer-events:none}.caption strong{display:-webkit-box;overflow:hidden;font-size:13px;font-weight:500;line-height:1.5;-webkit-line-clamp:2;-webkit-box-orient:vertical}.caption small{font-size:11px;color:#c4cbc1;font-variant-numeric:tabular-nums}.status{position:absolute;z-index:2;top:12px;left:12px;padding:5px 8px;border:1px solid #ffffff16;border-radius:6px;background:#121612cf;color:#d2efb5;font-size:10px}.process,.moreButton{display:grid;width:35px;height:35px;place-items:center;border:1px solid #ffffff28;border-radius:50%;background:#1a1d1ae6;color:#f1f4ed;cursor:pointer}.process{position:absolute;z-index:3;right:12px;bottom:12px;opacity:0;transition:opacity .15s}.process:hover,.moreButton:hover{color:#b8ff45;border-color:#b8ff4570}.process:disabled{opacity:.35;cursor:not-allowed}.more{position:absolute;z-index:3;top:10px;right:10px;opacity:0;transition:opacity .15s}.mediaCard:hover .process,.mediaCard:focus-within .process,.mediaCard:hover .more,.mediaCard:focus-within .more{opacity:1}
 @media (hover:none){.process,.more{opacity:1}}
+.status { z-index: 3; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 64px); text-align: left; cursor: pointer; }
+.status:hover { border-color: #b8ff4570; background: #26321ef2; }
+.status:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: 3px; }
+.status.uncertain { color: #e3b86a; }
+.status.failed { color: #ffa5a0; }
+.textCover{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;padding:50px 48px 20px 20px;background:radial-gradient(ellipse at top right,hsl(var(--cover-hue) 24% 28% / .8),transparent 75%),#202820;color:#eef0e8;overflow:hidden}
+.textCover::after{content:'';position:absolute;width:160px;height:160px;right:-65px;top:-70px;border:1px solid #ffffff16;border-radius:50%;pointer-events:none}
+.coverEyebrow{font-size:10px;letter-spacing:1px;color:#bdcdb4}.textCover>strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:18px;line-height:1.45;font-weight:500;overflow-wrap:anywhere}.coverPrompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.6;color:#b5c0af;overflow-wrap:anywhere}.coverAction{margin-top:auto;font-size:10px;color:#b9d99d}
+.mediaCard.textCard .status{top:10px}.mediaCard.textCard .process{opacity:1}
 </style>

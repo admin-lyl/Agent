@@ -4,7 +4,7 @@ import { modelError, normalizeBaseUrl, type ResolvedModel } from "./modelStore";
 export function redact(message: string, values: string[]) {
   let result = message;
   for (const value of values.filter(Boolean)) result = result.replaceAll(value, "••••••");
-  return result.replace(/Bearer\s+\S+/gi,"Bearer ••••••").replace(/([?&](?:key|token|api_key)=)[^&\s]+/gi,"$1••••••").slice(0,2000);
+  return result.replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi,"[图片数据已隐藏]").replace(/Bearer\s+\S+/gi,"Bearer ••••••").replace(/([?&](?:key|token|api_key)=)[^&\s]+/gi,"$1••••••").slice(0,2000);
 }
 export function connectionHeaders(model: ResolvedModel) {
   const headers: Record<string,string> = { ...model.headers, "Content-Type":"application/json" };

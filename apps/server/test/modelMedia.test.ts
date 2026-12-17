@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createModelMedia } from "../src/modelMedia";
+import { createModelMedia, prepareMediaInput } from "../src/modelMedia";
 import { createModelStore } from "../src/modelStore";
 import { writeProjectAsset } from "../src/projectAssets";
 
@@ -16,25 +16,34 @@ let store: ReturnType<typeof createModelStore>;
 let submitted = 0;
 let videoPolled = 0;
 let lastVideoBody: Record<string, unknown> | undefined;
+let videoStatusResult: Record<string, unknown> | undefined;
+let videoStatusHttp = 200;
+const firstFramePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6X8AAAAASUVORK5CYII=", "base64");
 
 beforeEach(() => {
   submitted = 0;
   videoPolled = 0;
   lastVideoBody = undefined;
+  videoStatusResult = undefined;
+  videoStatusHttp = 200;
   directory = mkdtempSync(join(tmpdir(), "h3-model-media-"));
   db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE projects (id TEXT PRIMARY KEY,name TEXT,directory TEXT,createdAt INTEGER,updatedAt INTEGER); CREATE TABLE canvases (id TEXT PRIMARY KEY,projectId TEXT,name TEXT,file TEXT,createdAt INTEGER,updatedAt INTEGER);");
   remote = Bun.serve({ port: 0, async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/prompt") { submitted++; return Response.json({ prompt_id: "remote-image-1" }); }
-    if (request.method === "POST" && url.pathname === "/video/submit") { submitted++; lastVideoBody = await request.json() as Record<string, unknown>; return Response.json({ requestId: "video-request-1" }); }
+    if (request.method === "POST" && url.pathname === "/video/submit") {
+      submitted++; lastVideoBody = await request.json() as Record<string, unknown>;
+      if (lastVideoBody.prompt === "reject reference") return Response.json({ message: JSON.stringify(lastVideoBody) }, { status: 400 });
+      return Response.json({ requestId: "video-request-1" });
+    }
     if (request.method === "POST" && url.pathname === "/images/generations") {
       submitted++;
       const body = await request.json() as { prompt?: string };
       if (body.prompt === "octet-stream png") return Response.json({ data: [{ url: "https://images.example/generated.png" }] });
       return Response.json({ data: [{ b64_json: Buffer.from([137,80,78,71,13,10,26,10,1,2,3]).toString("base64") }] });
     }
-    if (request.method === "POST" && url.pathname === "/video/status") { videoPolled++; return Response.json({ status: "Succeed", results: { videos: [{ url: `https://127.0.0.1:${remote.port}/generated.mp4` }] } }); }
+    if (request.method === "POST" && url.pathname === "/video/status") { videoPolled++; return Response.json(videoStatusResult || { status: "Succeed", results: { videos: [{ url: `https://127.0.0.1:${remote.port}/generated.mp4` }] } }, { status: videoStatusHttp }); }
     if (url.pathname === "/history/remote-image-1") return Response.json({
       "remote-image-1": { status: { completed: true, status_str: "success" }, outputs: { "7": { images: [{ filename: "result.png", subfolder: "", type: "output" }] } } },
     });
@@ -54,6 +63,34 @@ afterEach(() => {
 });
 
 describe("unified media jobs", () => {
+  test("records a cloud failure with bounded redacted diagnostics and never resubmits it while polling", async () => {
+    store.saveProvider({ ...store.provider("test-image-provider"), models: undefined, credentialAction: "replace", credential: "private-provider-key", headers: { "x-secret": "private-header-value" } }, "test-image-provider");
+    videoStatusResult = { status: "Failed", code: 50001, reason: "Request failed: Unknown error. private-provider-key private-header-value Bearer other-token data:image/png;base64,AAAA", debug: { token: "must-not-be-stored" } };
+    const media = createModelMedia({ store, findProject: () => ({ id: "project", directory }), readReference: async () => { throw Error("unused"); }, writeAsset: async () => { throw Error("unused"); } });
+    const job = await media.submit({ clientRequestId: "cloud-failure-test", taskType: "video", modelId: "test-video-model", projectId: "project", canvasId: "canvas", nodeId: "node", prompt: "mock" });
+    const failure = await media.refresh(job.jobId);
+    expect(failure).toMatchObject({ status: "failed", errorCode: "PROVIDER_FAILED", remoteJobId: "video-request-1" });
+    const stored = store.findJob(job.jobId)!;
+    expect(stored.failureDetails).toMatchObject({ providerStatus: "Failed", providerCode: "50001", remoteJobId: "video-request-1", reason: failure.error });
+    expect(stored.failureDetails.reportedAt).toBeGreaterThanOrEqual(job.createdAt);
+    for (const secret of ["private-provider-key", "private-header-value", "other-token", "data:image", "must-not-be-stored"]) expect(JSON.stringify(stored)).not.toContain(secret);
+    expect(await media.refresh(job.jobId)).toEqual(failure);
+    expect(submitted).toBe(1); expect(videoPolled).toBe(1);
+  });
+
+  test("keeps an unavailable cloud status uncertain and queries the same task after recovery", async () => {
+    videoStatusHttp = 503; videoStatusResult = { message: "temporarily unavailable" };
+    const media = createModelMedia({ store, findProject: () => ({ id: "project", directory }), readReference: async () => { throw Error("unused"); }, writeAsset: async () => { throw Error("unused"); } });
+    const job = await media.submit({ clientRequestId: "cloud-query-recovery", taskType: "video", modelId: "test-video-model", projectId: "project", canvasId: "canvas", nodeId: "node", prompt: "mock" });
+    expect(await media.refresh(job.jobId)).toMatchObject({ status: "checking", remoteJobId: job.remoteJobId });
+    expect(store.findJob(job.jobId)?.failureDetails).toBeUndefined();
+    videoStatusHttp = 200; videoStatusResult = { status: "Failed" };
+    expect(await media.refresh(job.jobId)).toMatchObject({ status: "failed", errorCode: "PROVIDER_FAILED" });
+    expect(store.findJob(job.jobId)?.failureDetails.providerStatus).toBe("Failed");
+    expect(store.findJob(job.jobId)?.failureDetails.reason).toBeUndefined();
+    expect(submitted).toBe(1); expect(videoPolled).toBe(2);
+  });
+
   test("keeps an uncertain submission addressable, deduplicated and explicitly detachable", async () => {
     let accepted = 0;
     const resetServer = createServer((req) => {
@@ -162,7 +199,30 @@ describe("unified media jobs", () => {
     }
   });
 
-  test("submits SiliconFlow video with the verified requestId contract and blocks private first-frame transport", async () => {
+  test("resumes cached image saves before generating only the remaining images", async () => {
+    store.addModel("test-image-provider", { displayName: "Qwen", modelKey: "Qwen/Qwen-Image", enabled: true,
+      routes: [{ taskType: "image", adapterType: "siliconflow-image", params: {}, enabled: true }] }, "test-qwen-image");
+    const project = { id: "project", directory: join(directory, "project") };
+    let writes = 0;
+    const media = createModelMedia({ store, findProject: () => project, readReference: async () => { throw Error("unused"); },
+      writeAsset: async (target, canvasId, nodeId, name, content) => {
+        if (++writes === 1) throw Error("disk temporarily unavailable");
+        return writeProjectAsset(target.directory, canvasId, nodeId, name, content);
+      } });
+    const pending = await media.submit({ clientRequestId: "partial-save-recovery", taskType: "image", modelId: "test-qwen-image",
+      projectId: project.id, canvasId: "canvas", nodeId: "image", prompt: "a bridge", params: { count: 2 } });
+    expect(pending.status).toBe("output_pending");
+    let done = await media.refresh(pending.jobId);
+    for (let i = 0; i < 100 && done.status !== 'succeeded'; i++) { await Bun.sleep(10); done = await media.refresh(pending.jobId); }
+    expect(done.status).toBe("succeeded"); expect(done.assets).toHaveLength(2);
+    expect(done.imageResult).toMatchObject({ requestedCount: 2, returnedCount: 2, savedCount: 2, complete: true });
+    expect(done.imageRequest.parameters).toMatchObject({ n: 1, batch_size: 1 });
+    expect(submitted).toBe(2);
+    expect((await media.refresh(done.jobId)).imageResult).toEqual(done.imageResult);
+    expect(submitted).toBe(2);
+  });
+
+  test("submits SiliconFlow text-only video without images", async () => {
     const project = { id: "project-1", directory: join(directory, "project") };
     const media = createModelMedia({ store, findProject: () => project, readReference: async () => ({ content: Buffer.from("image"), name: "first.png" }), writeAsset: (target, canvasId, nodeId, name, content) => writeProjectAsset(target.directory, canvasId, nodeId, name, content) });
     const base = { clientRequestId: "request-video-0001", taskType: "video", modelId: "test-video-model", projectId: project.id, canvasId: "canvas-1", nodeId: "video-node-1", prompt: "ocean", params: { duration: 7, ratio: "16:9" } } as const;
@@ -173,9 +233,74 @@ describe("unified media jobs", () => {
     expect(job.effectiveParams).toMatchObject({ targetDuration: 7, duration: 10 });
     expect(lastVideoBody).toMatchObject({ duration: 10, ratio: "16:9" });
     expect(submitted).toBe(1);
-    const withFrame = { ...base, clientRequestId: "request-video-0002", nodeId: "video-node-2", firstFrame: { url: "/api/assets/read?path=first.png" } };
-    await expect(media.submit(withFrame)).rejects.toMatchObject({ errorCode: "INPUT_TRANSPORT_UNAVAILABLE", status: 409 });
+    expect(lastVideoBody?.images).toBeUndefined();
     expect(submitted).toBe(1);
+  });
+
+  test("transports locked image bytes once, persists only the reference, and recovers the video after restart", async () => {
+    const project = { id: "project-1", directory: join(directory, "project") };
+    let reads = 0;
+    const reference = { url: "/api/projects/project-1/assets?path=assets/locked.png", name: "name-is-not-a-mime-type.jpg" };
+    const options = { store, findProject: () => project,
+      readReference: async (projectId: string, value: { url: string }) => { reads++; expect(projectId).toBe(project.id); expect(value).toEqual(reference); return { content: firstFramePng, name: reference.name }; },
+      writeAsset: (target: typeof project, canvasId: string, nodeId: string, name: string, content: Buffer) => writeProjectAsset(target.directory, canvasId, nodeId, name, content) };
+    const media = createModelMedia(options);
+    const input = { clientRequestId: "cloud-reference-001", taskType: "video", modelId: "test-video-model", projectId: project.id, canvasId: "canvas", nodeId: "video", prompt: "ocean", params: { duration: 5, resolution: "480p", ratio: "9:16", seed: 7 }, firstFrame: reference };
+    const [job, duplicate] = await Promise.all([media.submit(input), media.submit(input)]);
+    expect(duplicate.jobId).toBe(job.jobId); expect(submitted).toBe(1); expect(reads).toBe(1);
+    expect(lastVideoBody).toEqual({ model: "MiniMaxAI/MiniMax-H3", prompt: "ocean", duration: 5, resolution: "480p", seed: 7, images: [{ url: `data:image/png;base64,${firstFramePng.toString("base64")}`, role: "first_frame" }] });
+    expect(job.effectiveParams.ratioSource).toBe("firstFrame");
+    expect(JSON.stringify(store.findJob(job.jobId))).not.toContain("data:image");
+    const restored = createModelMedia(options);
+    expect((await restored.submit(input)).jobId).toBe(job.jobId);
+    const originalFetch = globalThis.fetch;
+    const videoBytes = Buffer.from("0000ftypisom0000fixture-video");
+    globalThis.fetch = (async (value, init) => {
+      const url = new URL(value instanceof Request ? value.url : String(value));
+      if (url.pathname === "/video/status") return Response.json({ status: "Succeed", results: { videos: [{ url: "https://video.example/result.mp4" }] } });
+      if (url.hostname === "video.example") return new Response(videoBytes, { headers: { "Content-Type": "video/mp4" } });
+      return originalFetch(value, init);
+    }) as typeof fetch;
+    try {
+      const done = await restored.refresh(job.jobId);
+      expect(done.status).toBe("succeeded"); expect(done.assets).toHaveLength(1);
+      const path = new URL(done.assets[0].url, "http://local").searchParams.get("path")!;
+      expect(readFileSync(join(project.directory, path))).toEqual(videoBytes);
+      expect((await restored.refresh(job.jobId)).assets).toEqual(done.assets);
+      expect(submitted).toBe(1); expect(reads).toBe(1);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test("rejects unreadable, unsupported and oversized references before contacting the provider", async () => {
+    const project = { id: "project-1", directory };
+    const cases = [
+      { content: Buffer.alloc(0), code: "REFERENCE_SIZE_INVALID" },
+      { content: Buffer.alloc(20 * 1024 * 1024 + 1), code: "REFERENCE_SIZE_INVALID" },
+      { content: Buffer.from("<svg>not a PNG</svg>"), code: "REFERENCE_FORMAT_UNSUPPORTED" },
+      { content: null, code: "MEDIA_SUBMIT_FAILED" },
+    ];
+    for (const [i, item] of cases.entries()) {
+      const media = createModelMedia({ store, findProject: () => project, readReference: async () => { if (!item.content) throw new Error("首帧图片不存在"); return { content: item.content, name: "reference.png" }; }, writeAsset: async () => "unused" });
+      const input = { clientRequestId: `invalid-reference-${i}`, taskType: "video", modelId: "test-video-model", projectId: project.id, canvasId: "canvas", nodeId: "video", prompt: "ocean", firstFrame: { url: "/uploads/reference.png" } };
+      await expect(media.submit(input)).rejects.toThrow();
+      const job = await media.submit(input);
+      expect(job.status).toBe("failed"); expect(job.errorCode).toBe(item.code);
+    }
+    expect(submitted).toBe(0);
+  });
+
+  test("hides inline image data in provider errors and validates cloud video parameters", async () => {
+    const project = { id: "project-1", directory };
+    const media = createModelMedia({ store, findProject: () => project, readReference: async () => ({ content: firstFramePng, name: "reference.png" }), writeAsset: async () => "unused" });
+    const input = { clientRequestId: "rejected-reference-01", taskType: "video" as const, modelId: "test-video-model", projectId: project.id, canvasId: "canvas", nodeId: "video", prompt: "reject reference", params: {}, firstFrame: { url: "/uploads/reference.png" } };
+    await expect(media.submit(input)).rejects.toMatchObject({ errorCode: "PROVIDER_ERROR" });
+    const job = await media.submit(input);
+    expect(job.status).toBe("failed"); expect(job.error).toContain("图片数据已隐藏");
+    expect(JSON.stringify(store.findJob(job.jobId))).not.toContain(firstFramePng.toString("base64"));
+    const model = store.resolve("test-video-model", "video"); model.route.params = {};
+    for (const params of [{ duration: 4 }, { duration: 16 }, { duration: 5.5 }, { resolution: "1080p" }]) expect(() => prepareMediaInput({ ...input, params }, model)).toThrow();
+    expect(() => prepareMediaInput({ ...input, firstFrame: undefined, params: { ratio: "7:1" } }, model)).toThrow();
+    expect(prepareMediaInput({ ...input, params: { duration: 15, resolution: "480p" } }, model).params.duration).toBe(15);
   });
 });
 

@@ -100,6 +100,8 @@ try {
     await until("document.querySelector('.setupChoices')", "Could not return from local management");
     await clickButton("稍后配置，进入项目");
     await until("!document.querySelector('.setupChoices')", "Skipping setup did not close it");
+    assert.equal((await api("/api/workspace")).root, "");
+    await api("/api/workspace", { root: directory }, "PUT");
     const project = await api("/api/projects", { name: "首次安装 无模型项目" });
     fixture = { projectId: project.id, canvasId: project.firstCanvas.id };
     await api(`/api/canvases/${fixture.canvasId}`, { nodes: [{ id: "text", type: "text", position: { x: 80, y: 80 }, data: { label: "离线文本", text: "Original" } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, "PUT");

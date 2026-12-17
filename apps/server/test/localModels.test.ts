@@ -73,7 +73,7 @@ test("insufficient hardware fails before downloading, and the app remains usable
   expect(result.status).toBe(400); expect(result.message).toContain("32 GB");
   expect((await request("/api/local-models")).data.installations).toEqual([]);
   expect(downloaded).toBe(0); expect(prepared).toBe(0);
-  expect((await request("/api/projects", { name: "Still editable" })).status).toBe(201);
+  expect((await request("/api/projects", { name: "Still editable", directory })).status).toBe(201);
 });
 
 test("installation verifies files without auto-starting; start registers a stable model; stop keeps files", async () => {

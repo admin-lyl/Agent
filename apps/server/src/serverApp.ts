@@ -1,6 +1,6 @@
 import express from "express";
 import type { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join, parse, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -20,8 +20,16 @@ import { createModelStore, modelError } from "./modelStore";
 import { installModelSettings } from "./modelSettings";
 import { createLocalModelManager, type LocalModelDependencies } from "./localModels/manager";
 import { installLocalModelRoutes } from "./localModels/routes";
-import { createModelMedia } from "./modelMedia";
+import { createModelMedia, prepareMediaInput, mediaJobInputSchema } from "./modelMedia";
+import { createGenerationTasks } from "./generationTasks";
+import { createVideoFrames } from "./videoFrames";
+import { projectPresentation as buildProjectPresentation } from "./projectPresentation";
+import { createVideoReviews } from "./videoReviews";
+import { createVideoReworks } from "./videoReworks";
+import { createGenerationTaskControls } from "./generationTaskControls";
+import { optimizeImagePrompt, optimizeVideoPrompt } from "./promptOptimization";
 import { installUiState } from "./uiState";
+import { installDirectoryPicker } from "./directoryPicker";
 import { createActivity } from "./activity";
 import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
 import { composeVideoPrompt } from "./videoPrompt";
@@ -431,6 +439,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   if (!projectColumns.includes("lastOpenedAt")) database.exec("ALTER TABLE projects ADD COLUMN lastOpenedAt INTEGER NOT NULL DEFAULT 0");
   database.exec("UPDATE projects SET lastOpenedAt = updatedAt WHERE lastOpenedAt = 0");
   const modelStore = createModelStore(database, options.dataDirectory);
+  database.exec("CREATE TABLE IF NOT EXISTS image_creations (requestId TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, projectId TEXT NOT NULL, canvasId TEXT NOT NULL)");
   const uploadsDirectory = resolve(options.dataDirectory, "uploads");
   mkdirSync(uploadsDirectory, { recursive: true });
 
@@ -456,7 +465,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   const deleteCanvasRow = database.query("DELETE FROM canvases WHERE id = ?");
   const deleteProjectCanvases = database.query("DELETE FROM canvases WHERE projectId = ?");
 
-  const workspaceRoot = () => getWorkspaceRoot(database, options.dataDirectory);
+  const workspaceRoot = () => getWorkspaceRoot(database);
   const defaultH3BaseUrl = () => (process.env.H3_BASE_URL ?? "http://127.0.0.1:8188").replace(/\/+$/, "");
   const h3BaseUrl = () => modelStore.providers().find(provider => provider.id === "local-h3-provider")?.baseUrl || getSetting(database, "h3BaseUrl") || defaultH3BaseUrl();
   const h3Client = () => createH3Client({ baseUrl: h3BaseUrl() });
@@ -521,26 +530,25 @@ export function createApp(database: Database, options: { dataDirectory: string; 
       exists: directoryExists(project.directory),
       canvasCount: canvases.length,
       production: production.summary(project),
-      media: projectMedia(project, canvases),
+      ...projectPresentation(project, canvases),
       canvases: canvases.map((canvas) => ({ id: canvas.id, name: canvas.name, updatedAt: canvas.updatedAt })),
     };
   }
 
-  function projectMedia(project: ProjectRow, canvases: CanvasRow[]) {
-    const overview = production.summary(project);
-    if (overview?.outputUrl) return { kind: "video", isFinal: true, url: overview.outputUrl, posterUrl: overview.posterUrl, canvasId: overview.canvasId, duration: overview.duration, ratio: overview.ratio };
-    if (overview?.posterUrl) return { kind: "image", url: overview.posterUrl, canvasId: overview.canvasId };
-    for (const canvas of [...canvases].sort((a, b) => b.updatedAt - a.updatedAt)) {
-      try {
-        const document = JSON.parse(readFileSync(canvas.file, "utf8"));
-        const nodes = Array.isArray(document.nodes) ? document.nodes : [];
-        const video = [...nodes].reverse().find((node: { type: string; data?: { url?: string; tailFrameUrl?: string; params?: { duration?: number; ratio?: string } } }) => node.type === "videoGeneration" && typeof node.data?.url === "string" && node.data.url);
-        if (video) return { kind: "video", isFinal: false, url: video.data.url, posterUrl: video.data.tailFrameUrl, canvasId: canvas.id, duration: Number(video.data.params?.duration) || undefined, ratio: video.data.params?.ratio };
-        const image = [...nodes].reverse().find((node: { type: string; data?: { url?: string; tailFrameCandidateUrl?: string } }) => ["imageGeneration", "image"].includes(node.type) && typeof node.data?.url === "string" && node.data.url);
-        if (image) return { kind: "image", url: image.data.url, canvasId: canvas.id };
-      } catch { /* Missing canvases must not prevent the rest of the project list from loading. */ }
-    }
-    return undefined;
+  function projectPresentation(project: ProjectRow, canvases: CanvasRow[]) {
+    // Read only fields needed for cards; image job snapshots can contain large base64 outputs.
+    const rows = database.query(`SELECT nodeId,status,json_extract(data,'$.taskType') AS taskType,
+      json_extract(data,'$.canvasId') AS canvasId,json_extract(data,'$.assets') AS assets,
+      json_extract(data,'$.inputSnapshot.prompt') AS prompt,json_extract(data,'$.inputSnapshot.firstFrame') AS firstFrame
+      FROM model_jobs WHERE json_extract(data,'$.projectId')=? ORDER BY rowid DESC LIMIT 80`).all(project.id) as any[];
+    const jobs = rows.map(row => ({ ...row, assets: row.assets ? JSON.parse(row.assets) : [], inputSnapshot: { prompt: row.prompt, firstFrame: row.firstFrame ? JSON.parse(row.firstFrame) : undefined } }));
+    return buildProjectPresentation({ canvases, summary: production.summary(project), jobs, frames: (sourceUrl, enqueue) => {
+      const url = new URL(sourceUrl, "http://localhost");
+      // Old canvas files predate the project tag. Their saved association supplies it.
+      if (url.pathname === "/api/model/output" && !url.searchParams.has("project")) url.searchParams.set("project", project.id);
+      const source = url.pathname + url.search;
+      return enqueue ? videoFrames.ensure(project.id, source) : videoFrames.find(project.id, source);
+    } });
   }
 
   function findProjectAt(directory: string) {
@@ -600,11 +608,18 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     return { ...input, firstFrame: await h3Client().uploadImage(image.content, image.name) };
   }
 
+  const videoFrames = createVideoFrames({ db: database, findProject: id => findProject.get(id) ?? null,
+    readLegacy: (file, signal) => h3Client().output(file, undefined, signal) });
+  let videoReworks: ReturnType<typeof createVideoReworks> | undefined;
+  let taskControls: ReturnType<typeof createGenerationTaskControls> | undefined;
+  const onVideoReady = (projectId: string, url: string) => { videoFrames.ensure(projectId, url); videoReworks?.publish(projectId); taskControls?.publish(projectId); };
+  const videoReviews = createVideoReviews({ db: database, projectExists: id => !!findProject.get(id), frames: videoFrames.get });
   const modelMedia = createModelMedia({
     store: modelStore,
     findProject: (id) => findProject.get(id) ?? null,
     readReference: async (projectId, reference) => resolveVideoReference(reference, projectId),
     writeAsset: (project, canvasId, nodeId, name, content) => writeProjectAsset(project.directory, canvasId, nodeId, name, content),
+    onVideoReady,
   });
 
   production = createProductionManager({
@@ -614,6 +629,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     readReference: async (project, url, name) => resolveVideoReference({ url, name }, project.id),
     createClient: h3Client,
     media: modelMedia,
+    onVideoReady,
     resolveModel: (modelId, projectId, targetDuration, requestedDuration) => {
       const selected = modelStore.resolve(modelId, "video", projectId);
       const allowed = (Array.isArray(selected.route.params.durations) ? selected.route.params.durations.map(Number).filter(Number.isFinite) : selected.route.adapterType === "comfyui-h3-video" ? [5, 10, 15] : []).sort((a, b) => a - b);
@@ -622,13 +638,31 @@ export function createApp(database: Database, options: { dataDirectory: string; 
       return { id: selected.model.id, duration };
     },
   });
+  videoReworks = createVideoReworks({ store: modelStore, media: modelMedia, reviews: videoReviews,
+    findCanvas: id => findCanvas.get(id) ?? null,
+    productionBusy: id => {
+      const project = findProject.get(id); if (!project) return false;
+      const state = production.read(project);
+      return production.isActive(id) || !!state && (["queued", "generating", "checking", "merging", "stopping"].includes(state.status)
+        || state.status === 'paused' && !taskControls?.isClosed(`production:${id}:${state.createdAt}`));
+    },
+    touch: (projectId, canvasId) => { touchProject.run(Date.now(), projectId); touchCanvas.run(Date.now(), canvasId); } });
   const hasBackgroundWork = () => production.hasPendingWork() || modelMedia.hasPendingWork() || modelStore.hasActiveTasks()
     || listProjects.all().some(project => production.isActive(project.id));
   const localModels = createLocalModelManager(modelStore, options.dataDirectory, hasBackgroundWork, options.localModels);
   app.locals.hasActiveTasks = () => activity.isActive() || hasBackgroundWork();
   app.locals.beginShutdown = () => activity.beginShutdown(hasBackgroundWork);
   app.locals.resumeAfterShutdown = activity.resume;
-  app.locals.prepareShutdown = () => localModels.shutdown();
+  const generationTasks = createGenerationTasks({ store: modelStore, media: modelMedia, production,
+    projects: () => listProjects.all(), canvas: id => findCanvas.get(id) ?? null,
+    decorate: (task, includeClosed) => taskControls ? taskControls.decorate(task, includeClosed) : task });
+  taskControls = createGenerationTaskControls({ store: modelStore, media: modelMedia, production, reworks: videoReworks,
+    tasks: () => generationTasks.snapshot(true).tasks,
+    project: id => findProject.get(id) ?? null, canvas: id => findCanvas.get(id) ?? null,
+    touch: (projectId, canvasId) => { touchProject.run(Date.now(), projectId); touchCanvas.run(Date.now(), canvasId); } });
+  app.locals.prepareShutdown = async () => { await localModels.shutdown(); generationTasks.stop(); await videoFrames.stop(); };
+  generationTasks.start();
+  videoFrames.start();
   // Restarting the API resumes saved jobs using their existing ComfyUI task IDs.
   queueMicrotask(() => {
     for (const project of listProjects.all()) {
@@ -640,6 +674,40 @@ export function createApp(database: Database, options: { dataDirectory: string; 
 
   installUiState(app, database);
   app.use(express.json({ limit: "64mb" }));
+  app.post("/api/projects/:id/video-frames", (req, res) => {
+    const input = z.object({ sourceUrl: z.string().min(1).max(4096), retry: z.boolean().default(false) }).parse(req.body);
+    res.json({ code: 200, data: videoFrames.ensure(req.params.id, input.sourceUrl, input.retry), message: "成功" });
+  });
+  app.get("/api/projects/:id/video-frames/:frameId", (req, res) => {
+    const result = videoFrames.get(req.params.id, req.params.frameId);
+    if (!result || !findProject.get(req.params.id)) throw modelError("FRAMES_NOT_FOUND", "抽帧任务不存在", 404);
+    res.json({ code: 200, data: result, message: "成功" });
+  });
+  app.get("/api/projects/:id/video-frames/:frameId/review", (req, res) => {
+    res.json({ code: 200, data: videoReviews.get(req.params.id, req.params.frameId), message: "成功" });
+  });
+  app.put("/api/projects/:id/video-frames/:frameId/review", (req, res) => {
+    res.json({ code: 200, data: videoReviews.save(req.params.id, req.params.frameId, req.body), message: "已保存" });
+  });
+  const reworkContextSchema = z.object({ canvasId: z.string().min(1).max(128), nodeId: z.string().min(1).max(128), expectedRevision: z.number().int().min(0) });
+  app.post("/api/projects/:id/video-frames/:frameId/rework-preview", (req, res) => {
+    const input = reworkContextSchema.parse(req.body);
+    res.json({ code: 200, data: videoReworks!.preview(req.params.id, req.params.frameId, input), message: "请确认重做内容" });
+  });
+  app.post("/api/projects/:id/video-frames/:frameId/reworks", (req, res) => {
+    const input = reworkContextSchema.extend({ id: z.string().uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).parse(req.body);
+    res.status(202).json({ code: 202, data: videoReworks!.submit(req.params.id, req.params.frameId, input), message: "重做任务已记录" });
+  });
+  app.get("/api/projects/:id/video-frames/:frameId/reworks", (req, res) => {
+    videoReviews.get(req.params.id, req.params.frameId);
+    const input = z.object({ canvasId: z.string().min(1), nodeId: z.string().min(1) }).parse(req.query);
+    res.json({ code: 200, data: videoReworks!.list(req.params.id, input.canvasId, req.params.frameId, input.nodeId), message: "成功" });
+  });
+  app.get("/api/canvases/:id/video-reworks", (req, res) => {
+    const canvas = findCanvas.get(req.params.id);
+    if (!canvas) throw modelError("CANVAS_NOT_FOUND", "画布不存在", 404);
+    res.json({ code: 200, data: videoReworks!.list(canvas.projectId, canvas.id), message: "成功" });
+  });
   installModelSettings(app, modelStore, tracked);
   installLocalModelRoutes(app, localModels, tracked);
   app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", immutable: true, fallthrough: false }));
@@ -687,13 +755,18 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   }));
 
   // ---------- 保存位置与目录浏览 ----------
+  installDirectoryPicker(app, { defaultPath: workspaceRoot });
   app.get("/api/workspace", (_req, res) => {
     const root = workspaceRoot();
     res.json({ code: 200, data: { root, name: basename(root), exists: directoryExists(root) }, message: "成功" });
   });
 
   app.put("/api/workspace", (req, res) => {
-    const { root } = z.object({ root: z.string().trim().min(1) }).parse(req.body);
+    const { root } = z.object({ root: z.string().trim() }).parse(req.body);
+    if (!root) {
+      setSetting(database, "workspaceRoot", "");
+      return res.json({ code: 200, data: { root: "", name: "", exists: false }, message: "已关闭工作目录" });
+    }
     if (!/^[a-zA-Z]:[\\/]|^\//.test(root)) {
       return res.status(400).json({ code: 400, data: null, message: "请填写绝对路径，例如 D:\\H3Projects" });
     }
@@ -701,7 +774,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     if (!directoryExists(absoluteRoot)) return res.status(404).json({ code: 404, data: null, message: "保存位置不存在，请先选择一个已有文件夹" });
     try { accessSync(absoluteRoot, constants.R_OK | constants.W_OK); } catch { return res.status(403).json({ code: 403, data: null, message: "无法读写此保存位置，请检查文件夹权限" }); }
     setSetting(database, "workspaceRoot", absoluteRoot);
-    res.json({ code: 200, data: { root: absoluteRoot, name: basename(absoluteRoot) }, message: "保存位置已更新" });
+    res.json({ code: 200, data: { root: absoluteRoot, name: basename(absoluteRoot), exists: true }, message: "工作目录已更新" });
   });
 
   app.get("/api/workspace/list", (req, res, next) => {
@@ -736,11 +809,64 @@ export function createApp(database: Database, options: { dataDirectory: string; 
           exists: directoryExists(project.directory),
           canvasCount: canvases.length,
           production: production.summary(project),
-          media: projectMedia(project, canvases),
+          ...projectPresentation(project, canvases),
         };
       }),
       message: "成功",
     });
+  });
+
+  app.post("/api/image-prompt/optimize", tracked(async (req, res, next) => {
+    try { res.json({ code: 200, data: await optimizeImagePrompt(modelStore, req.body), message: "描述已优化" }); }
+    catch (error) { next(error); }
+  }));
+
+  app.post("/api/video-prompt/optimize", tracked(async (req, res, next) => {
+    try { res.json({ code: 200, data: await optimizeVideoPrompt(modelStore, req.body), message: "描述已优化" }); }
+    catch (error) { next(error); }
+  }));
+
+  app.post("/api/image-projects", (req, res) => {
+    const input = z.object({ requestId: z.string().uuid(), prompt: z.string().trim().min(1).max(12_000), modelId: z.string().min(1).max(128),
+      directory: z.string().max(4096).default(""), params: z.object({ ratio: z.string().max(20), resolution: z.string().max(30), count: z.number().int(), background: z.string().max(30) }) }).parse(req.body);
+    const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    const prior = database.query("SELECT * FROM image_creations WHERE requestId=?").get(input.requestId) as { fingerprint: string; projectId: string; canvasId: string } | null;
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw modelError("IDEMPOTENCY_CONFLICT", "此创建请求已用于其他内容，请重新发起创作", 409);
+      const project = findProject.get(prior.projectId); const canvas = findCanvas.get(prior.canvasId);
+      if (!project || !canvas || !existsSync(canvas.file)) throw modelError("PROJECT_NOT_FOUND", "此前创建的项目或画布已不存在，请重新开始", 404);
+      return res.json({ code: 200, data: { ...projectPayload(project), firstCanvas: { id: canvas.id, name: canvas.name } }, message: "已恢复创建结果" });
+    }
+    const selectedDirectory = input.directory.trim() || workspaceRoot();
+    if (!selectedDirectory) throw modelError("WORKSPACE_REQUIRED", "请先选择工作目录", 400);
+    const model = modelStore.resolve(input.modelId, "image");
+    prepareMediaInput({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId, projectId: "pending", canvasId: "pending", nodeId: "pending", prompt: input.prompt, params: input.params }, model);
+    const parent = normalizedProjectDirectory(resolve(selectedDirectory));
+    if (!directoryExists(parent)) throw modelError("DIRECTORY_MISSING", "保存位置不存在，请重新选择", 404);
+    if (parent === parse(parent).root) throw modelError("INVALID_DIRECTORY", "请选择磁盘中的文件夹作为保存位置");
+    try { accessSync(parent, constants.R_OK | constants.W_OK); } catch { throw modelError("DIRECTORY_NOT_WRITABLE", "保存位置不可写，请重新选择", 403); }
+    const name = input.prompt.slice(0, 40);
+    const nodeId = randomUUID();
+    const created = database.transaction(() => {
+      const target = uniqueProjectDirectory(parent, name); mkdirSync(target, { recursive: true });
+      const now = Date.now(); const meta = { id: randomUUID(), name, createdAt: now };
+      writeProjectMeta(target, meta);
+      insertProject.run(meta.id, name, normalizedProjectDirectory(target), now, now, "created", now);
+      const project = findProject.get(meta.id)!;
+      const canvas = createCanvasRecord(project, "图片创作");
+      writeCanvasDocument(canvas.file, { toonflowCanvas: true, version: 2,
+        nodes: [{ id: nodeId, type: "imageGeneration", position: { x: 100, y: 100 }, style: { width: "420px" }, data: {
+          label: "图片生成", prompt: input.prompt, modelId: input.modelId, model: input.modelId, params: input.params,
+          projectId: project.id, canvasId: canvas.id, clientRequestId: input.requestId, status: "running", jobStatus: "submitting", message: "正在提交图片任务…",
+        } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 }, meta: { name: canvas.name, sourcePrompt: input.prompt, imageCreation: { focusNodeId: nodeId } } });
+      database.query("INSERT INTO image_creations VALUES(?,?,?,?)").run(input.requestId, fingerprint, project.id, canvas.id);
+      return { project, canvas };
+    })();
+    // Persist the node before dispatch. The canvas discovers the durable job through
+    // its node history even if the creation response or a later save is lost.
+    void modelMedia.submit({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId,
+      projectId: created.project.id, canvasId: created.canvas.id, nodeId, prompt: input.prompt, params: input.params }).catch(() => undefined);
+    res.status(201).json({ code: 201, data: { ...projectPayload(created.project), firstCanvas: { id: created.canvas.id, name: created.canvas.name } }, message: "已创建图片创作" });
   });
 
   app.post("/api/projects", (req, res) => {
@@ -753,11 +879,12 @@ export function createApp(database: Database, options: { dataDirectory: string; 
         autoGenerate: z.boolean().optional(),
       })
       .parse(req.body);
+    const selectedDirectory = directory || workspaceRoot();
+    if (!selectedDirectory) throw modelError("WORKSPACE_REQUIRED", "请先选择工作目录", 400);
     // Fail before creating a project on disk when one-click production has no
     // usable model. The user can configure one and retry the same draft safely.
     if (autoGenerate && storyboard) modelStore.resolve(storyboard.videoModelId, "video");
-    const root = workspaceRoot();
-    const parent = normalizedProjectDirectory(directory ? resolve(directory) : root);
+    const parent = normalizedProjectDirectory(resolve(selectedDirectory));
     if (!directoryExists(parent)) return res.status(404).json({ code: 404, data: null, message: "保存位置不存在，请重新选择" });
     try { accessSync(parent, constants.R_OK | constants.W_OK); } catch { return res.status(403).json({ code: 403, data: null, message: "无法读写此保存位置，请检查文件夹权限" }); }
     const canonicalParent = normalizedProjectDirectory(parent);
@@ -881,9 +1008,10 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   app.post("/api/projects/:id/production", (req, res) => {
     const project = requireProject(req.params.id);
     if (!project) return res.status(404).json({ message: "项目不存在" });
-    const { canvasId, action, shotId } = z.object({
+    const { canvasId, action, shotId, expectedUpdatedAt } = z.object({
       canvasId: z.string().optional(),
       shotId: z.string().trim().min(1).max(160).optional(),
+      expectedUpdatedAt: z.number().int().nonnegative().optional(),
       action: z.enum(["start", "pause", "resume", "retry", "merge", "remix", "regenerate", "stop"]),
     }).parse(req.body);
     const state = production.read(project);
@@ -892,9 +1020,11 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     else {
       const canvas = findCanvas.get(canvasId || state?.canvasId || "");
       if (!canvas || canvas.projectId !== project.id) return res.status(400).json({ message: "请选择此项目中的分镜画布" });
+      if (action !== "pause" && videoReworks!.hasActive(project.id)) throw modelError("REWORK_BUSY", "项目有未完成的审片重做，请等待或停止跟踪后再操作", 409);
+      videoReworks!.publish(project.id);
       if (state?.status === "stopping") throw Object.assign(new Error("项目仍在停止中，请等待取消确认后再继续"), { status: 409 });
       if (action === "pause" || action === "resume") result = production.pause(project, action === "pause");
-    else if (action === "retry") result = production.retry(project);
+    else if (action === "retry") result = production.retry(project, expectedUpdatedAt);
     else if (action === "regenerate") {
       if (!shotId) return res.status(400).json({ message: "请选择要生成新版本的镜头" });
       result = production.regenerateShot(project, canvas, shotId);
@@ -902,11 +1032,11 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     else if (action === "remix") result = production.remix(project, canvas);
     else if (action === "merge") {
       if (!state || state.shots.some((shot) => shot.status !== "done")) return res.status(409).json({ message: "请先完成所有分镜视频" });
-      state.status = "queued";
-      state.error = undefined;
-      state.merge = { status: "pending" };
       result = production.retry(project);
     } else result = production.start(project, canvas);
+    }
+    if (action !== 'stop' && action !== 'pause') {
+      const current = production.read(project); if (current) taskControls!.show(`production:${project.id}:${current.createdAt}`);
     }
     res.status(202).json({ code: 202, data: production.detail(project) ?? result, message: "制作任务已更新" });
   });
@@ -1022,6 +1152,10 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const removeFiles = req.query.files === "true";
     if (production.isActive(project.id)) return res.status(409).json({ message: "项目正在制作，请等待当前任务结束后删除" });
     if (removeFiles) return res.status(403).json({ message: "为避免误删项目文件，当前只能从项目列表移除；请在文件管理器中自行删除文件夹" });
+    const unfinished = modelStore.db.query("SELECT id FROM model_jobs WHERE json_extract(data,'$.projectId')=? AND status NOT IN ('succeeded','failed','cancelled','detached') LIMIT 1").get(project.id);
+    if (unfinished || videoReworks?.hasActive(project.id)) return res.status(409).json({
+      errorCode: "PROJECT_TASKS_ACTIVE", message: "项目仍有生成或结果保存任务，请先在生成任务中停止或明确停止跟踪后再移除；图片任务请到对应画布处理",
+    });
     deleteProjectCanvases.run(project.id);
     deleteProjectRow.run(project.id);
     res.json({ code: 200, data: null, message: "项目已从列表移除，磁盘文件未删除" });
@@ -1050,14 +1184,14 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
     if (!existsSync(canvas.file)) return res.status(404).json({ code: 404, data: null, message: "画布文件不存在" });
-    res.json({ code: 200, data: JSON.parse(readFileSync(canvas.file, "utf8")), message: "成功" });
+    res.json({ code: 200, data: taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, JSON.parse(readFileSync(canvas.file, "utf8")))), message: "成功" });
   });
 
   app.put("/api/canvases/:id", (req, res) => {
     const document = canvasSchema.parse(req.body);
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
-    writeCanvasDocument(canvas.file, document);
+    writeCanvasDocument(canvas.file, taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, document)));
     const project = findProject.get(canvas.projectId);
     const state = project ? production.read(project) : null;
     // 运行中的任务以制作状态为准；任务结束后则保留用户刚保存的选片和时间线，
@@ -1087,6 +1221,9 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const state = project ? production.read(project) : null;
     if (project && state?.canvasId === canvas.id && production.isActive(project.id)) {
       return res.status(409).json({ message: "此画布正在制作，请等待制作结束后再删除" });
+    }
+    if (modelStore.db.query("SELECT id FROM model_jobs WHERE json_extract(data,'$.projectId')=? AND json_extract(data,'$.canvasId')=? AND status NOT IN ('succeeded','failed','cancelled','detached') LIMIT 1").get(canvas.projectId, canvas.id)) {
+      return res.status(409).json({ errorCode: "CANVAS_TASKS_ACTIVE", message: "此画布仍有生成或结果保存任务，请先停止或明确停止跟踪后再删除" });
     }
     try {
       deleteCanvasRow.run(canvas.id);
@@ -1431,6 +1568,28 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     return { ...state, url: `/api/model/output?${query}` };
   };
 
+  app.get("/api/model/image-history", (req, res) => {
+    const input = z.object({ projectId: z.string().min(1), canvasId: z.string().min(1), nodeId: z.string().min(1) }).parse(req.query);
+    const canvas = findCanvas.get(input.canvasId);
+    if (!canvas || canvas.projectId !== input.projectId) throw modelError("CANVAS_NOT_FOUND", "画布不存在", 404);
+    res.json({ code: 200, data: modelMedia.history(input.projectId, input.canvasId, input.nodeId), message: "成功" });
+  });
+  app.post("/api/model/image-jobs", tracked(async (req, res, next) => {
+    try {
+      const input = mediaJobInputSchema.parse(req.body);
+      if (input.taskType !== 'image') throw modelError('INVALID_TASK_TYPE', '此接口只接受图片任务');
+      const canvas = findCanvas.get(input.canvasId);
+      if (!canvas || canvas.projectId !== input.projectId) throw modelError('CANVAS_NOT_FOUND', '画布不存在', 404);
+      const prior = database.query('SELECT id FROM model_jobs WHERE clientRequestId=?').get(input.clientRequestId);
+      const submission = modelMedia.submit(input);
+      if (prior) return res.status(202).json({ code: 202, data: await submission, message: '已恢复任务' });
+      // submit creates its durable record before the first provider await.
+      const accepted = database.query('SELECT id FROM model_jobs WHERE clientRequestId=?').get(input.clientRequestId) as { id: string } | null;
+      if (!accepted) await submission; // Propagate preflight errors without creating a task.
+      else void submission.catch(() => undefined);
+      res.status(202).json({ code: 202, data: modelMedia.get(accepted!.id), message: '图片任务已开始' });
+    } catch (error) { next(error); }
+  }));
   app.post("/api/model/jobs", tracked(async (req, res, next) => {
     try {
       const canvas = findCanvas.get(String(req.body.canvasId || ""));
@@ -1445,6 +1604,28 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     try { res.json({ code: 200, data: await modelMedia.refresh(req.params.jobId), message: "成功" }); }
     catch (error) { next(error); }
   }));
+  app.post("/api/model/jobs/:jobId/complete-images", (req, res) => {
+    const job = modelStore.findJob(req.params.jobId);
+    const canvas = job ? findCanvas.get(String(job.canvasId)) : undefined;
+    if (!job || !canvas || canvas.projectId !== job.projectId) throw modelError("CANVAS_NOT_FOUND", "任务所属画布不存在", 404);
+    res.status(202).json({ code: 202, data: modelMedia.completeImages(req.params.jobId), message: "已开始补齐剩余图片" });
+  });
+  app.get("/api/generation-tasks", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ code: 200, data: generationTasks.snapshot(), message: "成功" });
+  });
+  app.post('/api/generation-tasks/:id/control', tracked(async (req, res, next) => {
+    try {
+      const input = z.object({ action: z.enum(['stop', 'continue', 'retry', 'close', 'detach', 'detach-close']), expectedUpdatedAt: z.number().int().nonnegative().optional() }).parse(req.body);
+      const data = await taskControls!.act(req.params.id, input.action, input.expectedUpdatedAt);
+      res.status(202).json({ code: 202, data, message: '任务已更新' });
+    } catch (error) { next(error); }
+  }));
+  app.get('/api/canvases/:id/task-controls', (req, res) => {
+    const canvas = findCanvas.get(req.params.id);
+    if (!canvas) throw modelError('CANVAS_NOT_FOUND', '画布不存在', 404);
+    res.json({ code: 200, data: taskControls!.controlledJobs(canvas.projectId, canvas.id), message: '成功' });
+  });
   app.post("/api/model/jobs/:jobId/cancel", tracked(async (req, res, next) => {
     try { res.json({ code: 200, data: await modelMedia.cancel(req.params.jobId), message: "任务状态已更新" }); }
     catch (error) { next(error); }

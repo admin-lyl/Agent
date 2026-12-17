@@ -1,4 +1,7 @@
 import { backendUnavailableMessage } from "../../lib/apiErrors";
+import type { ImageParams } from "../../../../../shared/imageGeneration";
+import type { ImageRequestInfo, ImageResultInfo } from "../../../../../shared/imageResults";
+import type { ProjectCover, ProjectMedia } from "../../../../../shared/projectCover";
 
 export type WorkspaceInfo = { root: string; name: string; exists: boolean };
 export type ModelSettings = { baseUrl: string; defaultBaseUrl: string; configured: boolean };
@@ -50,7 +53,8 @@ export type Project = {
   exists: boolean;
   canvasCount: number;
   production?: ProductionSummary;
-  media?: { kind: "image" | "video"; isFinal?: boolean; url: string; posterUrl?: string; canvasId: string; duration?: number; ratio?: string };
+  media?: ProjectMedia;
+  cover?: ProjectCover;
 };
 
 export type ProductionStatus = "queued" | "generating" | "checking" | "stopping" | "paused" | "merging" | "done" | "failed";
@@ -178,13 +182,14 @@ export function getModelSetup() { return request<{ completed: boolean; presets: 
 export function completeModelSetup() { return request<{ completed: boolean }>("/api/settings/setup/complete", json({})); }
 export function discoverLocalServices(taskType?: ModelTaskType) { return request<LocalServiceCheck[]>("/api/settings/setup/discover", json({ taskType })); }
 export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults; reusedProvider?: boolean; reusedModel?: boolean }>("/api/settings/setup/connection", json(input)); }
-export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
+export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; imageRequest?: ImageRequestInfo; imageRequests?: ImageRequestInfo[]; imageProgress?: { completed: number; total: number }; canCompleteImages?: boolean; imageResult?: ImageResultInfo; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
 export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
 export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }
 export function cancelMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/cancel`, json({})); }
+export function completeImageBatch(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/complete-images`, json({})); }
 
 export function setWorkspace(root: string) {
-  return request<{ root: string; name: string }>("/api/workspace", json({ root }, "PUT"));
+  return request<WorkspaceInfo>("/api/workspace", json({ root }, "PUT"));
 }
 
 export function browseDirectory(path?: string) {
@@ -200,6 +205,20 @@ export function listProjects() {
   return request<Project[]>("/api/projects");
 }
 
+export type ImageCreationInput = { requestId: string; prompt: string; modelId: string; directory: string; params: ImageParams };
+export function createImageProject(input: ImageCreationInput) { return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/image-projects", json(input)); }
+export function optimizeImageDescription(input: { prompt: string; textModelId: string; ratio: string; background: string }) {
+  return request<{ prompt: string; modelId: string; modelName: string }>("/api/image-prompt/optimize", json(input));
+}
+export function optimizeVideoDescription(input: { prompt: string; textModelId: string }) {
+  return request<{ prompt: string; modelId: string; modelName: string }>("/api/video-prompt/optimize", json(input));
+}
+export type ImageBatch = MediaJob & { createdAt: number; prompt: string; params: Record<string, string | number> };
+export function submitImageJob(input: Record<string, unknown>) { return request<ImageBatch>('/api/model/image-jobs', json(input)); }
+export function readImageHistory(projectId: string, canvasId: string, nodeId: string) {
+  return request<ImageBatch[]>(`/api/model/image-history?${new URLSearchParams({ projectId, canvasId, nodeId })}`);
+}
+
 export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown; autoGenerate?: boolean; directory?: string }) {
   return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name, ...initial }));
 }
@@ -208,9 +227,17 @@ export function getProduction(projectId: string) {
   return request<ProductionState | null>(`/api/projects/${encodeURIComponent(projectId)}/production`);
 }
 
+export function getVideoReworks(canvasId: string) {
+  return request<import("../../../../../shared/videoRework").VideoRework[]>(`/api/canvases/${encodeURIComponent(canvasId)}/video-reworks`);
+}
+export function getControlledVideos(canvasId: string) {
+  return request<import('../../../../../shared/generationTaskControls').ControlledVideoJob[]>(`/api/canvases/${encodeURIComponent(canvasId)}/task-controls`);
+}
+
 export function updateProduction(projectId: string, input: {
   canvasId?: string;
   shotId?: string;
+  expectedUpdatedAt?: number;
   action: "start" | "pause" | "resume" | "retry" | "merge" | "remix" | "regenerate" | "stop";
 }) {
   return request<ProductionState>(`/api/projects/${encodeURIComponent(projectId)}/production`, json(input));

@@ -72,6 +72,8 @@ test("a clean install opens and saves projects without models; skipping setup su
   expect((await request("/api/settings/providers")).data).toEqual([]);
   expect((await request("/api/settings/model-defaults")).data).toEqual({ text: "", image: "", video: "", textMode: "rules" });
   expect((await request("/api/settings/setup")).data.completed).toBe(false);
+  expect((await request("/api/workspace")).data.root).toBe("");
+  await request("/api/workspace", { root: directory }, "PUT");
   const project = (await request("/api/projects", { name: "No models required" })).data;
   const document = { nodes: [{ id: "text", type: "text", position: { x: 0, y: 0 }, data: { label: "Text", text: "Offline content" } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   expect((await request(`/api/canvases/${project.firstCanvas.id}`, document, "PUT")).status).toBe(200);
@@ -112,7 +114,7 @@ test("API setup is encrypted, idempotent and reusable after restart without auto
 
 test("one-click production with no video model does not leave a partial project", async () => {
   const plan = (await request("/api/storyboard/plan", { prompt: "海边散步", textMode: "rules", duration: 5, shots: 1 })).data;
-  const response = await request("/api/projects", { name: "Needs video setup", storyboard: plan, autoGenerate: true });
+  const response = await request("/api/projects", { name: "Needs video setup", directory, storyboard: plan, autoGenerate: true });
   expect(response.status).toBe(400);
   expect((await request("/api/projects")).data).toEqual([]);
   expect(serviceRequests).toEqual([]);

@@ -39,7 +39,7 @@ test("desktop session protects local APIs and the bundled UI, including cross-or
   const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
   const workspace = await fetch(origin + "/api/workspace", { headers: { cookie } });
   expect(workspace.status).toBe(200);
-  expect((await workspace.json()).data.root).toBeTruthy();
+  expect((await workspace.json()).data).toEqual({ root: "", name: "", exists: false });
   expect(await (await fetch(origin + "/", { headers: { cookie } })).text()).toContain("H3 desktop test");
   expect((await fetch(origin + "/api/workspace", { headers: { cookie, origin: "https://example.com" } })).status).toBe(403);
   expect(runtime.app.locals.hasActiveTasks()).toBe(false);

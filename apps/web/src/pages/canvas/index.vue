@@ -37,6 +37,7 @@
       </el-dropdown>
       <span class="saveState" :class="saveStatus">{{ saveLabel }}</span>
       <div class="topActions">
+        <generationTaskButton />
         <el-button-group>
           <el-button :icon="IconArrowBackUp" :disabled="!history.canUndo.value" @click="undo">撤销</el-button>
           <el-button :icon="IconArrowForwardUp" :disabled="!history.canRedo.value" @click="redo">重做</el-button>
@@ -191,6 +192,7 @@ import {
   IconUnlink,
 } from "@tabler/icons-vue";
 import canvasControls from "./components/canvasControls.vue";
+import generationTaskButton from "../../components/generationTaskButton.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
 import addNodeMenu from "./components/addNodeMenu.vue";
@@ -224,7 +226,9 @@ import { loadCanvas, renameCanvas, saveCanvas, snapshotImageReference, uploadMed
 import { lockFrameReference, migrateLegacyFrameReference, type FrameReferenceSource } from "./frameReferences";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
-import { createProjectCanvas, deleteCanvas, getProduction, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
+import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
+import { syncControlledVideos } from '../../../../../shared/generationTaskControls';
+import { syncVideoReworks } from "./videoReworkSync";
 import { openModelSetup } from "../../lib/modelSetup";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
 import { applyShotProposal, type AssistantProposal, type AssistantShot } from "./shotEditing";
@@ -445,6 +449,32 @@ const history = useCanvasHistory(snapshot, async (value) => {
 });
 
 provide(canvasNodeActionsKey, {
+  flushSave,
+  adoptImage(sourceId, batch, asset, video = false) {
+    const source = nodes.value.find(n => n.id === sourceId);
+    if (!source) return;
+    let image = nodes.value.find(n => n.type === 'image' && n.data.sourceImageAssetId === asset.assetId);
+    if (!image) {
+      const offset = nodes.value.filter(n => n.data.sourceImageJobId === batch.jobId).length;
+      image = createNode('image', { x: source.position.x + 490, y: source.position.y + offset * 280 });
+      image.data = { ...image.data, label: `已采用图片 ${offset + 1}`, mediaName: `生成图片 ${offset + 1}`, status: 'done', url: asset.url,
+        sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourcePrompt: batch.prompt, modelId: batch.modelId,
+        params: Object.fromEntries(Object.entries({ ...batch.params, ...batch.effectiveParams }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')) };
+      nodes.value.push(image);
+    }
+    if (video) {
+      const node = createNode('videoGeneration', { x: image.position.x + 310, y: image.position.y });
+      node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
+      nodes.value.push(node);
+      edges.value.push({ id: crypto.randomUUID(), source: image.id, target: node.id, sourceHandle: 'image', targetHandle: 'image' });
+      // Generated project assets have immutable, unique paths. Lock the existing
+      // asset immediately so navigation cannot race an asynchronous snapshot copy.
+      lockFrameReference(node.data, asset.url, { type: 'imageNode', nodeId: image.id, url: asset.url, name: image.data.mediaName || '生成图片' });
+      ElMessage.success('已添加视频节点，设置提示词和视频模型后即可生成');
+    } else ElMessage.success('图片已采用，可在画布中继续创作');
+    for (const node of nodes.value) node.selected = node.id === image.id;
+    void nextTick().then(() => flow.fitView({ nodes: [image!.id], padding: 0.5, maxZoom: 1, duration: 250 }));
+  },
   duplicateNode: (id: string) => void duplicateNode(id),
   removeNode: (id: string) => removeNode(id),
   openNodeMenu: (id: string, event: MouseEvent) => openNodeMenu(id, event),
@@ -456,9 +486,14 @@ async function refreshProduction() {
   if (!loaded.value || productionRefreshing) return;
   productionRefreshing = true;
   try {
-    const state = await getProduction(props.projectId);
-    production.value = state?.canvasId === props.canvasId ? state : null;
-    productionAppliedAt = syncProductionNodes(nodes.value, production.value, productionAppliedAt);
+    const results = await Promise.allSettled([getProduction(props.projectId), getVideoReworks(props.canvasId), getControlledVideos(props.canvasId)]);
+    if (results[0].status === 'fulfilled') {
+      const state = results[0].value;
+      production.value = state?.canvasId === props.canvasId ? state : null;
+      productionAppliedAt = syncProductionNodes(nodes.value, production.value, productionAppliedAt);
+    }
+    if (results[1].status === 'fulfilled') syncVideoReworks(nodes.value, results[1].value);
+    if (results[2].status === 'fulfilled') syncControlledVideos(nodes.value, results[2].value);
   } catch { /* 短暂断线保留当前结果，等待下次轮询。 */ }
   finally { productionRefreshing = false; }
 }
@@ -747,6 +782,13 @@ onMounted(async () => {
     history.reset();
     loaded.value = true;
     saveQueue.initialize(seeded ? null : persistedSnapshot());
+    const imageCreation = documentMeta.value.imageCreation as { focusNodeId?: string; focused?: boolean } | undefined;
+    if (imageCreation?.focusNodeId && !imageCreation.focused) {
+      await waitForNodeMeasurements();
+      await flow.fitView({ nodes: [imageCreation.focusNodeId], padding: 0.3, maxZoom: 1 });
+      documentMeta.value.imageCreation = { ...imageCreation, focused: true };
+      seeded = true;
+    }
     if (seeded) await save(true);
     await refreshProduction();
   } catch (error) {
@@ -758,10 +800,11 @@ onMounted(async () => {
 });
 
 let productionTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 3_000); });
+onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 3_000); window.addEventListener('video-rework-changed', refreshProduction); });
 onMounted(() => { void refreshProjectCanvases(); });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('video-rework-changed', refreshProduction);
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("keyup", onKeyup);
   window.removeEventListener("blur", resetTemporaryHand);

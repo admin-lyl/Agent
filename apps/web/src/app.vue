@@ -32,6 +32,7 @@
       @open-canvas="openCanvas"
       @rename="(name) => (canvas = canvas ? { ...canvas, name } : canvas)" />
     <settingsDialog v-model="settingsVisible" :initial-category="settingsCategory" @quick-setup="openSetup" />
+    <generationTaskDrawer @open-canvas="openTaskCanvas" />
     <modelSetupDialog v-model="setupVisible" :initial-mode="setupMode" :initial-task-type="setupTaskType" :return-to-settings="setupReturnCategory !== null" :lock-task-type="setupReturnCategory !== null && setupReturnCategory !== 'local'" @closed="closeSetup" />
   </div>
 </template>
@@ -47,6 +48,10 @@ import productionPlayer from "./pages/player/index.vue";
 import settingsDialog from "./pages/settings/settingsDialog.vue";
 import modelSetupDialog from "./pages/settings/modelSetupDialog.vue";
 import { uiStorage } from "./lib/uiStorage";
+import { flushVideoReviews } from "./lib/videoReview";
+import { provideGenerationTasks } from "./lib/generationTasks";
+import generationTaskDrawer from "./components/generationTaskDrawer.vue";
+import type { GenerationTask } from "../../../shared/generationTasks";
 import type { SettingsCategory } from "./lib/modelSetup";
 import {
   createProjectCanvas,
@@ -83,6 +88,7 @@ const canvasRef = ref<InstanceType<typeof canvasPage>>();
 const initializing = ref(true);
 const draftSaving = ref(false);
 const desktopFlushing = ref(false);
+const generationTasks = provideGenerationTasks();
 let startup: Promise<void> = Promise.resolve();
 let flushRequestId = "";
 
@@ -99,6 +105,7 @@ async function flushDesktopShell(event: Event) {
     await nextTick();
     if (storyboardSubmitting.value) throw new Error("正在创建项目，请稍后再退出");
     if (page.value === "canvas" && !await canvasRef.value?.flushSave()) throw new Error("画布保存失败，请重试");
+    if (!await flushVideoReviews()) throw new Error("审片意见尚未保存，请在审片面板中重试或处理意见冲突后再退出");
     await uiStorage.flush();
     saved = true;
   } catch (error) {
@@ -241,6 +248,15 @@ async function openProduction(target: Pick<Project, "id" | "name">, canvasId: st
   } catch (error) {
     if (error !== "cancel" && error !== "close") ElMessage.error(error instanceof Error ? error.message : "无法打开制作过程");
   }
+}
+
+async function openTaskCanvas(task: GenerationTask) {
+  if (page.value === "canvas" && !await canvasRef.value?.flushSave()) return;
+  if (page.value !== "canvas" || canvas.value?.id !== task.canvasId) {
+    returnToPlayer.value = false;
+    await openProduction({ id: task.projectId, name: task.projectName }, task.canvasId);
+  }
+  if (canvas.value?.id === task.canvasId) generationTasks.opened.value = false;
 }
 
 async function openPlayer(target: Project) {

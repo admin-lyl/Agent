@@ -97,7 +97,8 @@ if (!tableExists("canvases")) {
   `);
 
   if (legacyRows.length) {
-    const root = getWorkspaceRoot(database, dataDirectory);
+    // Recover legacy files without selecting a workspace for future projects.
+    const root = getWorkspaceRoot(database) || resolve(dataDirectory, "workspace");
     const directory = uniqueProjectDirectory(root, "我的项目");
     mkdirSync(directory, { recursive: true });
     const existingMeta = readProjectMeta(directory);

@@ -2,7 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createH3Client, type ComfyFile } from "./h3Client";
 import { modelError, type ModelStore, type ResolvedModel } from "./modelStore";
-import { modelRequest } from "./modelText";
+import { modelRequest, redact } from "./modelText";
+import type { GenerationFailureDetails } from "../../../shared/generationTasks";
+import { imageCapability, defaultImageParams, imageParamsError, imageSize } from "../../../shared/imageGeneration";
+import { imageResultInfo, type ImageRequestInfo } from "../../../shared/imageResults";
 
 export const mediaJobInputSchema = z.object({
   clientRequestId: z.string().trim().min(8).max(128),
@@ -24,6 +27,7 @@ type MediaOptions = {
   findProject: (id: string) => Project | null;
   readReference: (projectId: string, reference: { url: string; name?: string }) => Promise<{ content: Buffer; name: string }>;
   writeAsset: (project: Project, canvasId: string, nodeId: string, name: string, content: Buffer) => Promise<string>;
+  onVideoReady?: (projectId: string, url: string) => void;
 };
 
 const terminal = new Set(["succeeded", "failed", "cancelled", "detached", "submission_unknown"]);
@@ -31,12 +35,35 @@ const dimensions: Record<string, [number, number]> = {
   "16:9": [1024, 576], "9:16": [576, 1024], "1:1": [1024, 1024], "4:3": [1024, 768], "3:4": [768, 1024],
 };
 
+// Encode the locked project asset only for transport; persist its local reference.
+function siliconFlowReference(content: Buffer) {
+  if (!content.length || content.length > 20 * 1024 * 1024) {
+    throw modelError("REFERENCE_SIZE_INVALID", "云端首帧图片为空或超过应用的 20 MB 传输上限，请压缩图片后重新锁定首帧", 413);
+  }
+  const mime = content.length >= 24 && content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png"
+    : content.length >= 4 && content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff ? "image/jpeg"
+    : content.length >= 12 && content.toString("ascii", 0, 4) === "RIFF" && content.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : undefined;
+  if (!mime) throw modelError("REFERENCE_FORMAT_UNSUPPORTED", "云端首帧需要 PNG、JPEG 或 WebP 图片，请转换格式后重新锁定首帧", 415);
+  return { url: `data:${mime};base64,${content.toString("base64")}`, role: "first_frame" };
+}
+
 function fingerprint(input: MediaJobInput, model: ResolvedModel) {
   return createHash("sha256").update(JSON.stringify({ ...input, modelId: model.model.id, route: model.route.id })).digest("hex");
 }
 export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): MediaJobInput {
   const params = { ...input.params };
   const config = model.route.params;
+  if (input.taskType === "image") {
+    const capability = imageCapability({ modelKey: model.model.modelKey, routes: [{ ...model.route, enabled: true }] });
+    const selected = { ...defaultImageParams(capability), ...params };
+    const error = imageParamsError(capability, selected);
+    if (error) throw modelError("PARAMETER_UNSUPPORTED", error);
+    const size = imageSize(capability, selected);
+    const [width, height] = size.split("x").map(Number);
+    if ((params.size !== undefined && params.size !== size) || (params.width !== undefined && params.width !== width) || (params.height !== undefined && params.height !== height)) throw modelError("PARAMETER_UNSUPPORTED", "图片尺寸与所选比例、分辨率不一致");
+    Object.assign(params, selected, { size, width, height });
+    if (model.route.adapterType === "comfyui-checkpoint-image" && params.seed === undefined) params.seed = Math.floor(Math.random() * 0xffffffff);
+  }
   if (input.taskType === "video") {
     const requested = Number(params.duration || config.duration || 5);
     if (!Number.isFinite(requested) || requested <= 0 || requested > 120) throw modelError("PARAMETER_UNSUPPORTED", "视频时长必须在 0 至 120 秒范围内");
@@ -45,7 +72,14 @@ export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): M
     if (!effective) throw modelError("PARAMETER_UNSUPPORTED", "所选模型不能生成足够长的视频，请缩短时长或更换模型");
     params.targetDuration = requested; params.duration = effective;
     if (model.route.adapterType === "comfyui-h3-video" && params.fps !== undefined && Number(params.fps) !== 24) throw modelError("PARAMETER_UNSUPPORTED", "本地 H3 只支持 24 fps");
-    if (model.route.adapterType === "siliconflow-video" && input.firstFrame) throw modelError("INPUT_TRANSPORT_UNAVAILABLE", "SiliconFlow 首帧需要公网可访问地址；当前项目素材未配置公网托管，请清除首帧或选择本地模型", 409);
+    if (model.route.adapterType === "siliconflow-video") {
+      if (!Number.isInteger(effective) || effective < 5 || effective > 15) throw modelError("PARAMETER_UNSUPPORTED", "硅基流动视频时长需为 5 至 15 秒的整数");
+      params.resolution = String(params.resolution || config.resolution || "768p");
+      if (!["480p", "768p"].includes(String(params.resolution))) throw modelError("PARAMETER_UNSUPPORTED", "硅基流动视频分辨率仅支持 480p 或 768p");
+      params.ratio = String(params.ratio || config.ratio || "16:9");
+      if (!input.firstFrame && !["1:1", "3:4", "4:3", "9:16", "16:9", "21:9"].includes(String(params.ratio))) throw modelError("PARAMETER_UNSUPPORTED", "硅基流动不支持当前视频比例");
+      params.ratioSource = input.firstFrame ? "firstFrame" : "parameter";
+    }
   }
   if (Array.isArray(config.ratios) && !config.ratios.includes(params.ratio || "16:9")) throw modelError("PARAMETER_UNSUPPORTED", "所选模型不支持当前画面比例");
   return { ...input, params };
@@ -77,12 +111,41 @@ function findFiles(value: unknown, extensions: RegExp): ComfyFile[] {
     : [];
   return [...own, ...Object.values(record).flatMap(child => Array.isArray(child) ? child.flatMap(item => findFiles(item, extensions)) : findFiles(child, extensions))];
 }
+// Some compatible services return the same outputs under both keys. Merge valid
+// entries so an empty/truncated alias never hides results, without counting a
+// mirrored URL or payload as another generated image.
+function imageResultRows(result: Record<string, any>) {
+  const rows: Array<{ url?: string; b64_json?: string }> = [];
+  const seen = new Set<string>();
+  for (const row of [...(Array.isArray(result.images) ? result.images : []), ...(Array.isArray(result.data) ? result.data : [])]) {
+    if (!row || typeof row !== "object") continue;
+    const key = typeof row.b64_json === "string" && row.b64_json.trim() ? `base64:${row.b64_json}`
+      : typeof row.url === "string" && row.url.trim() ? `url:${row.url}` : undefined;
+    if (!key || seen.has(key)) continue;
+    seen.add(key); rows.push(row);
+  }
+  return rows;
+}
+function requestedImageCount(job: StoredJob) {
+  const count = Number(job.effectiveParams?.count ?? job.inputSnapshot?.params?.count ?? 1);
+  return Number.isInteger(count) && count > 0 ? count : 1;
+}
+function isQwenImage(job: StoredJob) {
+  return job.taskType === "image" && (job.routeSnapshot?.adapterType || job.imageAdapter) === "siliconflow-image" && /^Qwen\/Qwen-Image$/i.test(job.routeSnapshot?.modelKey || job.imageModelKey || "");
+}
 function publicJob(job: StoredJob) {
   if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
+  const imageResult = job.taskType === "image" && job.status === "succeeded"
+    ? job.imageResult || imageResultInfo(requestedImageCount(job), job.remoteImageResult ? imageResultRows(job.remoteImageResult).length : (job.assets || []).length, (job.assets || []).length)
+    : undefined;
   return {
     jobId: job.id, clientRequestId: job.clientRequestId, taskType: job.taskType, modelId: job.modelId,
     status: job.status, remoteJobId: job.remoteJobId, assets: job.assets || [], effectiveParams: job.effectiveParams, errorCode: job.errorCode, error: job.error,
-    createdAt: job.createdAt, updatedAt: job.updatedAt,
+    createdAt: job.createdAt, updatedAt: job.updatedAt, prompt: job.inputSnapshot?.prompt, params: job.inputSnapshot?.params, taskControlled: job.taskControlled === true,
+    ...(job.imageRequest ? { imageRequest: job.imageRequest } : {}),
+    ...(imageResult ? { imageResult } : {}),
+    ...(job.sequentialImages ? { imageProgress: { completed: (job.assets || []).length, total: requestedImageCount(job) }, imageRequests: job.imageRequests || [] } : {}),
+    canCompleteImages: isQwenImage(job) && ["succeeded", "failed"].includes(job.status) && job.imageInFlight === undefined && (job.assets || []).length < requestedImageCount(job),
   };
 }
 function safeRemoteUrl(value: string) {
@@ -96,6 +159,7 @@ function safeRemoteUrl(value: string) {
 }
 
 export function createModelMedia(options: MediaOptions) {
+  options.store.db.exec('CREATE INDEX IF NOT EXISTS model_jobs_node ON model_jobs(nodeId)');
   const active = new Map<string, Promise<unknown>>();
   const submitting = new Set<string>();
   // A restarted process cannot know whether an interrupted POST reached its provider.
@@ -114,7 +178,14 @@ export function createModelMedia(options: MediaOptions) {
     // A late polling/materialization result must not restart a detached task.
     if (current && ["cancelled", "detached"].includes(current.status)) return current;
     if (current?.status === "failed" && current.errorCode === "LOCAL_SERVICE_STOPPED") return current;
-    return options.store.updateJob(id, status, data) as StoredJob;
+    const updated = options.store.updateJob(id, status, status === 'succeeded' ? { ...data, error: undefined, errorCode: undefined } : data) as StoredJob;
+    if (updated.status === "succeeded" && updated.taskType === "video") {
+      for (const asset of updated.assets || []) {
+        try { if (asset.url) options.onVideoReady?.(updated.projectId, asset.url); }
+        catch (error) { console.warn("视频已保存，抽帧入队失败：", error); }
+      }
+    }
+    return updated;
   };
   const resolveForJob = (job: StoredJob) => {
     const model = options.store.resolve(job.modelId, job.taskType, job.projectId, true);
@@ -126,6 +197,11 @@ export function createModelMedia(options: MediaOptions) {
     }
     return model;
   };
+  function finishImage(job: StoredJob, assets: Awaited<ReturnType<typeof materializeImageResult>>, returnedCount: number) {
+    return update(job.id, "succeeded", {
+      assets, imageResult: imageResultInfo(requestedImageCount(job), returnedCount, assets.length), remoteImageResult: undefined,
+    });
+  }
 
   async function persistBytes(job: StoredJob, bytes: Buffer, contentType = "application/octet-stream", index = 0) {
     if (bytes.byteLength > 100 * 1024 * 1024) throw modelError("OUTPUT_TOO_LARGE", "生成结果超过 100MB，无法保存", 502);
@@ -172,23 +248,87 @@ export function createModelMedia(options: MediaOptions) {
     return bytes.length > 12 && bytes.subarray(4, 8).toString("latin1") === "ftyp";
   }
 
-  async function materializeImageResult(job: StoredJob, result: Record<string, any>) {
-    const rows = Array.isArray(result.data) ? result.data : Array.isArray(result.images) ? result.images : [];
+  async function materializeImageResult(job: StoredJob, result: Record<string, any>, offset = 0) {
+    const rows = imageResultRows(result);
     if (!rows.length) throw modelError("OUTPUT_MISSING", "图片服务未返回生成结果", 502);
     const assets = [];
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index] || {};
-      if (typeof row.b64_json === "string") assets.push(await persistBytes(job, Buffer.from(row.b64_json, "base64"), "image/png", index));
+      if (typeof row.b64_json === "string" && row.b64_json.trim()) assets.push(await persistBytes(job, Buffer.from(row.b64_json, "base64"), "image/png", index + offset));
       else if (typeof row.url === "string") {
         const response = await fetch(safeRemoteUrl(row.url), { redirect: "error", signal: AbortSignal.timeout(120_000) });
         const output = await responseBytes(response);
         const contentType = imageContentType(output.contentType, output.bytes);
         if (!contentType) throw modelError("OUTPUT_TYPE_INVALID", `供应商结果不是可识别的图片（content-type：${output.contentType || "无"}）`, 502);
-        assets.push(await persistBytes(job, output.bytes, contentType, index));
+        assets.push(await persistBytes(job, output.bytes, contentType, index + offset));
       }
     }
     if (!assets.length) throw modelError("OUTPUT_MISSING", "图片服务未返回可保存的图片", 502);
     return assets;
+  }
+
+  // Qwen's live service can return one image regardless of batch_size/n. Fulfil
+  // the selected count with individually persisted requests in the same job.
+  async function runImageBatch(id: string, model: ResolvedModel): Promise<StoredJob> {
+    let job = readJob(id);
+    try {
+      while (true) {
+        job = readJob(id);
+        if (["cancelled", "detached", "submission_unknown", "failed"].includes(job.status)) return job;
+        const assets = job.assets || [], total = requestedImageCount(job);
+        if (assets.length >= total) return finishImage(job, assets, assets.length);
+        if (!options.findProject(job.projectId)) throw modelError("PROJECT_NOT_FOUND", "项目不存在，已保留生成进度", 404);
+        if (job.remoteImageResult) {
+          const saved = await materializeImageResult(job, job.remoteImageResult, assets.length);
+          job = update(id, "running", { assets: [...assets, ...saved], remoteImageResult: undefined, imageInFlight: undefined, error: undefined, errorCode: undefined });
+          continue;
+        }
+        if (job.imageInFlight !== undefined) return update(id, "submission_unknown", { errorCode: "SUBMISSION_UNKNOWN", error: "上一次图片请求的结果尚未确认，已保留完成的图片，请核对远端任务" });
+        const params = job.effectiveParams;
+        const seedBase = job.imageSeedBase ?? (Number.isInteger(params.seed) ? params.seed : Math.floor(Math.random() * 1_000_000_000));
+        const parameters = { model: model.model.modelKey, image_size: params.size, batch_size: 1, n: 1,
+          num_inference_steps: Number(params.steps || model.route.params.steps || 20), guidance_scale: Number(params.guidanceScale || model.route.params.guidanceScale || 7.5),
+          seed: (Number(seedBase) + assets.length) % 10_000_000_000 };
+        const imageRequest: ImageRequestInfo = { adapterType: model.route.adapterType, endpoint: "images/generations", submittedAt: Date.now(), parameters };
+        // Persist the in-flight marker before POST. An uncertain response must
+        // never be automatically retried after refresh or application restart.
+        job = update(id, "submitting", { imageInFlight: assets.length, imageSeedBase: seedBase, imageRequest,
+          imageRequests: [...(job.imageRequests || []), imageRequest], imageResult: undefined });
+        const result = await modelRequest(model, imageRequest.endpoint, { ...parameters, prompt: job.inputSnapshot.prompt });
+        if (["cancelled", "detached"].includes(readJob(id).status)) return readJob(id);
+        const rows = imageResultRows(result);
+        if (!rows.length) throw modelError("OUTPUT_MISSING", "本张图片未返回有效结果，已保留之前生成的图片，可补齐剩余图片", 502);
+        // Cache the response before disk writes. Retrying a save never generates again.
+        job = update(id, "materializing", { remoteImageResult: { images: [rows[0]] }, imageInFlight: undefined });
+      }
+    } catch (error) {
+      job = readJob(id);
+      const uncertain = (error as { submissionUncertain?: boolean }).submissionUncertain === true;
+      return update(id, job.remoteImageResult ? "output_pending" : uncertain ? "submission_unknown" : "failed", {
+        errorCode: (error as any)?.errorCode || "IMAGE_BATCH_FAILED", error: error instanceof Error ? error.message : String(error),
+        ...(!uncertain ? { imageInFlight: undefined } : {}),
+      });
+    }
+  }
+  function launchImageBatch(job: StoredJob, model: ResolvedModel) {
+    if (submitting.has(job.id)) return;
+    submitting.add(job.id);
+    void track(() => runImageBatch(job.id, model)).finally(() => submitting.delete(job.id));
+  }
+  function completeImages(id: string) {
+    let job = readJob(id);
+    if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
+    if (!isQwenImage(job)) throw modelError("ADAPTER_UNSUPPORTED", "当前模型不支持逐张补齐");
+    if ((job.assets || []).length >= requestedImageCount(job)) return publicJob(job);
+    if (submitting.has(id)) return publicJob(job);
+    if (!["succeeded", "failed"].includes(job.status) || job.imageInFlight !== undefined) throw modelError("JOB_BUSY", "当前任务尚未结束或提交结果不确定，请先确认状态", 409);
+    if (!options.findProject(job.projectId)) throw modelError("PROJECT_NOT_FOUND", "项目不存在", 404);
+    const occupied = options.store.db.query("SELECT id FROM model_jobs WHERE nodeId=? AND id<>? AND status NOT IN ('succeeded','failed','cancelled','detached')").get(job.nodeId, id);
+    if (occupied) throw modelError("NODE_BUSY", "此节点已有未完成任务", 409);
+    const model = resolveForJob(job);
+    job = update(id, "running", { sequentialImages: true, remoteImageResult: undefined, imageResult: undefined, error: undefined, errorCode: undefined });
+    launchImageBatch(job, model);
+    return publicJob(readJob(id));
   }
 
   async function submit(inputValue: unknown) {
@@ -221,22 +361,37 @@ export function createModelMedia(options: MediaOptions) {
           firstFrame = await client.uploadImage(source.content, source.name);
         }
         const submitted = await client.submitVideo({ prompt: input.prompt, ratio: String(input.params.ratio || "16:9"), duration: Number(effectiveInput.params.duration || 5), fps: 24, seed: Number(input.params.seed), firstFrame });
-        job = update(job.id, "running", { remoteJobId: submitted.promptId });
+        job = update(job.id, "queued", { remoteJobId: submitted.promptId });
       } else if (model.route.adapterType === "comfyui-checkpoint-image") {
-        const result = await modelRequest(model, "prompt", { prompt: imageWorkflow(input, model), client_id: randomUUID() });
+        const result = await modelRequest(model, "prompt", { prompt: imageWorkflow(effectiveInput, model), client_id: randomUUID() });
         if (typeof result.prompt_id !== "string") throw modelError("SUBMISSION_INVALID", "ComfyUI 未返回任务 ID", 502);
         job = update(job.id, "running", { remoteJobId: result.prompt_id });
+      } else if (isQwenImage(job)) {
+        job = update(job.id, "running", { sequentialImages: true });
+        job = await runImageBatch(job.id, model);
       } else if (model.route.adapterType === "openai-images" || model.route.adapterType === "siliconflow-image") {
-        const [width, height] = dimensions[String(input.params.ratio || "1:1")] || dimensions["1:1"]!;
-        const result = await modelRequest(model, "images/generations", model.route.adapterType === "siliconflow-image"
-          ? { model: model.model.modelKey, prompt: input.prompt, image_size: String(input.params.size || `${width}x${height}`), num_inference_steps: Number(input.params.steps || model.route.params.steps || 20), guidance_scale: Number(input.params.guidanceScale || model.route.params.guidanceScale || 7.5), ...(input.params.seed !== undefined ? { seed: Number(input.params.seed) } : {}) }
-          : { model: model.model.modelKey, prompt: input.prompt, n: Math.min(4, Math.max(1, Number(input.params.count || 1))), size: String(input.params.size || `${width}x${height}`), response_format: "b64_json" });
+        const params = effectiveInput.params;
+        const body = model.route.adapterType === "siliconflow-image"
+          ? { model: model.model.modelKey, prompt: input.prompt, image_size: params.size, num_inference_steps: Number(params.steps || model.route.params.steps || 20), guidance_scale: Number(params.guidanceScale || model.route.params.guidanceScale || 7.5), ...(params.seed !== undefined ? { seed: Number(params.seed) } : {}) }
+          : { model: model.model.modelKey, prompt: input.prompt, n: params.count, size: params.size, ...(/^gpt-image/i.test(model.model.modelKey) ? { background: params.background, output_format: "png" } : { response_format: "b64_json" }) };
+        const parameterKeys = new Set(["model", "n", "batch_size", "size", "image_size", "num_inference_steps", "guidance_scale", "seed", "background", "output_format", "response_format"]);
+        const imageRequest: ImageRequestInfo = {
+          adapterType: model.route.adapterType, endpoint: "images/generations", submittedAt: Date.now(),
+          parameters: Object.fromEntries(Object.entries(body).filter((entry): entry is [string, string | number] => parameterKeys.has(entry[0]) && (typeof entry[1] === "string" || typeof entry[1] === "number"))),
+        };
+        job = update(job.id, "submitting", { imageRequest });
+        const result = await modelRequest(model, imageRequest.endpoint, body);
+        if (!imageResultRows(result).length) throw modelError("OUTPUT_MISSING", "图片服务未返回可保存的图片", 502);
         job = update(job.id, "materializing", { remoteImageResult: result });
         const assets = await materializeImageResult(job, result);
-        job = update(job.id, "succeeded", { assets });
+        job = finishImage(job, assets, imageResultRows(result).length);
       } else if (model.route.adapterType === "siliconflow-video") {
-        if (input.firstFrame) throw modelError("INPUT_TRANSPORT_UNAVAILABLE", "SiliconFlow 首帧需要公网可访问地址；当前项目素材未配置公网托管，请清除首帧或选择本地模型", 409);
-        const result = await modelRequest(model, "video/submit", { model: model.model.modelKey, prompt: input.prompt, duration: Number(effectiveInput.params.duration || model.route.params.duration || 5), resolution: String(input.params.resolution || model.route.params.resolution || "768p"), ratio: String(input.params.ratio || model.route.params.ratio || "16:9"), ...(input.params.seed !== undefined ? { seed: Number(input.params.seed) } : {}) });
+        const images = input.firstFrame ? [siliconFlowReference((await options.readReference(project.id, input.firstFrame)).content)] : undefined;
+        const result = await modelRequest(model, "video/submit", {
+          model: model.model.modelKey, prompt: input.prompt, duration: Number(effectiveInput.params.duration), resolution: effectiveInput.params.resolution,
+          ...(images ? { images } : { ratio: effectiveInput.params.ratio }),
+          ...(input.params.seed !== undefined ? { seed: Number(input.params.seed) } : {}),
+        });
         if (typeof result.requestId !== "string") throw modelError("SUBMISSION_INVALID", "SiliconFlow 未返回 requestId", 502);
         job = update(job.id, "running", { remoteJobId: result.requestId });
       } else throw modelError("ADAPTER_NOT_IMPLEMENTED", "所选媒体适配器尚未实现", 409);
@@ -257,18 +412,28 @@ export function createModelMedia(options: MediaOptions) {
     let job = readJob(id);
     if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
     if (terminal.has(job.status)) return publicJob(job);
+    // The POST may still be awaiting a synchronous image provider. Polling must not
+    // attempt a second submission or materialize the same response concurrently.
+    if (submitting.has(id)) return publicJob(job);
     if (active.has(id)) { await active.get(id); return publicJob(readJob(id)); }
+    // Preserve the last provider status and cached output for project recovery.
+    // A removed project cannot receive assets; repeated downloads cannot fix it.
+    if (!options.findProject(job.projectId)) return publicJob(job);
+    if (job.sequentialImages) {
+      launchImageBatch(job, resolveForJob(job));
+      return publicJob(readJob(id));
+    }
     const task = (async () => {
       const model = resolveForJob(job);
       try {
         if (job.remoteImageResult) {
           const assets = await materializeImageResult(job, job.remoteImageResult);
-          job = update(id, "succeeded", { assets, remoteImageResult: undefined, error: undefined, errorCode: undefined });
+          job = finishImage(job, assets, imageResultRows(job.remoteImageResult).length);
           return;
         }
         if (job.remoteFiles?.length) {
           const assets = await materializeComfy(job, model, job.remoteFiles);
-          job = update(id, "succeeded", { assets });
+          job = job.taskType === "image" ? finishImage(job, assets, job.remoteFiles.length) : update(id, "succeeded", { assets });
           return;
         }
         if (model.route.adapterType === "comfyui-h3-video") {
@@ -278,7 +443,7 @@ export function createModelMedia(options: MediaOptions) {
             job = update(id, "materializing", { remoteFiles: [state.file] });
             const assets = await materializeComfy(job, model, [state.file]);
             job = update(id, "succeeded", { assets });
-          } else job = update(id, state.status === "checking" || state.status === "unknown" ? "checking" : "running", { error: state.error });
+          } else job = update(id, state.status === "checking" || state.status === "unknown" ? "checking" : state.status === "pending" ? "queued" : "running", { error: state.error });
         } else if (model.route.adapterType === "comfyui-checkpoint-image") {
           const history = await modelRequest(model, `history/${encodeURIComponent(job.remoteJobId)}`);
           const remote = history[job.remoteJobId] as Record<string, unknown> | undefined;
@@ -289,12 +454,23 @@ export function createModelMedia(options: MediaOptions) {
             if (!files.length) throw modelError("OUTPUT_MISSING", "ComfyUI 未返回 SaveImage 输出", 502);
             job = update(id, "materializing", { remoteFiles: files });
             const assets = await materializeComfy(job, model, files);
-            job = update(id, "succeeded", { assets });
+            job = finishImage(job, assets, files.length);
           } else job = update(id, "running");
         } else if (model.route.adapterType === "siliconflow-video") {
           const result = await modelRequest(model, "video/status", { requestId: job.remoteJobId });
           const status = String(result.status || "").toLowerCase();
-          if (["failed", "failure", "error"].includes(status)) job = update(id, "failed", { errorCode: "PROVIDER_FAILED", error: String(result.reason || "SiliconFlow 视频生成失败") });
+          if (["failed", "failure", "error"].includes(status)) {
+            // Keep only diagnostic fields, never the full provider response or credentials.
+            const safeText = (value: unknown) => typeof value === "string" || typeof value === "number"
+              ? redact(String(value), [model.credential, ...Object.values(model.headers)]) : undefined;
+            const failureDetails: GenerationFailureDetails = {
+              providerStatus: safeText(result.status) || status,
+              providerCode: safeText(result.error?.code ?? result.code),
+              reason: safeText(result.reason || result.error?.message || result.message),
+              remoteJobId: job.remoteJobId, reportedAt: Date.now(),
+            };
+            job = update(id, "failed", { errorCode: "PROVIDER_FAILED", error: failureDetails.reason || "SiliconFlow 视频生成失败", failureDetails });
+          }
           else if (["succeed", "succeeded", "success"].includes(status)) {
             const urls = Array.isArray(result.results?.videos) ? result.results.videos : Array.isArray(result.videos) ? result.videos : [];
             if (!urls.length || typeof urls[0]?.url !== "string") throw modelError("OUTPUT_MISSING", "SiliconFlow 未返回视频结果", 502);
@@ -316,25 +492,54 @@ export function createModelMedia(options: MediaOptions) {
     return publicJob(readJob(id));
   }
 
-  async function cancel(id: string) {
-    if (active.has(id)) await active.get(id);
+  async function cancel(id: string, control: { allowDetach?: boolean; detach?: boolean } = {}) {
+    // Explicit detachment must also work when a status lookup is failing/hung.
+    // update() prevents any late lookup from reviving the detached job.
+    if (!control.detach && active.has(id)) await active.get(id)?.catch(() => undefined);
     const job = readJob(id);
     if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
     if (terminal.has(job.status) && job.status !== "submission_unknown") return publicJob(job);
+    if (job.sequentialImages && (control.allowDetach !== false || control.detach)) return publicJob(update(id, "detached", { error: "已停止剩余图片生成；当前已发出的单张请求可能仍会执行" }));
     if (job.status === "submitting" && submitting.has(id)) throw modelError("SUBMISSION_IN_PROGRESS", "任务正在提交，请等待提交结果后再停止跟踪", 409);
+    if (control.detach) return publicJob(update(id, "detached", { error: "已明确停止跟踪；远端任务可能仍会执行或计费" }));
+    if (control.allowDetach === false && (job.status === "submission_unknown" || job.status === "submitting")) throw modelError("CANCEL_UNCONFIRMED", "提交结果尚未确认，无法保证取消；可明确选择停止跟踪", 409);
     if (job.status === "submission_unknown" || job.status === "submitting") return publicJob(update(id, "detached", { error: "提交结果尚未确认，已停止跟踪；远端任务可能仍会执行或计费" }));
+    if (!options.findProject(job.projectId) && (job.remoteFiles?.length || job.remoteImageResult)) {
+      throw modelError("OUTPUT_PROJECT_MISSING", "服务已生成结果，但原项目已移除，无法保存；请重新打开原项目，或明确停止跟踪并关闭", 409);
+    }
     const model = resolveForJob(job);
     if (model.route.adapterType === "comfyui-h3-video" && job.remoteJobId) {
       const result = await createH3Client({ baseUrl: model.baseUrl }).cancelVideo(job.remoteJobId);
+      // Polling may have completed while the cancellation request was in flight.
+      const latest = readJob(id);
+      if (terminal.has(latest.status) && latest.status !== "submission_unknown") return publicJob(latest);
+      const observed = await createH3Client({ baseUrl: model.baseUrl }).videoStatus(job.remoteJobId).catch(() => undefined);
+      if (observed?.status === "done") {
+        if (!options.findProject(job.projectId)) throw modelError("OUTPUT_PROJECT_MISSING", "服务已生成结果，但原项目已移除，无法保存；请重新打开原项目，或明确停止跟踪并关闭", 409);
+        return refresh(id);
+      }
       if (result.cancelled) return publicJob(update(id, "cancelled"));
     }
+    if (control.allowDetach === false) throw modelError("CANCEL_UNCONFIRMED", "服务未确认取消，任务仍保留；可重试停止，或明确选择停止跟踪", 409);
     return publicJob(update(id, "detached", { error: "供应商不支持可靠取消，应用已停止跟踪；远端任务可能仍会执行或计费" }));
   }
   return {
     submit: (input: unknown) => track(() => submit(input)),
     refresh: (id: string) => track(() => refresh(id)),
-    cancel: (id: string) => track(() => cancel(id)),
+    cancel: (id: string, control?: { allowDetach?: boolean; detach?: boolean }) => track(() => cancel(id, control)),
+    completeImages,
     hasPendingWork: () => pendingOperations > 0,
     get: (id: string) => publicJob(readJob(id)),
+    findByRequestId: (clientRequestId: string) => {
+      const row = options.store.db.query("SELECT id FROM model_jobs WHERE clientRequestId=?").get(clientRequestId) as { id: string } | null;
+      return row ? publicJob(readJob(row.id)) : undefined;
+    },
+    // Strip cached base64 output before loading history into JavaScript memory.
+    history: (projectId: string, canvasId: string, nodeId: string) => (options.store.db.query(`SELECT id,clientRequestId,modelId,status,
+      json_extract(data,'$.routeSnapshot.adapterType') AS imageAdapter, json_extract(data,'$.routeSnapshot.modelKey') AS imageModelKey,
+      json_remove(data,'$.remoteImageResult','$.routeSnapshot') AS data FROM model_jobs
+      WHERE nodeId=? AND json_extract(data,'$.taskType')='image' AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.canvasId')=?
+      ORDER BY rowid DESC LIMIT 100`).all(nodeId, projectId, canvasId) as { id: string; data: string }[])
+      .map(row => publicJob({ ...row, ...JSON.parse(row.data) })),
   };
 }

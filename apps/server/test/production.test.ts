@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/production";
+import { writeProjectAsset } from "../src/projectAssets";
 
 const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;
@@ -33,6 +34,48 @@ test("retrying a confirmed failed media job creates a new request instead of reu
   for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
   expect(requests).toHaveLength(2);
   expect(requests[1]).not.toBe(requests[0]);
+});
+
+test("retry resumes at the failed shot, keeps completed media, and rejects duplicate and stale retry requests", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "h3-production-resume-"));
+  temporaryDirectories.push(directory);
+  const project = { id: "retry-project", name: "Retry", directory };
+  const canvas = { id: "retry-canvas", file: join(directory, "canvas.json") };
+  writeFileSync(canvas.file, JSON.stringify({ nodes: [], edges: [] }));
+  const bytes = Buffer.from("0000ftypisom-completed-shot");
+  const first = await writeProjectAsset(directory, canvas.id, "node-1", "first.mp4", bytes);
+  const second = await writeProjectAsset(directory, canvas.id, "node-2", "second.mp4", bytes);
+  const url = (path: string) => `/api/projects/${project.id}/assets?path=${encodeURIComponent(path)}`;
+  const shots = [
+    { id: "shot-1", nodeId: "node-1", number: 1, title: "已完成", status: "done", url: url(first), versions: [{ id: "original", url: url(first) }], input: { prompt: "first", duration: 5 } },
+    { id: "shot-2", nodeId: "node-2", number: 2, title: "失败镜头", status: "failed", jobId: "old-failed", error: "Unknown error", input: { prompt: "second", duration: 5 } },
+    { id: "shot-3", nodeId: "node-3", number: 3, title: "后续镜头", status: "pending", input: { prompt: "third", duration: 5 } },
+  ];
+  writeFileSync(join(directory, "production.json"), JSON.stringify({ projectId: project.id, canvasId: canvas.id, title: "Retry", status: "failed", shots, merge: { status: "pending" }, createdAt: 100, updatedAt: 200, progress: 28 }));
+  const requests: Array<{ nodeId: string; clientRequestId: string }> = [];
+  const jobs = new Map<string, any>([["old-failed", { jobId: "old-failed", status: "failed", error: "Unknown error", assets: [] }]]);
+  const media = {
+    submit: async (input: { nodeId: string; clientRequestId: string }) => {
+      requests.push(input);
+      // Fail the last mock shot so this test exercises the queue without invoking FFmpeg merging.
+      const job = { jobId: `retry-${requests.length}`, modelId: "mock", status: input.nodeId === "node-2" ? "succeeded" : "failed", assets: input.nodeId === "node-2" ? [{ url: url(second) }] : [], error: input.nodeId === "node-3" ? "mock last-shot failure" : undefined };
+      jobs.set(job.jobId, job); return job;
+    },
+    get: (id: string) => jobs.get(id), refresh: async (id: string) => jobs.get(id),
+  };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {}, media: media as never,
+    extractTailFrame: async (_source, target) => writeFileSync(target, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) });
+  manager.retry(project, 200);
+  expect(() => manager.retry(project, 200)).toThrow("请勿重复重试");
+  for (let i = 0; i < 150 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests.map(request => request.nodeId)).toEqual(["node-2", "node-3"]);
+  const state = manager.read(project)!;
+  expect(state.shots[0]).toMatchObject({ status: "done", url: url(first), versions: shots[0]!.versions });
+  expect(readFileSync(join(directory, first))).toEqual(bytes);
+  expect(state.shots[1]).toMatchObject({ status: "done", url: url(second), previousJobIds: ["old-failed"] });
+  expect(jobs.get("old-failed").status).toBe("failed");
+  expect(() => manager.retry(project, 200)).toThrow("任务状态已更新");
+  expect(requests).toHaveLength(2);
 });
 afterEach(() => {
   comfyServer?.stop(true);

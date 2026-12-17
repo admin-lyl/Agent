@@ -73,7 +73,7 @@ test("historical Qwen duplicates remain referenced while quick setup prefers the
     return store.addModel(id, { displayName: "Qwen", modelKey: "qwen-storyboard", routes: [{ taskType: "text", adapterType: "local-qwen-storyboard" }] }, `model-${id}`);
   });
   store.saveDefaults({ text: models[2]!.id, textMode: "model" });
-  const project = (await request("/api/projects", { name: "Preserve model references" })).data;
+  const project = (await request("/api/projects", { name: "Preserve model references", directory })).data;
   store.saveDefaults({ text: models[1]!.id }, project.id);
   const canvas = { nodes: [{ id: "text", type: "text", position: { x: 0, y: 0 }, data: { text: "Keep selection", modelId: models[0]!.id } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   expect((await request(`/api/canvases/${project.firstCanvas.id}`, canvas, "PUT")).status).toBe(200);

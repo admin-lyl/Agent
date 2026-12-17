@@ -42,7 +42,7 @@
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
-      <el-button v-if="desktop" :disabled="busy" @click="chooseNative">系统选择器</el-button>
+      <el-button v-if="nativeAvailable" :disabled="busy" @click="chooseNative">系统选择器</el-button>
       <el-button type="primary" :disabled="busy || !listing?.absolutePath" @click="confirm">
         选择此目录
       </el-button>
@@ -63,7 +63,7 @@ import {
 import { browseDirectory, createFolder as createFolderApi, type WorkspaceListing } from "./workspaceApi";
 
 const props = withDefaults(defineProps<{ initialPath?: string; title?: string; hint?: string }>(), {
-  title: "选择保存位置",
+  title: "选择工作目录",
   hint: "项目创建时会在所选保存位置下建立独立文件夹；打开已有项目时会读取所选文件夹。",
 });
 const visible = defineModel<boolean>({ required: true });
@@ -73,6 +73,7 @@ const pathDraft = ref("");
 const busy = ref(false);
 const errorMessage = ref("");
 const desktop = new URLSearchParams(window.location.search).get("desktop") === "1";
+const nativeAvailable = ref(desktop || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname));
 
 const currentPath = computed(() => listing.value?.absolutePath ?? "");
 
@@ -117,18 +118,27 @@ function confirm() {
 }
 
 async function chooseNative() {
+  if (busy.value) return true;
   busy.value = true;
   errorMessage.value = "";
   try {
-    const response = await fetch("/api/desktop/choose-directory", { method: "POST" });
-    const body = await response.json() as { path?: string | null; message?: string };
+    const query = new URLSearchParams({ path: currentPath.value || props.initialPath || "", title: props.title });
+    const endpoint = desktop ? "/api/desktop/choose-directory" : "/api/workspace/directory-picker";
+    const response = await fetch(`${endpoint}?${query}`, { method: "POST" });
+    const body = await response.json() as { path?: string | null; available?: boolean; message?: string };
+    if (body.available === false) {
+      nativeAvailable.value = false;
+      return false;
+    }
     if (!response.ok) throw new Error(body.message || "系统目录选择器打开失败");
     if (body.path) {
-      busy.value = false;
-      await load(body.path);
+      visible.value = false;
+      emit("select", body.path);
     }
+    return true;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : "系统目录选择器打开失败";
+    return false;
   } finally {
     busy.value = false;
   }
@@ -141,11 +151,15 @@ function reset() {
 }
 
 async function open() {
+  if (busy.value) return;
+  if (nativeAvailable.value && await chooseNative()) return;
+  const nativeError = errorMessage.value;
   visible.value = true;
   await load(props.initialPath || "");
+  if (nativeError) errorMessage.value = nativeError;
 }
 
-defineExpose({ open, load });
+defineExpose({ open, load, busy });
 </script>
 
 <style scoped>

@@ -9,28 +9,30 @@
       <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
       <div v-if="connectedPrompt" class="promptSourceHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点</div>
       <div class="resultArea" :class="{ empty: !data.url }">
-        <video v-if="data.url" :src="data.url" controls preload="metadata" />
+        <video v-if="data.url" ref="nodeVideo" :src="data.url" controls preload="metadata" />
         <template v-else>
           <IconMovie :size="20" aria-hidden="true" />
           <span>生成的视频会显示在这里</span>
         </template>
       </div>
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
-      <div class="summaryRow"><span>{{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '已锁定上一镜尾帧' : '已锁定首帧') : '仅文字连续性' }}</span></div>
+      <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion" @open="nodeVideo?.pause()" />
+      <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。</div>
+      <div class="summaryRow"><span>{{ followsFirstFrame ? '首帧比例' : ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '已锁定上一镜尾帧' : '已锁定首帧') : '仅文字连续性' }}</span></div>
       <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
-      <section v-if="data.shotId && versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
+      <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
         <label :for="`version-${id}`">版本</label>
-        <el-select :id="`version-${id}`" :model-value="data.selectedVideoVersionId || versions[versions.length - 1]?.id" :disabled="data.productionManaged || running" size="small" aria-label="选择最终镜头版本" @change="selectVersion">
+        <el-select :id="`version-${id}`" :model-value="data.selectedVideoVersionId || reviewVersion?.id" :disabled="data.taskControlRunning || data.productionManaged || running" size="small" aria-label="选择最终镜头版本" @change="selectVersion">
           <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="`V${index + 1} · ${new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(version.createdAt)}${version.id === data.selectedVideoVersionId ? ' · 最终' : ''}`" />
         </el-select>
-        <el-button size="small" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button>
+        <el-button v-if="data.shotId" size="small" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button>
       </section>
     </div>
       <div class="nodeFooter">
       <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
       <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
-      <el-button type="primary" size="small" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
+      <el-button type="primary" size="small" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
     <template #bottom>
       <section class="generationPanel">
@@ -66,6 +68,7 @@
         <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>实际提交的首帧快照 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
         <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，或确认上一镜尾帧候选。仅当前锁定的单张快照会作为首帧提交给所选视频模型。</div>
         <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
+        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">将使用已锁定首帧生成视频，画面比例跟随首帧图片，输出尺寸由分辨率决定。</div>
         <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
           <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">{{ firstFrame ? '将已连接图片更新为首帧' : '锁定已连接图片为首帧' }}</el-button>
           <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
@@ -75,15 +78,16 @@
           <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧" />
           <span><strong>{{ data.tailFrameUrl ? '本镜头尾帧候选已生成' : '尾帧候选暂不可用' }}</strong><small>{{ data.tailFrameError || '可供下一镜确认，不会自动替换下一镜已锁定的首帧。' }}</small></span>
         </div>
-      <div class="paramRow">
+      <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
-          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
-          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="0.1" :max="120" :step="0.1" />
+          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例" :disabled="followsFirstFrame" :title="followsFirstFrame ? '视频比例跟随首帧图片' : ''"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
+          <el-select v-if="isSiliconFlow" v-model="resolution" size="small" class="paramSelect" aria-label="视频分辨率"><el-option label="480p" value="480p" /><el-option label="768p" value="768p" /></el-select>
+          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow ? 15 : 120" :step="isSiliconFlow ? 1 : 0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
         <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
-        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable || !prompt.trim()" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable || !prompt.trim()" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
       </section>
     </template>
   </nodeSkeleton>
@@ -100,7 +104,9 @@ import { IconMovie } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import type { VideoVersion } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import videoFramePreview from "../../../components/videoFramePreview.vue";
 import { productionContextKey } from "../productionContext";
+import { canvasNodeActionsKey } from "../canvasContext";
 import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
 import { resolveConnectedPrompt } from "../connectedInputs";
 import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
@@ -111,6 +117,11 @@ const stopping = ref(false);
 const canStopTracking = computed(() => !!props.data.jobId && !props.data.productionManaged && props.data.status !== "done" && !["succeeded", "failed", "cancelled", "detached"].includes(props.data.jobStatus || ""));
 const flow = useVueFlow();
 const production = inject(productionContextKey, undefined);
+const canvasActions = inject(canvasNodeActionsKey, undefined);
+async function beforeRework() {
+  if (props.data.taskControlRunning || running.value || props.data.productionManaged || props.data.reviewReworkRunning || props.data.referenceLockPending) return false;
+  return canvasActions ? canvasActions.flushSave() : true;
+}
 const running = ref(false);
 const lockingReference = ref(false);
 const snapshotUnavailable = ref(false);
@@ -235,6 +246,12 @@ const model = computed({
   get: () => props.data.modelId || props.data.model || "",
   set: (value: string) => { props.data.modelId = value; props.data.model = value; },
 });
+const isSiliconFlow = computed(() => videoModels.value.find(item => item.id === model.value)?.routes.some(route => route.taskType === "video" && route.adapterType === "siliconflow-video") ?? false);
+const followsFirstFrame = computed(() => isSiliconFlow.value && !!firstFrame.value);
+const resolution = computed({
+  get: () => String(props.data.params?.resolution || "768p"),
+  set: (value: string) => setParam("resolution", value),
+});
 const ratio = computed({
   get: () => ["16:9", "9:16", "1:1"].includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
   set: (value: string) => setParam("ratio", value),
@@ -248,14 +265,23 @@ const fps = computed({
   set: (value: number) => setParam("fps", value),
 });
 const versions = computed(() => props.data.videoVersions ?? []);
+const nodeVideo = ref<HTMLVideoElement>();
+// A node's editable reference may already belong to the next take. Review only the saved version.
+const reviewVersion = computed(() => versions.value.find(version => version.id === props.data.selectedVideoVersionId && version.url === props.data.url)
+  ?? versions.value.find(version => version.url === props.data.url));
+const reviewLabel = computed(() => `${props.data.label || '视频'}${reviewVersion.value ? ' · V' + (versions.value.indexOf(reviewVersion.value) + 1) : ''}`);
 
 function selectVersion(id: string) {
-  if (props.data.productionManaged || running.value) return;
-  selectShotVideoVersion(flow.getNodes.value, String(props.data.shotId || ""), id);
+  if (props.data.taskControlRunning || props.data.productionManaged || running.value) return;
+  if (props.data.shotId) selectShotVideoVersion(flow.getNodes.value, props.data.shotId, id);
+  else {
+    const version = versions.value.find(item => item.id === id);
+    if (version) Object.assign(props.data, { selectedVideoVersionId: id, url: version.url, promptId: version.promptId, status: 'done' });
+  }
 }
 
 async function regenerateVersion() {
-  if (!production || !props.data.shotId) return;
+  if (!production || !props.data.shotId || props.data.reviewReworkRunning) return;
   try { await production.regenerate(props.data.shotId); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "生成新版本失败"); }
 }
@@ -265,6 +291,7 @@ function setParam(key: string, value: string | number) {
 }
 
 type Job = {
+  taskControlled?: boolean;
   jobId: string;
   status: string;
   assets?: Array<{ url: string }>;
@@ -304,7 +331,7 @@ function input() {
     ratio: ratio.value,
     duration: duration.value,
     fps: fps.value,
-    params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value },
+    params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value, ...(isSiliconFlow.value ? { resolution: resolution.value } : {}) },
     firstFrame: firstFrame.value,
     continuity: {
       storyBible: props.data.storyBible,
@@ -335,6 +362,7 @@ async function readJob(response: Response): Promise<Job> {
 }
 
 function applyJob(job: Job) {
+  if (job.taskControlled || props.data.jobId && props.data.jobId !== job.jobId) return true;
   props.data.jobId = job.jobId;
   props.data.jobStatus = job.status;
   if (job.status === "succeeded") {
@@ -417,6 +445,7 @@ async function resume() {
 }
 
 async function generate() {
+  if (props.data.reviewReworkRunning || props.data.taskControlRunning) return;
   if (stopping.value) return;
   if (props.data.jobStatus === "submission_unknown") return void ElMessage.warning("上次提交结果尚未确认，请先核对远端任务；需要放弃该任务时可停止跟踪");
   if (snapshotUnavailable.value) {
@@ -453,7 +482,7 @@ async function generate() {
       prompt: prompt.value.trim(),
       effectivePrompt: effectivePromptPreview.value,
       model: model.value,
-      params: { ratio: ratio.value, duration: duration.value, fps: fps.value },
+      params: { ...submitted.params },
       ...(firstFrame.value?.url ? { referenceImageUrl: firstFrame.value.url } : {}),
     };
     const response = await request("/api/model/jobs", {
@@ -509,6 +538,7 @@ async function stopTracking() {
 .generationPanel .genPrompt { min-height:100px;max-height:260px; }
 .generationPanel .genPrompt:disabled { cursor:not-allowed;opacity:.72; }
 .generationPanel .paramRow { display:grid;grid-template-columns:2fr 1fr 1fr 1fr; }
+.generationPanel .paramRow.cloudParams { grid-template-columns:2fr 1fr 1fr 1fr 1fr; }
 .continuityReference small { color:var(--el-color-warning); }
 .frameReference { display:flex;align-items:center;gap:9px;padding:8px;border:1px solid var(--el-color-primary-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-primary-light-9);color:var(--el-text-color-secondary);font-size:10px; }
 .frameReference img { width:72px;height:44px;flex:0 0 auto;border-radius:4px;background:#111;object-fit:cover; }

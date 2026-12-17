@@ -1,3 +1,12 @@
+import type { ImageParams } from '../../../../shared/imageGeneration';
+import type { ImageCreationInput } from '../pages/workspace/workspaceApi';
+export type StudioDraft = {
+  version: 1; draftId: string; prompt: string; generationType: 'video' | 'image'; textChoice: string; imageModelId: string;
+  params: ImageParams; originalPrompt: string;
+  paramsByModel?: Record<string, ImageParams>;
+  suggestion: { prompt: string; modelId: string; modelName: string; context: string } | null;
+  creation: ImageCreationInput | null;
+};
 export type CreationDraft = {
   version: 1;
   draftId: string;
@@ -9,9 +18,10 @@ export type CreationDraft = {
 export type UiState = {
   "h3-creation-draft-v1": CreationDraft | null;
   "h3-recent-save-directories-v1": string[] | null;
+  "h3-studio-draft-v1": StudioDraft | null;
 };
 type Key = keyof UiState;
-const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1"];
+const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1"];
 
 export function createUiStorage(options: {
   desktop: boolean;

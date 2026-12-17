@@ -85,7 +85,7 @@ try {
   assert(running.modelId);
   console.info("REAL H3 SERVICE READY", running.baseUrl);
   if (generate) {
-    const project = await api("/api/projects", { name: "第二版真实 H3 验收" });
+    const project = await api("/api/projects", { name: "第二版真实 H3 验收", directory: dataDirectory });
     const nodeId = "local-h3-smoke";
     await api(`/api/canvases/${project.firstCanvas.id}`, { nodes: [{ id: nodeId, type: "videoGeneration", position: { x: 80, y: 80 }, data: { label: "H3 验收", videoPrompt: "A small red paper boat gently floating on calm water, morning light, locked camera, no text", modelId: running.modelId, targetDuration: 5, params: { duration: 5, ratio: "16:9", fps: 24 } } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, "PUT");
     const job = await api("/api/model/jobs", { clientRequestId: crypto.randomUUID(), taskType: "video", modelId: running.modelId, projectId: project.id, canvasId: project.firstCanvas.id, nodeId, prompt: "A small red paper boat gently floating on calm water, morning light, locked camera, no text", params: { duration: 5, ratio: "16:9", fps: 24, seed: 42 } });

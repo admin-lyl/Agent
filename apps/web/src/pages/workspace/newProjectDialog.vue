@@ -13,8 +13,8 @@
       <el-form-item label="保存到">
         <div class="location">
           <IconFolder :size="16" aria-hidden="true" />
-          <span class="locationPath" :title="saveDirectory">{{ saveDirectory }}</span>
-          <el-button text :disabled="creating" @click="emit('change-location')">更改</el-button>
+          <span class="locationPath" :title="saveDirectory">{{ saveDirectory || '未选择工作目录' }}</span>
+          <el-button text :disabled="creating || workspaceUpdating" @click="emit('change-location')">{{ saveDirectory ? '更改' : '选择工作目录' }}</el-button>
         </div>
       </el-form-item>
       <p class="hint">项目会创建在当前保存位置下。已有项目请到项目页选择“打开已有项目”。</p>
@@ -23,7 +23,7 @@
       <div class="dialogFooter">
         <div class="footerActions">
           <el-button :disabled="creating" @click="visible = false">取消</el-button>
-          <el-button type="primary" :loading="creating" @click="submit">创建项目</el-button>
+          <el-button type="primary" :loading="creating" :disabled="workspaceUpdating" @click="submit">{{ saveDirectory ? '创建项目' : '选择工作目录' }}</el-button>
         </div>
       </div>
     </template>
@@ -36,7 +36,7 @@ import { ElMessage } from "element-plus";
 import { IconFolder } from "@tabler/icons-vue";
 import { createProject, type ProjectDetail, type ProjectCanvas } from "./workspaceApi";
 
-const props = defineProps<{ saveDirectory: string; initialName?: string }>();
+const props = defineProps<{ saveDirectory: string; initialName?: string; workspaceUpdating?: boolean }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{
   created: [project: ProjectDetail & { firstCanvas: ProjectCanvas }];
@@ -53,6 +53,11 @@ watch(visible, (open) => {
 });
 
 async function submit() {
+  if (creating.value || props.workspaceUpdating) return;
+  if (!props.saveDirectory) {
+    emit("change-location");
+    return;
+  }
   const value = name.value.trim();
   if (!value) {
     nameError.value = "请输入项目名称";
@@ -62,7 +67,6 @@ async function submit() {
     nameError.value = "项目名称不能包含 \\ / : * ? \" < > |";
     return;
   }
-  if (creating.value) return;
   creating.value = true;
   try {
     const project = await createProject(value, { originalPrompt: "", storyboard: undefined, directory: props.saveDirectory });

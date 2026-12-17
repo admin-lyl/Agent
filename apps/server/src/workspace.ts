@@ -33,12 +33,10 @@ export function setSetting(database: Database, key: string, value: string) {
     .run(key, value);
 }
 
-export function getWorkspaceRoot(database: Database, dataDirectory: string) {
+/** Only an explicitly selected workspace is active; an empty value stays empty. */
+export function getWorkspaceRoot(database: Database) {
   const configured = getSetting(database, "workspaceRoot");
-  const isConfigured = !!configured && isAbsolute(configured);
-  const root = resolve(isConfigured ? configured! : resolve(dataDirectory, "workspace"));
-  if (!isConfigured && !existsSync(root)) mkdirSync(root, { recursive: true });
-  return root;
+  return configured && isAbsolute(configured) ? resolve(configured) : "";
 }
 
 export function directoryExists(path: string) {

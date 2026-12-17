@@ -5,14 +5,18 @@ import { dirname, join, resolve } from "node:path";
 import { createServer, type ProxyOptions, type ViteDevServer } from "vite";
 import { startServer, type ServerRuntime } from "../../server/src/runtime";
 import config from "../vite.config";
+import { installDirectoryPicker } from "../../server/src/directoryPicker";
 
 let directory: string, runtime: ServerRuntime, vite: ViteDevServer, origin: string;
 let inspected = 0;
+let selections = 0;
 const remoteAddress = Object.values(networkInterfaces()).flat().find(item => item?.family === "IPv4" && !item.internal)?.address;
 
 beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), "xiaof-web-proxy-"));
-  runtime = await startServer({ dataDirectory: directory, localModels: { inspect: async () => {
+  runtime = await startServer({ dataDirectory: directory,
+    configure(app) { installDirectoryPicker(app, { defaultPath: () => directory, supported: true, choose: async () => { selections++; return directory; } }); },
+    localModels: { inspect: async () => {
     inspected++;
     return { platform: "win32", arch: "x64", release: "10.0.22631", ramTotal: 64 * 1024 ** 3, ramFree: 32 * 1024 ** 3,
       gpus: [], storage: null, warnings: [], checkedAt: Date.now() };
@@ -57,6 +61,23 @@ test("the proxy preserves origin, host and fetch-site rejection", async () => {
     { Host: "untrusted.example", Origin: "http://untrusted.example" },
   ]) expect((await check(headers)).status).toBe(403);
   expect(inspected).toBe(1);
+});
+
+test("local directory selection passes through Vite and rejects cross-origin calls", async () => {
+  const response = await fetch(origin + "/api/workspace/directory-picker", { method: "POST", headers: { Origin: origin } });
+  expect((await response.json()).path).toBe(directory);
+  expect(selections).toBe(1);
+  const denied = await fetch(origin + "/api/workspace/directory-picker", { method: "POST", headers: { Origin: "https://example.com" } });
+  expect(denied.status).toBe(403);
+  expect(selections).toBe(1);
+});
+
+(remoteAddress ? test : test.skip)("remote peers cannot open a native picker through Vite with forged local headers", async () => {
+  const url = new URL(origin); url.hostname = remoteAddress!;
+  const response = await fetch(url.origin + "/api/workspace/directory-picker", { method: "POST", headers: { Host: new URL(origin).host, Origin: origin } });
+  expect(response.status).toBe(403);
+  expect((await response.json()).available).toBe(false);
+  expect(selections).toBe(1);
 });
 
 (remoteAddress ? test : test.skip)("remote peers cannot use the proxy with forged local headers", async () => {

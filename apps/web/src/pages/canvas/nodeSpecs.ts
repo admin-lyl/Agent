@@ -17,6 +17,7 @@ export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
 
 export type VideoVersion = {
+  reviewRework?: import("../../../../../shared/videoRework").ReviewReworkOrigin;
   id: string;
   url: string;
   promptId?: string;
@@ -42,6 +43,12 @@ export type PendingVideoVersion = {
 };
 
 export type H3NodeData = {
+  taskControlRunning?: boolean;
+  reviewReworkRunning?: boolean;
+  imageBatches?: import('../workspace/workspaceApi').ImageBatch[];
+  imagePendingInput?: Record<string, unknown>;
+  sourceImageAssetId?: string;
+  sourceImageJobId?: string;
   label: string;
   modelId?: string;
   jobId?: string;
@@ -221,9 +228,9 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
       label: "图片生成",
       status: "idle",
       prompt: "",
-      params: { ratio: "16:9", count: 1 },
+      params: { ratio: "1:1", resolution: "standard", count: 1, background: "auto" },
     }),
-    width: 280,
+    width: 420,
     resizable: false,
     menu: true,
   },
