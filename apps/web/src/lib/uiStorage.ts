@@ -16,12 +16,13 @@ export type CreationDraft = {
   saveDirectory: string;
 };
 export type UiState = {
+  "h3-home-layout-v1": { version: 1; sidebarCollapsed: boolean } | null;
   "h3-creation-draft-v1": CreationDraft | null;
   "h3-recent-save-directories-v1": string[] | null;
   "h3-studio-draft-v1": StudioDraft | null;
 };
 type Key = keyof UiState;
-const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1"];
+const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1", "h3-home-layout-v1"];
 
 export function createUiStorage(options: {
   desktop: boolean;
@@ -37,6 +38,7 @@ export function createUiStorage(options: {
   function localValue(key: Key): UiState[Key] {
     try {
       const value = JSON.parse(options.local.getItem(key) || "null");
+      if (key === "h3-home-layout-v1") return value?.version === 1 && typeof value.sidebarCollapsed === "boolean" ? { version: 1, sidebarCollapsed: value.sidebarCollapsed } : null;
       if (key === "h3-recent-save-directories-v1") return Array.isArray(value) && value.every(item => typeof item === "string") ? value.slice(0, 5) : null;
       return value?.version === 1 && typeof value.prompt === "string" && typeof value.draftId === "string" ? value : null;
     } catch { return null; }

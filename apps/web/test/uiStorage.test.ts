@@ -88,6 +88,14 @@ test("the web version retains browser storage without requiring a desktop API", 
   expect(JSON.parse(local.getItem(draftKey)!)).toEqual(draft);
   await storage.set(draftKey, null);
   expect(local.getItem(draftKey)).toBeNull();
+  const layoutKey = "h3-home-layout-v1";
+  await storage.set(layoutKey, { version: 1, sidebarCollapsed: true });
+  const restarted = createUiStorage({ desktop: false, local });
+  expect(await restarted.get(layoutKey)).toEqual({ version: 1, sidebarCollapsed: true });
+  await restarted.set(layoutKey, { version: 1, sidebarCollapsed: false });
+  expect(await createUiStorage({ desktop: false, local }).get(layoutKey)).toEqual({ version: 1, sidebarCollapsed: false });
+  local.setItem(layoutKey, JSON.stringify({ version: 1, sidebarCollapsed: "false" }));
+  expect(await createUiStorage({ desktop: false, local }).get(layoutKey)).toBeNull();
 });
 
 test("persists a snapshot of Vue reactive recent directories without cloning the proxy", async () => {

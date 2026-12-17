@@ -1,10 +1,12 @@
 <template>
   <article class="mediaCard" :class="{ textCard: !poster }" :style="{ '--cover-hue': coverHue }" @mouseenter="enter" @mouseleave="leave">
     <button class="mediaEntry" type="button" :aria-label="'打开 ' + project.name" @click="emit('open', project)">
-      <img v-if="poster" :key="poster.url" class="poster" :src="poster.url" alt="" loading="lazy" @error="rejectPoster" @load="posterLoaded" />
-      <video v-if="previewReady && project.media?.kind === 'video' && project.media.isFinal" ref="preview" class="preview" :src="project.media.url" muted playsinline preload="none" @canplay="play" @timeupdate="limitPreview" />
-      <span v-if="!poster" class="textCover"><span class="coverEyebrow">{{ kindLabel }} · {{ textState }}</span><strong>{{ project.name }}</strong><span class="coverPrompt">{{ coverPrompt }}</span><span class="coverAction">{{ project.exists ? '进入画布继续创作 ↗' : '打开项目信息查看位置' }}</span></span>
-      <span v-else class="caption"><strong>{{ project.name }}</strong><small><template v-if="duration">{{ duration }} · </template>{{ poster.label }}</small></span>
+      <span class="coverMedia">
+        <img v-if="poster" :key="poster.url" class="poster" :src="poster.url" alt="" loading="lazy" @error="rejectPoster" @load="posterLoaded" />
+        <video v-if="previewReady && project.media?.kind === 'video' && project.media.isFinal" ref="preview" class="preview" :src="project.media.url" muted playsinline preload="none" @canplay="play" @timeupdate="limitPreview" />
+        <span v-if="!poster" class="textCover"><span class="coverEyebrow">{{ kindLabel }} · {{ textState }}</span><span class="coverPrompt">{{ coverPrompt }}</span><span class="coverAction">{{ project.exists ? '进入画布继续创作 ↗' : '打开项目信息查看位置' }}</span></span>
+      </span>
+      <span class="caption"><strong :title="project.name">{{ project.name }}</strong><small><template v-if="duration">{{ duration }} · </template>{{ poster?.label || textState }}</small></span>
     </button>
     <button v-if="statusLabel" class="status" type="button" :class="{ uncertain: !!taskError || statusTask?.status === 'checking', failed: statusTask?.status === 'failed' }"
       :aria-label="project.name + '：' + statusLabel + '，查看详情'" @click.stop="showStatus">{{ statusLabel }} <span aria-hidden="true">↗</span></button>
@@ -118,16 +120,34 @@ onBeforeUnmount(() => { leave(); clearTimeout(posterRetryTimer); window.removeEv
 </script>
 
 <style scoped>
-.mediaCard{position:relative;min-height:230px;overflow:hidden;border:1px solid #333833;border-radius:13px;background:#282a28;transition:transform .18s,border-color .18s}.mediaCard:hover,.mediaCard:focus-within{border-color:#66735d;transform:translateY(-2px)}
-.mediaEntry{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:#282a28;color:#fff;text-align:left;cursor:pointer}.poster,.preview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.preview{z-index:1;background:#282a28}.placeholder{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;background:radial-gradient(ellipse at top,#333b31,#212521);color:#82907d}.placeholder small{font-size:11px}.caption{position:absolute;z-index:2;right:0;bottom:0;left:0;display:grid;gap:5px;padding:46px 58px 13px 14px;background:linear-gradient(transparent,#060806d9);pointer-events:none}.caption strong{display:-webkit-box;overflow:hidden;font-size:13px;font-weight:500;line-height:1.5;-webkit-line-clamp:2;-webkit-box-orient:vertical}.caption small{font-size:11px;color:#c4cbc1;font-variant-numeric:tabular-nums}.status{position:absolute;z-index:2;top:12px;left:12px;padding:5px 8px;border:1px solid #ffffff16;border-radius:6px;background:#121612cf;color:#d2efb5;font-size:10px}.process,.moreButton{display:grid;width:35px;height:35px;place-items:center;border:1px solid #ffffff28;border-radius:50%;background:#1a1d1ae6;color:#f1f4ed;cursor:pointer}.process{position:absolute;z-index:3;right:12px;bottom:12px;opacity:0;transition:opacity .15s}.process:hover,.moreButton:hover{color:#b8ff45;border-color:#b8ff4570}.process:disabled{opacity:.35;cursor:not-allowed}.more{position:absolute;z-index:3;top:10px;right:10px;opacity:0;transition:opacity .15s}.mediaCard:hover .process,.mediaCard:focus-within .process,.mediaCard:hover .more,.mediaCard:focus-within .more{opacity:1}
-@media (hover:none){.process,.more{opacity:1}}
-.status { z-index: 3; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 64px); text-align: left; cursor: pointer; }
-.status:hover { border-color: #b8ff4570; background: #26321ef2; }
-.status:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: 3px; }
+.mediaCard { position: relative; min-width: 0; overflow: hidden; border: 1px solid #33363b; border-radius: 14px; background: #202225; transition: border-color .18s, transform .18s; }
+.mediaCard:hover, .mediaCard:focus-within { border-color: #5d6752; transform: translateY(-2px); }
+.mediaEntry { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: #e8ebef; text-align: left; cursor: pointer; }
+.mediaEntry:focus-visible { outline: 2px solid #b8ff45; outline-offset: -3px; border-radius: 13px; }
+.coverMedia { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #292c30; }
+.poster, .preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.preview { z-index: 1; background: #292c30; }
+.caption { display: grid; gap: 6px; min-height: 70px; padding: 13px 52px 13px 14px; border-top: 1px solid #2b2e33; }
+.caption strong { display: block; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.caption small { overflow: hidden; color: #9098a3; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.status { position: absolute; z-index: 3; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 62px); padding: 5px 8px; border: 1px solid #ffffff20; border-radius: 7px; background: #15191de8; color: #c6dcac; font: inherit; font-size: 10px; text-align: left; cursor: pointer; }
+.status:hover { border-color: #b8ff4570; background: #293222; }
+.status:focus-visible { outline: 2px solid #b8ff45; outline-offset: 3px; }
 .status.uncertain { color: #e3b86a; }
 .status.failed { color: #ffa5a0; }
-.textCover{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;padding:50px 48px 20px 20px;background:radial-gradient(ellipse at top right,hsl(var(--cover-hue) 24% 28% / .8),transparent 75%),#202820;color:#eef0e8;overflow:hidden}
-.textCover::after{content:'';position:absolute;width:160px;height:160px;right:-65px;top:-70px;border:1px solid #ffffff16;border-radius:50%;pointer-events:none}
-.coverEyebrow{font-size:10px;letter-spacing:1px;color:#bdcdb4}.textCover>strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:18px;line-height:1.45;font-weight:500;overflow-wrap:anywhere}.coverPrompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.6;color:#b5c0af;overflow-wrap:anywhere}.coverAction{margin-top:auto;font-size:10px;color:#b9d99d}
-.mediaCard.textCard .status{top:10px}.mediaCard.textCard .process{opacity:1}
+.process, .moreButton { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #ffffff20; border-radius: 8px; background: #202328e8; color: #c2c8d0; cursor: pointer; }
+.process { position: absolute; z-index: 3; right: 12px; bottom: 20px; opacity: 0; transition: opacity .15s; }
+.process:hover, .moreButton:hover { color: #d4edb7; border-color: #879a6e; }
+.process:disabled { cursor: not-allowed; }
+.more { position: absolute; z-index: 3; top: 10px; right: 10px; opacity: 0; transition: opacity .15s; }
+.mediaCard:hover .process, .mediaCard:focus-within .process, .mediaCard:hover .more, .mediaCard:focus-within .more { opacity: 1; }
+.mediaCard .process:disabled { opacity: .35; }
+.textCover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 42px 18px 16px; overflow: hidden; background: radial-gradient(ellipse at top right, hsl(var(--cover-hue) 15% 28% / .45), transparent 80%), #25282d; color: #dce0e6; }
+.textCover::after { content: ''; position: absolute; width: 140px; height: 140px; right: -65px; top: -70px; border: 1px solid #ffffff0c; border-radius: 50%; pointer-events: none; }
+.coverEyebrow { color: #a4afb9; font-size: 10px; }
+.coverPrompt { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #c3cbd4; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.coverAction { margin-top: auto; color: #a2b58e; font-size: 10px; }
+.mediaCard.textCard .process { opacity: 1; }
+@media (hover: none) { .process, .more { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mediaCard, .process, .more { transition: none; } .mediaCard:hover, .mediaCard:focus-within { transform: none; } }
 </style>
