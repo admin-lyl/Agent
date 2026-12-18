@@ -7,7 +7,7 @@
     :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']">
     <div class="generationBody">
       <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
-      <div v-if="connectedPrompt" class="promptSourceHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点</div>
+      <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
       <div class="resultArea" :class="{ empty: !data.url }">
         <video v-if="data.url" ref="nodeVideo" :src="data.url" controls preload="metadata" />
         <template v-else>
@@ -18,7 +18,7 @@
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
       <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion" @open="nodeVideo?.pause()" />
       <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。</div>
-      <div class="summaryRow"><span>{{ followsFirstFrame ? '首帧比例' : ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '已锁定上一镜尾帧' : '已锁定首帧') : '仅文字连续性' }}</span></div>
+      <div class="summaryRow"><span>{{ followsFirstFrame ? '首帧比例' : ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
       <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
       <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
@@ -49,9 +49,9 @@
           </div>
         </div>
         <label class="promptLabel">基础视频提示词
-          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="Boolean(connectedPrompt)" @pointerdown.stop @dblclick.stop @wheel.stop />
+          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="running" @pointerdown.stop @dblclick.stop @wheel.stop />
         </label>
-        <div v-if="connectedPrompt" class="promptSourceHint">提示词来自「{{ connectedPrompt.sourceLabel }}」节点{{ connectedPrompt.text.trim() ? '，编辑请返回上游节点' : '，请先填写文本' }}</div>
+        <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
         <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? firstFrameStatusText : '仅文字连续性' }}</small></div>
         <div class="storyboardDetails">
           <div v-if="data.startState || data.endState" class="continuityStates">
@@ -65,14 +65,15 @@
           <div v-if="data.transition" class="shotNarration transition"><strong>转场</strong><p>{{ data.transition }}</p></div>
           <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
         </div>
-        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>实际提交的首帧快照 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
-        <div v-else class="frameReference emptyReference">把图片节点连接到左侧“首帧图”端口，或确认上一镜尾帧候选。仅当前锁定的单张快照会作为首帧提交给所选视频模型。</div>
+        <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" video :disabled="running" />
+        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
+        <div v-else class="frameReference emptyReference">从图片拉线到左侧输入，自动使用当前图片；支持首尾帧的模型可连接两张图并调整顺序。</div>
         <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
-        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">将使用已锁定首帧生成视频，画面比例跟随首帧图片，输出尺寸由分辨率决定。</div>
+        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">将使用上述首帧生成视频，画面比例跟随首帧图片，输出尺寸由分辨率决定。</div>
         <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
-          <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">{{ firstFrame ? '将已连接图片更新为首帧' : '锁定已连接图片为首帧' }}</el-button>
+          <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">固定当前首帧</el-button>
           <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
-          <el-button v-if="firstFrame" size="small" text type="danger" @click.stop="clearReference">清除锁定</el-button>
+          <el-button v-if="!liveReference" size="small" text type="danger" @click.stop="clearReference">清除锁定</el-button>
         </div>
         <div v-if="data.tailFrameUrl || data.tailFrameError" class="tailFrameStatus">
           <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧" />
@@ -87,14 +88,14 @@
         </div>
         <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
-        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable || !prompt.trim()" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
       </section>
     </template>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { userFacingApiError } from "../../../lib/apiErrors";
@@ -109,6 +110,8 @@ import { productionContextKey } from "../productionContext";
 import { canvasNodeActionsKey } from "../canvasContext";
 import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
 import { resolveConnectedPrompt } from "../connectedInputs";
+import { canvasInputs, generationInputs, referenceError } from "../../../../../../shared/canvasInputs";
+import inputReferences from "../components/inputReferences.vue";
 import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
 import { openModelSetup } from "../../../lib/modelSetup";
 
@@ -159,9 +162,8 @@ async function updateHealth(selected: ModelRecord) {
 }
 const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
 const prompt = computed({
-  get: () => connectedPrompt.value?.text ?? props.data.videoPrompt ?? props.data.prompt ?? "",
+  get: () => props.data.videoPrompt ?? props.data.prompt ?? "",
   set: (value: string) => {
-    if (connectedPrompt.value) return;
     props.data.videoPrompt = value;
     // effectiveVideoPrompt 仅保存当前界面预览；服务端提交任务时会用正式字段重新组装。
     props.data.effectiveVideoPrompt = buildEffectivePrompt(value.trim());
@@ -182,11 +184,15 @@ const referenceHealth = computed(() => {
   const source = props.data.referenceSourceType === "tailFrame" ? tailFrameCandidate.value : connectedImageSource.value;
   return frameReferenceHealth(props.data, source);
 });
+const references = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id));
+const selectedModel = computed(() => videoModels.value.find(item => item.id === model.value));
+const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'video' && route.enabled)?.adapterType || '');
+const liveReference = computed(() => props.data.referenceMode === 'live' || !props.data.referenceImageUrl);
 const firstFrame = computed(() => {
-  const url = String(props.data.referenceImageUrl || "").trim();
-  return url ? { url, name: String(props.data.referenceImageName || "已锁定首帧快照") } : undefined;
+  const image = references.value.find(item => item.kind === 'image');
+  return image?.url ? { url: image.url, name: image.name } : undefined;
 });
-const firstFrameStatusText = computed(() => snapshotUnavailable.value ? "锁定快照失效" : ({
+const firstFrameStatusText = computed(() => liveReference.value ? '跟随上游当前图片' : snapshotUnavailable.value ? "锁定快照失效" : ({
   locked: "来源未变化", changed: "来源已变化 · 快照保持不变", missing: "来源已断开 · 快照仍有效", legacy: "旧版快照 · 来源未记录", none: "仅文字连续性",
 }[referenceHealth.value]));
 const referenceSourceDescription = computed(() => {
@@ -194,6 +200,7 @@ const referenceSourceDescription = computed(() => {
   return props.data.referenceImageSourceName || props.data.referenceImageName || "";
 });
 const frameReferenceWarning = computed(() => {
+  if (liveReference.value) return "";
   if (snapshotUnavailable.value) return "已锁定的首帧快照无法读取，请从当前图片来源或尾帧候选重新锁定后再生成。";
   if (referenceHealth.value === "changed") return "引用来源已变化。当前生成仍会使用原首帧快照；如需更新，请明确点击“更新首帧”。";
   if (referenceHealth.value === "missing") return "引用来源已断开或不可用。当前生成仍会使用原首帧快照。";
@@ -213,6 +220,7 @@ async function lockSource(source?: FrameReferenceSource) {
       return;
     }
     lockFrameReference(props.data, snapshotUrl, source);
+    props.data.referenceMode = 'fixed';
     snapshotUnavailable.value = false;
     ElMessage.success("已锁定新的首帧快照。");
   } catch (error) {
@@ -221,8 +229,12 @@ async function lockSource(source?: FrameReferenceSource) {
 }
 function lockCurrentImage() { return lockSource(connectedImageSource.value); }
 function lockTailFrameCandidate() { return lockSource(tailFrameCandidate.value); }
-function clearReference() { clearFrameReference(props.data); snapshotUnavailable.value = false; }
-const effectivePromptPreview = computed(() => buildEffectivePrompt(prompt.value.trim()));
+function clearReference() { clearFrameReference(props.data); props.data.referenceMode = 'live'; snapshotUnavailable.value = false; }
+watch(() => firstFrame.value?.url, () => { snapshotUnavailable.value = false; });
+const effectivePromptPreview = computed(() => {
+  const base = buildEffectivePrompt(prompt.value.trim());
+  return [base, ...references.value.filter(item => item.kind === 'text' && item.text).map(item => `参考文本「${item.name}」：\n${item.text}`)].filter(Boolean).join('\n\n');
+});
 function syncScript() {
   const shotNode = flow.getNodes.value.find((node) => node.type === "storyboardShot" && node.data?.shotId === props.data.shotId);
   const latestScript = String(shotNode?.data?.script || props.data.script || "").trim();
@@ -291,6 +303,10 @@ function setParam(key: string, value: string | number) {
 }
 
 type Job = {
+  prompt?: string;
+  modelId?: string;
+  effectiveParams?: Record<string, unknown>;
+  inputReferences?: { firstFrame?: { url: string }; lastFrame?: { url: string } };
   taskControlled?: boolean;
   jobId: string;
   status: string;
@@ -326,12 +342,13 @@ function input() {
   if (!connectedPrompt.value) props.data.prompt = basePrompt;
   props.data.effectiveVideoPrompt = effectivePrompt;
   return {
-    prompt: basePrompt,
+    prompt: basePrompt || " ",
     projectId: props.data.projectId,
     ratio: ratio.value,
     duration: duration.value,
     fps: fps.value,
     params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value, ...(isSiliconFlow.value ? { resolution: resolution.value } : {}) },
+    useCanvasInputs: true,
     firstFrame: firstFrame.value,
     continuity: {
       storyBible: props.data.storyBible,
@@ -373,9 +390,9 @@ function applyJob(job: Job) {
     const snapshot = props.data.pendingVideoVersion;
     const version: VideoVersion = {
       id: job.jobId, url, createdAt: Date.now(), promptId: job.remoteJobId,
-      prompt: snapshot?.prompt ?? prompt.value, effectivePrompt: snapshot?.effectivePrompt ?? effectivePromptPreview.value,
-      model: snapshot?.model ?? model.value, params: snapshot?.params ?? { ratio: ratio.value, duration: duration.value, fps: fps.value },
-      referenceImageUrl: snapshot?.referenceImageUrl ?? firstFrame.value?.url, source: "single",
+      prompt: snapshot?.prompt ?? prompt.value, effectivePrompt: job.prompt ?? snapshot?.effectivePrompt ?? effectivePromptPreview.value,
+      model: job.modelId ?? snapshot?.model ?? model.value, params: Object.fromEntries(Object.entries(job.effectiveParams ?? snapshot?.params ?? { ratio: ratio.value, duration: duration.value, fps: fps.value }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')),
+      referenceImageUrl: job.inputReferences?.firstFrame?.url ?? snapshot?.referenceImageUrl, lastFrameImageUrl: job.inputReferences?.lastFrame?.url ?? snapshot?.lastFrameImageUrl, source: "single",
     };
     props.data.videoVersions = [...versions.value.filter((item) => item.id !== version.id && item.url !== version.url), version];
     props.data.selectedVideoVersionId = version.id;
@@ -429,7 +446,7 @@ async function resume() {
       : await request("/api/model/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...input(), taskType: "video", modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId || crypto.randomUUID() }),
+        body: JSON.stringify(props.data.videoPendingInput || { ...input(), taskType: "video", modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId || crypto.randomUUID() }),
       });
     if (response.status === 404 && !props.data.jobId) {
       props.data.status = "failed";
@@ -462,7 +479,11 @@ async function generate() {
   }
   if (running.value) return;
   if (props.data.status === "running") return resume();
-  if (!prompt.value.trim()) {
+  let resolved;
+  try { resolved = generationInputs(flow.getNodes.value, flow.getEdges.value, props.id, prompt.value);
+    const issue = referenceError(adapter.value, selectedModel.value?.modelKey || '', 'video', resolved.images.length); if (issue) throw new Error(issue);
+  } catch (error) { ElMessage.warning((error as Error).message); return; }
+  if (!resolved.prompt) {
     ElMessage.warning("请先填写视频提示词。");
     return;
   }
@@ -484,11 +505,17 @@ async function generate() {
       model: model.value,
       params: { ...submitted.params },
       ...(firstFrame.value?.url ? { referenceImageUrl: firstFrame.value.url } : {}),
+      lastFrameImageUrl: references.value.filter(item => item.kind === "image")[1]?.url,
     };
+    props.data.videoPendingInput = { ...submitted, taskType: 'video', modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId };
+    if (!canvasActions || !await canvasActions.flushSave()) {
+      props.data.status = 'failed'; props.data.jobStatus = 'failed';
+      throw new Error("画布保存失败，尚未提交生成");
+    }
     const response = await request("/api/model/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...submitted, taskType: "video", modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId }),
+      body: JSON.stringify(props.data.videoPendingInput),
     });
     if (!response.ok) props.data.status = "failed";
     const job = await readJob(response);

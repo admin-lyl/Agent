@@ -48,11 +48,21 @@
         </div>
       </header>
 
-      <div v-if="section === 'studio'" class="studioPage">
+      <div v-show="section === 'studio'" class="studioPage">
         <section class="heroSection">
           <h1>{{ creationCopy.headline }}</h1>
           <p class="heroCopy">{{ creationCopy.description }}</p>
-          <form class="promptComposer" @submit.prevent="startCreating" @click="focusComposer">
+          <div class="creationEntryTabs" role="tablist" aria-label="创作方式" @keydown="onEntryKeydown">
+            <button id="conversation-entry-tab" role="tab" type="button" :aria-selected="creationEntry === 'conversation'" aria-controls="conversation-entry-panel" :tabindex="creationEntry === 'conversation' ? 0 : -1" :disabled="creating || !entryReady" @click="selectCreationEntry('conversation')">对话创作</button>
+            <button id="canvas-entry-tab" role="tab" type="button" :aria-selected="creationEntry === 'canvas'" aria-controls="canvas-entry-panel" :tabindex="creationEntry === 'canvas' ? 0 : -1" :disabled="creating || !entryReady" @click="selectCreationEntry('canvas')">画布创作</button>
+          </div>
+          <div v-if="creationEntry === 'canvas'" id="canvas-entry-panel" role="tabpanel" aria-labelledby="canvas-entry-tab">
+            <canvasCreationCard :directory="canvasCreation?.directory || saveDirectory" :busy="creating" :pending="!!canvasCreation" :disabled="!entryReady || !workspace || workspaceUpdating || !!pickerRef?.busy" @create="startCanvasCreation" @choose-directory="openPicker('workspace')" />
+            <p v-if="canvasError" class="errorMessage" role="alert">{{ canvasError }}</p>
+          </div>
+          <form v-show="creationEntry === 'conversation'" id="conversation-entry-panel" role="tabpanel" aria-labelledby="conversation-entry-tab" class="promptComposer" :class="{ draggingAttachments }" @submit.prevent="startCreating" @click="focusComposer" @dragenter="dragAttachments" @dragover="dragAttachments" @dragleave="leaveAttachments" @drop="dropAttachments">
+            <div v-if="draggingAttachments" class="attachmentDropOverlay">松开添加图片或文本附件</div>
+            <creationAttachments ref="attachmentsRef" v-model="attachments" v-model:use-images="useAttachmentImages" :disabled="creating || !!imageCreation || !studioReadyState" @busy="attachmentsBusy = $event" />
             <textarea
               ref="promptEl"
               v-model="prompt"
@@ -60,15 +70,25 @@
               :aria-label="generationType === 'image' ? '图片创作描述' : '视频创作描述'"
               :disabled="creating || !!imageCreation"
               :maxlength="generationType === 'image' ? 12000 : 100000"
-              @keydown.enter.exact.prevent="startCreating" />
+              @keydown.enter.exact.prevent="startCreating" @paste="attachmentsRef?.paste($event)" />
+            <p v-if="attachmentModelError" class="attachmentModelHint" role="status">{{ attachmentModelError }}；可关闭「使用图片参考」，仅保存图片素材。</p>
+            <optimizationSettings v-if="optimizationSettingsOpen" v-model="optimizationOptions" :disabled="creating || !!imageCreation" />
+            <div v-if="optimizationError" class="optimizationError" role="alert">{{ optimizationError }}</div>
             <div v-if="suggestion" class="promptSuggestion">
               <small>由 {{ suggestion.modelName }} 优化<span v-if="suggestionStale"> · 内容或设置已变化，请重新优化</span></small>
+              <div v-if="suggestion.optimization" class="optimizationProfile">
+                {{ suggestion.optimization.source === 'manual' ? '手动分类' : suggestion.optimization.source === 'mixed' ? '本次分类' : '自动识别' }}：
+                {{ purposeLabels[suggestion.optimization.profile.purpose] }} · {{ suggestion.optimization.profile.subjects.map(id => subjectLabels[id]).join('／') }} · {{ styleLabels[suggestion.optimization.profile.style] }}
+              </div>
               <p>{{ suggestion.prompt }}</p>
+              <ul v-if="suggestion.optimization" class="optimizationSummary" aria-label="修改摘要"><li v-for="(item, index) in suggestion.optimization.summary" :key="index">{{ item }}</li></ul>
               <button type="button" :disabled="suggestionStale || creating || !!imageCreation" @click="adoptSuggestion">采用并编辑</button>
               <button type="button" @click="discardOptimization">保留原文</button>
+              <button v-if="suggestion.optimization" type="button" :disabled="creating || !!imageCreation" @click="adjustOptimizationProfile">调整分类</button>
             </div>
             <div class="promptFooter">
               <div class="promptTools">
+                <button class="attachmentButton" type="button" aria-label="添加附件" title="添加附件" :disabled="creating || !!imageCreation || !studioReadyState" @click="attachmentsRef?.open()"><IconPaperclip :size="17" /></button>
                 <div class="workspaceControl" :class="{ selected: !!saveDirectory }">
                   <button class="workspaceChip" type="button" :title="saveDirectory || '选择工作目录'" aria-label="选择工作目录" :disabled="creating || workspaceUpdating || pickerRef?.busy" @click="openPicker('workspace')">
                     <IconFolder :size="15" aria-hidden="true" />
@@ -79,7 +99,8 @@
                   </button>
                 </div>
                 <div class="optimizationActions">
-                  <button type="button" :title="creationCopy.optimizationHint" :disabled="optimizing || creating || !!imageCreation || !prompt.trim()" @click="optimizeDescription">{{ optimizing ? '正在优化…' : '✦ 优化描述' }}</button>
+                  <button type="button" :title="creationCopy.optimizationHint" :disabled="optimizing || creating || !!imageCreation || attachmentsBusy || !prompt.trim()" @click="optimizeDescription">{{ optimizing ? '正在优化…' : '✦ 优化描述' }}</button>
+                  <button type="button" :aria-expanded="optimizationSettingsOpen" @click="optimizationSettingsOpen = !optimizationSettingsOpen">优化设置</button>
                   <button v-if="originalPrompt" type="button" :disabled="creating || !!imageCreation" @click="restoreOriginalPrompt">还原优化前描述</button>
                 </div>
               </div>
@@ -154,7 +175,7 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <button class="createButton promptSubmit" type="submit" :disabled="creating || workspaceUpdating || !workspace || pickerRef?.busy">
+                <button class="createButton promptSubmit" type="submit" :disabled="creating || workspaceUpdating || !workspace || pickerRef?.busy || (!!saveDirectory && attachmentsBusy)">
                   <span>{{ !saveDirectory ? '选择工作目录' : creating ? "正在创建…" : imageCreation ? '重试打开创作' : generationType === 'image' ? '生成图片' : '规划视频' }}</span><span class="keyHint" aria-hidden="true">↵</span>
                 </button>
               </div>
@@ -167,7 +188,7 @@
           <p v-if="errorMessage" class="errorMessage" role="alert">{{ errorMessage }}</p>
         </section>
 
-        <section class="projectSection">
+        <section v-if="section === 'studio'" class="projectSection">
           <div class="sectionHeading">
             <h2>最近项目</h2>
             <button class="textButton" @click="section = 'projects'">查看全部 <span>→</span></button>
@@ -186,7 +207,7 @@
         </section>
       </div>
 
-      <section v-else-if="section === 'projects'" class="projectsPage">
+      <section v-if="section === 'projects'" class="projectsPage">
         <div class="sectionHeading">
           <div>
             <h1>项目</h1>
@@ -235,7 +256,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconCheck, IconChevronDown, IconDevices, IconDots, IconFolder, IconLayoutGrid, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMovie, IconPhoto, IconSettings, IconSparkles, IconX } from "@tabler/icons-vue";
+import { IconCheck, IconChevronDown, IconDevices, IconDots, IconFolder, IconLayoutGrid, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMovie, IconPaperclip, IconPhoto, IconSettings, IconSparkles, IconX } from "@tabler/icons-vue";
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
@@ -243,9 +264,15 @@ import projectMediaCard from "./projectMediaCard.vue";
 import { listAssets } from "../../lib/assetApi";
 import { uiStorage, type StudioDraft } from "../../lib/uiStorage";
 import imageSettings from "./imageSettings.vue";
+import canvasCreationCard from './canvasCreationCard.vue';
+import creationAttachments from './creationAttachments.vue';
+import { textModelSupportsImages, type CreationAttachment } from '../../../../../shared/creationAttachments';
+import { referenceError } from '../../../../../shared/canvasInputs';
+import optimizationSettings from './optimizationSettings.vue';
+import { defaultOptimizationOptions, normalizeOptimizationOptions, purposeLabels, subjectLabels, styleLabels } from '../../../../../shared/promptOptimization';
 import generationTaskButton from "../../components/generationTaskButton.vue";
 import { imageCapability, defaultImageParams, imageParamsError, type ImageParams } from "../../../../../shared/imageGeneration";
-import { createImageProject, optimizeImageDescription, optimizeVideoDescription, type ImageCreationInput } from "../workspace/workspaceApi";
+import { createImageProject, createCanvasProject, optimizeImageDescription, optimizeVideoDescription, type ImageCreationInput, type CanvasCreationInput } from "../workspace/workspaceApi";
 import { getModelDefaults, listModels, type ModelRecord } from "../workspace/workspaceApi";
 import {
   deleteProject,
@@ -264,9 +291,10 @@ import {
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
 const emit = defineEmits<{
-  create: [payload: { name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string }];
+  create: [payload: { attachments: CreationAttachment[]; useAttachmentImages: boolean; name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
+  "open-created-canvas": [project: Pick<Project, "id" | "name">, canvasId: string, opened: (success: boolean) => void];
   "open-player": [project: Project];
   "open-settings": [category: "text" | "image" | "media"];
 }>();
@@ -318,9 +346,77 @@ const saveDirectory = computed(() => workspace.value?.root || "");
 const workspaceUpdating = ref(false);
 let workspaceVersion = 0;
 const prompt = ref("");
+const attachments = ref<CreationAttachment[]>([]);
+const attachmentsRef = ref<InstanceType<typeof creationAttachments>>();
+const attachmentsBusy = ref(false);
+const useAttachmentImages = ref(true);
+const studioReadyState = ref(false);
+const draggingAttachments = ref(false);
+function dragAttachments(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  if (!creating.value && !imageCreation.value && studioReadyState.value) draggingAttachments.value = true;
+}
+function leaveAttachments(event: DragEvent) {
+  if (!(event.relatedTarget instanceof Node) || !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) draggingAttachments.value = false;
+}
+function dropAttachments(event: DragEvent) {
+  draggingAttachments.value = false;
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  attachmentsRef.value?.add(Array.from(event.dataTransfer?.files || []));
+}
+function resetAttachmentDrag() { draggingAttachments.value = false; }
+onMounted(() => {
+  window.addEventListener('dragend', resetAttachmentDrag);
+  window.addEventListener('drop', resetAttachmentDrag);
+  window.addEventListener('blur', resetAttachmentDrag);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('dragend', resetAttachmentDrag);
+  window.removeEventListener('drop', resetAttachmentDrag);
+  window.removeEventListener('blur', resetAttachmentDrag);
+});
+const attachmentModelError = computed(() => {
+  const count = useAttachmentImages.value ? attachments.value.filter(file => file.kind === 'image').length : 0;
+  if (!count) return '';
+  if (generationType.value === 'video') return textModelSupportsImages(selectedScriptModel.value) ? '' : '当前文字模型不支持识图，请选择支持识图的模型';
+  const model = imageModels.value.find(item => item.id === imageModelId.value);
+  const route = model?.routes.find(item => item.enabled && item.taskType === 'image');
+  return model && route ? referenceError(route.adapterType, model.modelKey, 'image', count) : '请选择支持参考图的生图模型';
+});
 const textChoice = ref("");
 const generationType = ref<'video' | 'image'>('video');
-const creationCopy = computed(() => generationType.value === 'image' ? {
+const creationEntry = ref<'conversation' | 'canvas'>('conversation');
+const entryReady = ref(false);
+const canvasCreation = ref<CanvasCreationInput | null>(null);
+const canvasError = ref('');
+function persistEntry() { return uiStorage.set('h3-studio-entry-v1', { version: 1, mode: creationEntry.value, creation: canvasCreation.value }); }
+function selectCreationEntry(mode: 'conversation' | 'canvas') {
+  if (creating.value || !entryReady.value) return;
+  modelPopoverRef.value?.hide();
+  creationEntry.value = mode;
+  void persistEntry().catch(error => { canvasError.value = error.message; ElMessage.error('创作方式保存失败，请重试'); });
+}
+function onEntryKeydown(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || creating.value || !entryReady.value) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'canvas' : creationEntry.value === 'canvas' ? 'conversation' : 'canvas';
+  selectCreationEntry(next);
+  void nextTick(() => document.getElementById(next + '-entry-tab')?.focus());
+}
+onMounted(async () => {
+  try {
+    const saved = await uiStorage.get('h3-studio-entry-v1');
+    if (saved) { creationEntry.value = saved.mode; canvasCreation.value = saved.creation; }
+    entryReady.value = true;
+  } catch (error) { canvasError.value = error instanceof Error ? error.message : '恢复画布创作状态失败，请刷新后重试'; ElMessage.error(canvasError.value); }
+});
+const creationCopy = computed(() => creationEntry.value === 'canvas' ? {
+  headline: '从画布开始创作',
+  description: '自由组织文字、图片和视频，让想法在画布中展开。',
+  placeholder: '', optimizationHint: '',
+} : generationType.value === 'image' ? {
   headline: '让灵感看得见',
   description: '描述主体、场景与风格，创作你想要的画面。',
   placeholder: '描述你想要的主体、环境和风格……',
@@ -345,35 +441,47 @@ const originalPrompt = ref('');
 const suggestion = ref<StudioDraft['suggestion']>(null);
 const imageCreation = ref<ImageCreationInput | null>(null);
 const optimizing = ref(false);
+const optimizationOptions = ref(defaultOptimizationOptions());
+const optimizationSettingsOpen = ref(false);
+const optimizationError = ref('');
 let studioReady = false;
 let optimizationId = 0;
 const studioDraftId = crypto.randomUUID();
 const optimizationContext = () => JSON.stringify({ prompt: prompt.value, model: textChoice.value, type: generationType.value,
+  attachments: attachments.value.map(file => file.id), useAttachmentImages: useAttachmentImages.value,
+  options: optimizationOptions.value,
   ...(generationType.value === 'image' ? { ratio: imageParams.value.ratio, background: imageParams.value.background } : {}) });
 const suggestionStale = computed(() => !!suggestion.value && suggestion.value.context !== optimizationContext());
 function persistStudio() {
   return uiStorage.set('h3-studio-draft-v1', { version: 1, draftId: studioDraftId, prompt: prompt.value, generationType: generationType.value, textChoice: textChoice.value,
-    imageModelId: imageModelId.value, params: imageParams.value, paramsByModel: paramsByModel.value, originalPrompt: originalPrompt.value, suggestion: suggestion.value, creation: imageCreation.value });
+    attachments: attachments.value, useAttachmentImages: useAttachmentImages.value,
+    imageModelId: imageModelId.value, params: imageParams.value, paramsByModel: paramsByModel.value, originalPrompt: originalPrompt.value, suggestion: suggestion.value, creation: imageCreation.value, optimizationOptions: optimizationOptions.value });
 }
-watch([prompt, generationType, textChoice, imageModelId, imageParams, originalPrompt, suggestion, imageCreation], () => {
+watch([prompt, attachments, useAttachmentImages, generationType, textChoice, imageModelId, imageParams, originalPrompt, suggestion, imageCreation, optimizationOptions], () => {
   if (imageModelId.value) paramsByModel.value[imageModelId.value] = { ...imageParams.value };
   if (studioReady) void persistStudio().catch(error => { errorMessage.value = error.message; });
 }, { deep: true });
 async function optimizeDescription() {
-  if (optimizing.value || creating.value || imageCreation.value || !prompt.value.trim()) return;
+  if (optimizing.value || creating.value || imageCreation.value || attachmentsBusy.value || !prompt.value.trim()) return;
   const model = textModels.value.find(m => m.id === textChoice.value);
+  if (useAttachmentImages.value && attachments.value.some(file => file.kind === 'image') && !textModelSupportsImages(model)) return void ElMessage.warning('当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
   if (!model || !model.routes.some(r => r.enabled && r.taskType === 'text' && ['openai-chat', 'anthropic-messages'].includes(r.adapterType))) {
     ElMessage.warning('请在下方选择支持文本优化的大模型，本地规则与专用分镜服务不能优化描述'); return;
   }
   const id = ++optimizationId; const context = optimizationContext();
-  optimizing.value = true;
+  optimizing.value = true; optimizationError.value = ''; suggestion.value = null;
   try {
-    const input = { prompt: prompt.value.trim(), textModelId: model.id };
+    const input = { attachmentIds: attachments.value.map(file => file.id), useAttachmentImages: useAttachmentImages.value, prompt: prompt.value.trim(), textModelId: model.id, options: { ...optimizationOptions.value, subjects: [...optimizationOptions.value.subjects] } };
     const result = generationType.value === 'video'
       ? await optimizeVideoDescription(input)
       : await optimizeImageDescription({ ...input, ratio: imageParams.value.ratio, background: imageParams.value.background });
     if (id === optimizationId) suggestion.value = { ...result, context };
-  } catch (error) { if (id === optimizationId) ElMessage.error(error instanceof Error ? error.message : '优化失败，请重试'); }
+  } catch (error) {
+    if (id === optimizationId) {
+      optimizationError.value = error instanceof Error ? error.message : '优化失败，请重试';
+      ElMessage.error(optimizationError.value);
+    }
+  }
   finally { if (id === optimizationId) optimizing.value = false; }
 }
 function adoptSuggestion() {
@@ -384,6 +492,13 @@ function discardOptimization() {
   optimizationId++;
   optimizing.value = false;
   suggestion.value = null;
+  optimizationError.value = '';
+}
+function adjustOptimizationProfile() {
+  if (!suggestion.value?.optimization) return;
+  const profile = suggestion.value.optimization.profile;
+  optimizationOptions.value = { ...optimizationOptions.value, ...profile, subjects: [...profile.subjects] };
+  optimizationSettingsOpen.value = true;
 }
 function restoreOriginalPrompt() {
   prompt.value = originalPrompt.value;
@@ -434,8 +549,10 @@ onMounted(async () => {
       prompt.value = draft.prompt; generationType.value = draft.generationType; textChoice.value = draft.textChoice; scriptChoiceWasPicked = !!draft.textChoice;
       imageModelId.value = draft.imageModelId; imageParams.value = draft.params; originalPrompt.value = draft.originalPrompt; suggestion.value = draft.suggestion; imageCreation.value = draft.creation;
       paramsByModel.value = draft.paramsByModel || {};
+      optimizationOptions.value = normalizeOptimizationOptions(draft.optimizationOptions);
+      attachments.value = draft.attachments || []; useAttachmentImages.value = draft.useAttachmentImages !== false;
     }
-    await loadTextModels(); studioReady = true;
+    await loadTextModels(); studioReady = true; studioReadyState.value = true;
   } catch (error) { errorMessage.value = error instanceof Error ? error.message : '恢复草稿失败'; }
   window.addEventListener("model-settings-changed", loadTextModels);
 });
@@ -444,7 +561,7 @@ const loading = ref(true);
 const creating = ref(false);
 const errorMessage = ref("");
 const pickerVisible = ref(false);
-const pickerMode = ref<"workspace" | "project" | "batch">("workspace");
+const pickerMode = ref<"workspace" | "project" | "batch" | "canvas">("workspace");
 const createVisible = ref(false);
 const createNameHint = ref("");
 const pickerRef = ref<InstanceType<typeof workspacePicker>>();
@@ -514,7 +631,7 @@ function countFiles(items: { type: string; children?: unknown[] }[]): number {
 }
 
 let openingPicker = false;
-async function openPicker(mode: "workspace" | "project" | "batch" = "workspace") {
+async function openPicker(mode: "workspace" | "project" | "batch" | "canvas" = "workspace") {
   if (openingPicker || pickerRef.value?.busy || workspaceUpdating.value || creating.value) return;
   openingPicker = true;
   pickerMode.value = mode;
@@ -532,6 +649,10 @@ function openExistingProject() {
 }
 
 async function onPickerSelect(path: string) {
+  if (pickerMode.value === 'canvas') {
+    if (await selectSaveDirectory(path)) await startCanvasCreation();
+    return;
+  }
   if (pickerMode.value === "batch") {
     try {
       const preview = await importProjectsFromDirectory(path);
@@ -573,8 +694,10 @@ async function selectSaveDirectory(directory: string) {
   workspaceVersion++;
   try {
     workspace.value = await setWorkspace(directory);
+    return true;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "更新工作目录失败");
+    return false;
   } finally {
     workspaceVersion++;
     workspaceUpdating.value = false;
@@ -586,28 +709,59 @@ function openCreateDialog() {
   createVisible.value = true;
 }
 
+async function startCanvasCreation() {
+  if (creating.value || workspaceUpdating.value || !workspace.value || !entryReady.value) return;
+  if (!canvasCreation.value && !saveDirectory.value) { await openPicker('canvas'); return; }
+  creating.value = true; canvasError.value = '';
+  try {
+    if (!canvasCreation.value) {
+      const now = new Date();
+      const part = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())} ${part(now.getHours())}${part(now.getMinutes())}${part(now.getSeconds())}`;
+      canvasCreation.value = { requestId: crypto.randomUUID(), name: `未命名画布 ${stamp}`, directory: saveDirectory.value };
+    }
+    await persistEntry();
+    const detail = await createCanvasProject(canvasCreation.value);
+    const opened = await new Promise<boolean>(resolve => emit('open-created-canvas', detail, detail.firstCanvas.id, resolve));
+    if (!opened) { canvasError.value = '画布已创建，但暂时无法打开。点击“重试打开画布”继续，不会重复创建项目。'; return; }
+    canvasCreation.value = null;
+    await persistEntry();
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status >= 400 && status < 500) { canvasCreation.value = null; await persistEntry().catch(() => undefined); }
+    canvasError.value = error instanceof Error ? error.message : '创建画布失败，请重试';
+    if (canvasCreation.value) canvasError.value += '；可重试打开同一画布，不会重复创建项目。';
+  } finally { creating.value = false; }
+}
+
 async function startCreating() {
+  if (creationEntry.value !== 'conversation') return;
   if (creating.value || workspaceUpdating.value || !workspace.value) return;
   if (!saveDirectory.value) {
     await openPicker("workspace");
     return;
   }
   const description = prompt.value.trim();
+  if (attachmentsBusy.value) return void ElMessage.warning('请等待附件添加完成，失败的附件可重试或移除');
+  if (attachmentModelError.value) return void ElMessage.warning(attachmentModelError.value);
+  if (attachments.value.length && !description) return void ElMessage.warning('请补充一句创作要求，例如：根据附件制作一个广告视频');
   if (generationType.value === 'image') {
     if (!imageCreation.value) {
       if (!description) return void ElMessage.warning('请先描述想生成的图片');
       if (!imageModelId.value) return void emit('open-settings', 'image');
       const error = imageParamsError(imageCapability(imageModels.value.find(m => m.id === imageModelId.value)), imageParams.value);
       if (error) return void ElMessage.warning(error);
-      imageCreation.value = { requestId: crypto.randomUUID(), prompt: description, modelId: imageModelId.value, directory: saveDirectory.value, params: { ...imageParams.value } };
+      imageCreation.value = { attachmentIds: attachments.value.map(file => file.id), useAttachmentImages: useAttachmentImages.value, requestId: crypto.randomUUID(), prompt: description, modelId: imageModelId.value, directory: saveDirectory.value, params: { ...imageParams.value } };
     }
     creating.value = true; errorMessage.value = '';
     try {
       await persistStudio();
       const detail = await createImageProject(imageCreation.value);
-      imageCreation.value = null; prompt.value = ''; suggestion.value = null; originalPrompt.value = ''; optimizationId++; optimizing.value = false;
-      await persistStudio();
-      emit('open-production', detail, detail.firstCanvas.id);
+      const opened = await new Promise<boolean>(resolve => emit('open-created-canvas', detail, detail.firstCanvas.id, resolve));
+      if (!opened) { errorMessage.value = '项目已创建，但暂时无法打开。请重试打开同一创作。'; return; }
+      imageCreation.value = null; prompt.value = ''; attachments.value = []; suggestion.value = null; originalPrompt.value = ''; optimizationId++; optimizing.value = false;
+      try { await persistStudio(); }
+      catch { ElMessage.warning('项目已创建，但草稿清理失败；退出时会再次保存'); }
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status && status >= 400 && status < 500) imageCreation.value = null;
@@ -623,10 +777,7 @@ async function startCreating() {
   creating.value = true;
   try {
     if (!textChoice.value) { ElMessage.warning("请先选择文本模型或本地规则"); return; }
-    emit("create", { name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value, saveDirectory: saveDirectory.value });
-    prompt.value = "";
-    originalPrompt.value = "";
-    discardOptimization();
+    emit("create", { attachments: [...attachments.value], useAttachmentImages: useAttachmentImages.value, name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value, saveDirectory: saveDirectory.value });
   } finally {
     creating.value = false;
   }
@@ -635,6 +786,13 @@ async function startCreating() {
 function onProjectCreated(project: ProjectDetail & { firstCanvas: ProjectCanvas }) {
   emit("open", project);
 }
+
+async function completeVideoCreation(description: string, ids: string[]) {
+  if (prompt.value.trim() !== description.trim() || JSON.stringify(attachments.value.map(file => file.id)) !== JSON.stringify(ids)) return;
+  prompt.value = ''; attachments.value = []; originalPrompt.value = ''; discardOptimization();
+  await persistStudio();
+}
+defineExpose({ flushAttachments: () => attachmentsRef.value?.flush(), completeVideoCreation });
 
 async function rename(project: Project) {
   const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
@@ -755,7 +913,17 @@ onBeforeUnmount(() => {
 .heroSection { width: 100%; margin-bottom: 44px; }
 .heroSection h1 { margin: 0 0 12px; color: #f0f1f2; font-size: 32px; font-weight: 600; line-height: 1.3; letter-spacing: .5px; text-align: center; }
 .heroCopy { margin: 0 0 28px; color: #92979f; font-size: 13px; line-height: 24px; text-align: center; }
-.promptComposer { padding: 18px 18px 12px; border: 1px solid #383b40; border-radius: 18px; background: #222426; box-shadow: 0 8px 24px #00000014; cursor: text; transition: border-color .18s, box-shadow .18s; }
+.creationEntryTabs{display:flex;justify-content:center;gap:4px;margin:0 auto 18px;padding:4px;width:fit-content;border:1px solid #363a39;border-radius:11px;background:#1b1e1d}
+.creationEntryTabs button{min-width:110px;padding:9px 16px;border:0;border-radius:8px;background:transparent;color:#969e98;font:inherit;font-size:13px;cursor:pointer}
+.creationEntryTabs button[aria-selected="true"]{background:#343b30;color:#d9efc7}.creationEntryTabs button:hover:not(:disabled){color:#edf4e8}
+.creationEntryTabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.creationEntryTabs button:disabled{opacity:.5;cursor:wait}
+.promptComposer { position: relative; min-width: 0; padding: 18px 18px 12px; border: 1px solid #383b40; border-radius: 18px; background: #222426; box-shadow: 0 8px 24px #00000014; cursor: text; transition: border-color .18s, box-shadow .18s; }
+.attachmentButton { display: grid; width: 30px; height: 30px; flex-shrink: 0; place-items: center; border: 0; border-radius: 7px; background: transparent; color: #a6adb7; cursor: pointer; }
+.attachmentButton:hover { background: #34383e; color: #d8e6c5; }
+.attachmentButton:disabled { opacity: .45; cursor: default; }
+.attachmentButton:focus-visible { outline: 2px solid #b8ff45; outline-offset: 2px; }
+.attachmentDropOverlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; border: 1px dashed #b8ff45; border-radius: inherit; background: #242c22ed; color: #d8efbb; font-size: 14px; pointer-events: none; }
+.attachmentModelHint { margin: 6px 0 12px; color: #d1ba88; font-size: 11px; line-height: 1.6; }
 .promptComposer:focus-within { border-color: #8fa966; box-shadow: 0 0 0 3px #b8ff4509, 0 8px 24px #00000014; }
 .promptComposer textarea { display: block; width: 100%; min-height: 88px; padding: 0; border: 0; outline: none; background: transparent; color: #eef0f3; font: inherit; font-size: 14px; line-height: 1.8; resize: none; }
 .promptComposer textarea::placeholder { color: #81868f; }
@@ -776,6 +944,9 @@ onBeforeUnmount(() => {
 .optimizationActions button:disabled, .promptSuggestion button:disabled { opacity: .45; cursor: default; }
 .promptSuggestion { margin: 8px 0 16px; padding: 14px; border: 1px solid #454d3d; border-radius: 12px; background: #252a22; }
 .promptSuggestion small { color: #b7c6aa; font-size: 11px; }
+.optimizationProfile { margin-top: 10px; color: #d3dfc6; font-size: 12px; line-height: 1.6; }
+.optimizationSummary { padding-left: 18px; color: #aebea2; font-size: 12px; line-height: 1.7; }
+.optimizationError { margin: 8px 0; color: #f1b5a4; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .promptSuggestion p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; font-size: 13px; line-height: 1.7; }
 .promptSuggestion button { margin-right: 8px; padding: 7px 12px; border: 1px solid #4b5546; border-radius: 8px; background: #30372c; color: #d5ebc3; cursor: pointer; font: inherit; font-size: 12px; }
 .promptActions { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }

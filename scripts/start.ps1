@@ -70,12 +70,7 @@ Write-Host "Project: $projectRoot"
 
 $webRunning = Test-TcpPort 5174
 $apiRunning = Test-TcpPort 3100
-if ($webRunning -and $apiRunning) {
-  Write-Host "H3 Video Studio is already running: $webUrl" -ForegroundColor Green
-  if (-not $NoBrowser) { Start-Process $webUrl }
-  exit 0
-}
-if ($webRunning -or $apiRunning) {
+if ($webRunning -xor $apiRunning) {
   $occupied = if ($webRunning) { "5174" } else { "3100" }
   throw "Port $occupied is already in use. Close the program using it, then try again."
 }
@@ -105,6 +100,12 @@ if (-not $SkipModelService -and $modelUrl -eq "http://127.0.0.1:8188") {
   }
 } elseif (-not $SkipModelService) {
   Write-Host "Using external H3 service: $modelUrl"
+}
+
+if ($webRunning -and $apiRunning) {
+  Write-Host "H3 Video Studio is already running: $webUrl" -ForegroundColor Green
+  if (-not $NoBrowser) { Start-Process $webUrl }
+  exit 0
 }
 
 if (-not $NoInstall -and -not (Test-Path (Join-Path $projectRoot "node_modules"))) {

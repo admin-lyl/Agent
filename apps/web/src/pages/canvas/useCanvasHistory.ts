@@ -41,9 +41,8 @@ export function useCanvasHistory(snapshot: () => string, apply: (value: string) 
     const value = past.pop()!;
     future.push(current);
     current = value;
-    await apply(value);
-    applying = false;
-    sync();
+    try { await apply(value); }
+    finally { applying = false; sync(); }
   }
 
   async function redo() {
@@ -52,9 +51,8 @@ export function useCanvasHistory(snapshot: () => string, apply: (value: string) 
     const value = future.pop()!;
     past.push(current);
     current = value;
-    await apply(value);
-    applying = false;
-    sync();
+    try { await apply(value); }
+    finally { applying = false; sync(); }
   }
 
   return { canUndo, canRedo, commit, undo, redo, reset, isApplying: () => applying };

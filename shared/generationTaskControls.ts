@@ -1,7 +1,8 @@
 export type ControlledVideoJob = {
   id: string; previousJobId?: string; nodeId: string; status: string; clientRequestId: string; error?: string;
   version?: { id: string; url: string; promptId?: string; createdAt: number; prompt: string; effectivePrompt: string;
-    model: string; params: Record<string, string | number>; referenceImageUrl?: string; source: 'single' };
+    model: string; params: Record<string, string | number>; referenceImageUrl?: string;
+  lastFrameImageUrl?: string; source: 'single' };
 };
 type Node = { id?: string; type?: string; data?: Record<string, any> };
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'detached']);

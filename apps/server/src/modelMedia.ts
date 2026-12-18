@@ -6,6 +6,9 @@ import { modelRequest, redact } from "./modelText";
 import type { GenerationFailureDetails } from "../../../shared/generationTasks";
 import { imageCapability, defaultImageParams, imageParamsError, imageSize } from "../../../shared/imageGeneration";
 import { imageResultInfo, type ImageRequestInfo } from "../../../shared/imageResults";
+import { generationInputs, referenceError, type InputNode, type InputEdge } from '../../../shared/canvasInputs';
+
+const imageReferenceSchema = z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().max(255).optional(), sourceNodeId: z.string().optional() });
 
 export const mediaJobInputSchema = z.object({
   clientRequestId: z.string().trim().min(8).max(128),
@@ -14,15 +17,21 @@ export const mediaJobInputSchema = z.object({
   projectId: z.string().trim().min(1).max(128),
   canvasId: z.string().trim().min(1).max(128),
   nodeId: z.string().trim().min(1).max(128),
-  prompt: z.string().trim().min(1).max(12_000),
+  prompt: z.string().trim().max(12_000),
   params: z.record(z.string(), z.unknown()).default({}),
   firstFrame: z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().max(255).optional() }).optional(),
-});
+  lastFrame: imageReferenceSchema.optional(),
+  images: z.array(imageReferenceSchema).max(16).optional(),
+  mask: imageReferenceSchema.optional(),
+  useCanvasInputs: z.boolean().optional(),
+  freezeReferences: z.boolean().optional(),
+}).refine(input => !!input.prompt || input.useCanvasInputs, '请填写生成提示词');
 export type MediaJobInput = z.infer<typeof mediaJobInputSchema>;
 
 type Project = { id: string; directory: string };
 type StoredJob = ReturnType<ModelStore["findJob"]> & Record<string, any>;
 type MediaOptions = {
+  readCanvas?: (projectId: string, canvasId: string) => { nodes: InputNode[]; edges: InputEdge[] };
   store: ModelStore;
   findProject: (id: string) => Project | null;
   readReference: (projectId: string, reference: { url: string; name?: string }) => Promise<{ content: Buffer; name: string }>;
@@ -51,6 +60,12 @@ function fingerprint(input: MediaJobInput, model: ResolvedModel) {
   return createHash("sha256").update(JSON.stringify({ ...input, modelId: model.model.id, route: model.route.id })).digest("hex");
 }
 export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): MediaJobInput {
+  const references = input.taskType === 'image' ? input.images || [] : [input.firstFrame, input.lastFrame].filter(Boolean);
+  if (input.taskType === 'image' && (input.firstFrame || input.lastFrame) || input.taskType === 'video' && input.images?.length) throw modelError('REFERENCE_INVALID', '图片引用类型与生成模式不匹配');
+  if (input.lastFrame && !input.firstFrame) throw modelError('REFERENCE_INVALID', '请先指定首帧，再添加尾帧');
+  const invalid = referenceError(model.route.adapterType, model.model.modelKey, input.taskType, references.length);
+  if (invalid) throw modelError('REFERENCE_UNSUPPORTED', invalid);
+  if (input.mask && (input.taskType !== 'image' || input.images?.length !== 1 || model.route.adapterType !== 'openai-images' || !/^gpt-image/i.test(model.model.modelKey))) throw modelError('MASK_UNSUPPORTED', '局部重绘与扩图需要一张原图和支持蒙版编辑的 GPT 图片模型');
   const params = { ...input.params };
   const config = model.route.params;
   if (input.taskType === "image") {
@@ -87,13 +102,13 @@ export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): M
 function projectAssetUrl(projectId: string, path: string) {
   return `/api/projects/${encodeURIComponent(projectId)}/assets?path=${encodeURIComponent(path)}`;
 }
-function imageWorkflow(input: MediaJobInput, model: ResolvedModel) {
+function imageWorkflow(input: MediaJobInput, model: ResolvedModel, reference?: ComfyFile) {
   const params = model.route.params;
   const [width, height] = dimensions[String(input.params.ratio || params.ratio || "1:1")] || dimensions["1:1"]!;
   const checkpoint = String(params.checkpoint || model.model.modelKey);
   const seed = Number.isInteger(input.params.seed) ? Number(input.params.seed) : Math.floor(Math.random() * 0xffffffff);
   const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
-  return {
+  const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
     "1": node("CheckpointLoaderSimple", { ckpt_name: checkpoint }),
     "2": node("CLIPTextEncode", { text: input.prompt, clip: ["1", 1] }),
     "3": node("CLIPTextEncode", { text: String(input.params.negativePrompt || params.negativePrompt || ""), clip: ["1", 1] }),
@@ -102,6 +117,15 @@ function imageWorkflow(input: MediaJobInput, model: ResolvedModel) {
     "6": node("VAEDecode", { samples: ["5", 0], vae: ["1", 2] }),
     "7": node("SaveImage", { images: ["6", 0], filename_prefix: `H3-Video/image-${Date.now()}` }),
   };
+  if (reference) {
+    graph['8'] = node('LoadImage', { image: [reference.subfolder, reference.filename].filter(Boolean).join('/') });
+    graph['9'] = node('ImageScale', { image: ['8', 0], upscale_method: 'lanczos', width: Number(input.params.width || width), height: Number(input.params.height || height), crop: 'center' });
+    graph['10'] = node('VAEEncode', { pixels: ['9', 0], vae: ['1', 2] });
+    graph['11'] = node('RepeatLatentBatch', { samples: ['10', 0], amount: Number(input.params.count || 1) });
+    graph['5']!.inputs.latent_image = ['11', 0];
+    graph['5']!.inputs.denoise = Math.min(0.95, Math.max(0.05, Number(input.params.denoise ?? 0.65)));
+  }
+  return graph;
 }
 function findFiles(value: unknown, extensions: RegExp): ComfyFile[] {
   if (!value || typeof value !== "object") return [];
@@ -142,6 +166,7 @@ function publicJob(job: StoredJob) {
     jobId: job.id, clientRequestId: job.clientRequestId, taskType: job.taskType, modelId: job.modelId,
     status: job.status, remoteJobId: job.remoteJobId, assets: job.assets || [], effectiveParams: job.effectiveParams, errorCode: job.errorCode, error: job.error,
     createdAt: job.createdAt, updatedAt: job.updatedAt, prompt: job.inputSnapshot?.prompt, params: job.inputSnapshot?.params, taskControlled: job.taskControlled === true,
+    inputReferences: { images: job.inputSnapshot?.images || [], firstFrame: job.inputSnapshot?.firstFrame, lastFrame: job.inputSnapshot?.lastFrame },
     ...(job.imageRequest ? { imageRequest: job.imageRequest } : {}),
     ...(imageResult ? { imageResult } : {}),
     ...(job.sequentialImages ? { imageProgress: { completed: (job.assets || []).length, total: requestedImageCount(job) }, imageRequests: job.imageRequests || [] } : {}),
@@ -332,7 +357,8 @@ export function createModelMedia(options: MediaOptions) {
   }
 
   async function submit(inputValue: unknown) {
-    const input = mediaJobInputSchema.parse(inputValue);
+    const requestInput = mediaJobInputSchema.parse(inputValue);
+    let input = requestInput;
     const project = options.findProject(input.projectId);
     if (!project) throw modelError("PROJECT_NOT_FOUND", "项目不存在", 404);
     const prior = options.store.db.query("SELECT id FROM model_jobs WHERE clientRequestId=?").get(input.clientRequestId) as { id: string } | null;
@@ -343,16 +369,39 @@ export function createModelMedia(options: MediaOptions) {
       return publicJob(existing);
     }
     const model = options.store.resolve(input.modelId, input.taskType, input.projectId);
+    if (input.useCanvasInputs) {
+      if (!options.readCanvas) throw modelError('CANVAS_UNAVAILABLE', '无法读取当前画布');
+      const document = options.readCanvas(input.projectId, input.canvasId);
+      const node = document.nodes.find(node => node.id === input.nodeId);
+      if (!node || node.type !== (input.taskType === 'image' ? 'imageGeneration' : 'videoGeneration')) throw modelError('NODE_NOT_FOUND', '生成节点不存在，请重新打开画布');
+      let resolved;
+      try { resolved = generationInputs(document.nodes, document.edges, input.nodeId, input.prompt); }
+      catch (error) { throw modelError('REFERENCE_NOT_READY', (error as Error).message); }
+      input = { ...input, prompt: resolved.prompt, ...(input.taskType === 'image' ? { images: resolved.images, mask: resolved.mask } : { firstFrame: resolved.images[0], lastFrame: resolved.images[1] }) };
+      if (!input.prompt) throw modelError('PROMPT_REQUIRED', '请填写生成提示词或连接文本节点');
+      if (input.taskType === 'video' && resolved.images.length > 2) throw modelError('REFERENCE_UNSUPPORTED', '视频首尾帧最多使用两张图片，请调整引用');
+    }
     const effectiveInput = prepareMediaInput(input, model);
     const occupied = options.store.db.query("SELECT id,data FROM model_jobs WHERE nodeId=? AND status NOT IN ('succeeded','failed','cancelled','detached')").all(input.nodeId) as { id: string; data: string }[];
     if (occupied.some(row => { const data = JSON.parse(row.data); return data.projectId === input.projectId && data.canvasId === input.canvasId; })) throw modelError("NODE_BUSY", "此节点已有未完成任务，请先查询或停止跟踪原任务", 409);
-    const requestFingerprint = fingerprint(input, model);
+    const requestFingerprint = fingerprint(requestInput, model);
     let job = options.store.createJob({ clientRequestId: input.clientRequestId, providerId: model.provider.id, modelId: model.model.id, nodeId: input.nodeId,
       data: { taskType: input.taskType, projectId: input.projectId, canvasId: input.canvasId, nodeId: input.nodeId, inputSnapshot: input, effectiveParams: effectiveInput.params, requestFingerprint,
         routeSnapshot: { routeId: model.route.id, adapterType: model.route.adapterType, modelKey: model.model.modelKey, baseUrl: model.baseUrl, params: model.route.params } } }) as StoredJob;
     if (job.reused) return publicJob(readJob(job.id));
     submitting.add(job.id);
     try {
+      // New canvas tasks own their input files. Later edits and source deletion cannot change a submitted take.
+      if (input.useCanvasInputs || input.freezeReferences) {
+        const snapshot = async (reference: { url: string; name?: string }) => {
+          const file = await options.readReference(project.id, reference);
+          const path = await options.writeAsset(project, input.canvasId, input.nodeId, file.name, file.content);
+          return { ...reference, url: projectAssetUrl(project.id, path) };
+        };
+        input = { ...input, useCanvasInputs: false, freezeReferences: false, ...(input.firstFrame ? { firstFrame: await snapshot(input.firstFrame) } : {}), ...(input.lastFrame ? { lastFrame: await snapshot(input.lastFrame) } : {}),
+          ...(input.images ? { images: await Promise.all(input.images.map(snapshot)) } : {}), ...(input.mask ? { mask: await snapshot(input.mask) } : {}) };
+        job = update(job.id, 'submitting', { inputSnapshot: input });
+      }
       if (model.route.adapterType === "comfyui-h3-video") {
         const client = createH3Client({ baseUrl: model.baseUrl });
         let firstFrame: ComfyFile | undefined;
@@ -360,10 +409,17 @@ export function createModelMedia(options: MediaOptions) {
           const source = await options.readReference(project.id, input.firstFrame);
           firstFrame = await client.uploadImage(source.content, source.name);
         }
-        const submitted = await client.submitVideo({ prompt: input.prompt, ratio: String(input.params.ratio || "16:9"), duration: Number(effectiveInput.params.duration || 5), fps: 24, seed: Number(input.params.seed), firstFrame });
+        let lastFrame: ComfyFile | undefined;
+        if (input.lastFrame) {
+          const source = await options.readReference(project.id, input.lastFrame);
+          lastFrame = await client.uploadImage(source.content, source.name);
+        }
+        const submitted = await client.submitVideo({ prompt: input.prompt, ratio: String(input.params.ratio || "16:9"), duration: Number(effectiveInput.params.duration || 5), fps: 24, seed: Number(input.params.seed), firstFrame, lastFrame });
         job = update(job.id, "queued", { remoteJobId: submitted.promptId });
       } else if (model.route.adapterType === "comfyui-checkpoint-image") {
-        const result = await modelRequest(model, "prompt", { prompt: imageWorkflow(effectiveInput, model), client_id: randomUUID() });
+        const source = input.images?.[0] ? await options.readReference(project.id, input.images[0]) : undefined;
+        const reference = source ? await createH3Client({ baseUrl: model.baseUrl }).uploadImage(source.content, source.name) : undefined;
+        const result = await modelRequest(model, "prompt", { prompt: imageWorkflow(effectiveInput, model, reference), client_id: randomUUID() });
         if (typeof result.prompt_id !== "string") throw modelError("SUBMISSION_INVALID", "ComfyUI 未返回任务 ID", 502);
         job = update(job.id, "running", { remoteJobId: result.prompt_id });
       } else if (isQwenImage(job)) {
@@ -371,14 +427,29 @@ export function createModelMedia(options: MediaOptions) {
         job = await runImageBatch(job.id, model);
       } else if (model.route.adapterType === "openai-images" || model.route.adapterType === "siliconflow-image") {
         const params = effectiveInput.params;
-        const body = model.route.adapterType === "siliconflow-image"
+        let body: any = model.route.adapterType === "siliconflow-image"
           ? { model: model.model.modelKey, prompt: input.prompt, image_size: params.size, num_inference_steps: Number(params.steps || model.route.params.steps || 20), guidance_scale: Number(params.guidanceScale || model.route.params.guidanceScale || 7.5), ...(params.seed !== undefined ? { seed: Number(params.seed) } : {}) }
           : { model: model.model.modelKey, prompt: input.prompt, n: params.count, size: params.size, ...(/^gpt-image/i.test(model.model.modelKey) ? { background: params.background, output_format: "png" } : { response_format: "b64_json" }) };
         const parameterKeys = new Set(["model", "n", "batch_size", "size", "image_size", "num_inference_steps", "guidance_scale", "seed", "background", "output_format", "response_format"]);
         const imageRequest: ImageRequestInfo = {
-          adapterType: model.route.adapterType, endpoint: "images/generations", submittedAt: Date.now(),
+          adapterType: model.route.adapterType, endpoint: input.images?.length ? 'images/edits' : "images/generations", submittedAt: Date.now(),
           parameters: Object.fromEntries(Object.entries(body).filter((entry): entry is [string, string | number] => parameterKeys.has(entry[0]) && (typeof entry[1] === "string" || typeof entry[1] === "number"))),
         };
+        if (input.images?.length) {
+          const form = new FormData();
+          for (const [key, value] of Object.entries(body)) form.append(key, String(value));
+          for (const reference of input.images) {
+            const file = await options.readReference(project.id, reference);
+            const encoded = siliconFlowReference(file.content);
+            form.append('image[]', new Blob([new Uint8Array(file.content)], { type: encoded.url.slice(5, encoded.url.indexOf(';')) }), file.name);
+          }
+          if (input.mask) {
+            const mask = await options.readReference(project.id, input.mask);
+            if (!mask.content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw modelError('MASK_INVALID', '编辑蒙版必须为带透明区域的 PNG 图片');
+            form.append('mask', new Blob([new Uint8Array(mask.content)], { type: 'image/png' }), 'mask.png');
+          }
+          body = form;
+        }
         job = update(job.id, "submitting", { imageRequest });
         const result = await modelRequest(model, imageRequest.endpoint, body);
         if (!imageResultRows(result).length) throw modelError("OUTPUT_MISSING", "图片服务未返回可保存的图片", 502);
@@ -386,7 +457,8 @@ export function createModelMedia(options: MediaOptions) {
         const assets = await materializeImageResult(job, result);
         job = finishImage(job, assets, imageResultRows(result).length);
       } else if (model.route.adapterType === "siliconflow-video") {
-        const images = input.firstFrame ? [siliconFlowReference((await options.readReference(project.id, input.firstFrame)).content)] : undefined;
+        const images = input.firstFrame ? [siliconFlowReference((await options.readReference(project.id, input.firstFrame)).content),
+          ...(input.lastFrame ? [{ ...siliconFlowReference((await options.readReference(project.id, input.lastFrame)).content), role: 'last_frame' }] : [])] : undefined;
         const result = await modelRequest(model, "video/submit", {
           model: model.model.modelKey, prompt: input.prompt, duration: Number(effectiveInput.params.duration), resolution: effectiveInput.params.resolution,
           ...(images ? { images } : { ratio: effectiveInput.params.ratio }),

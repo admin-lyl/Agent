@@ -10,6 +10,7 @@ import { composeVideoPrompt, type VideoContinuity } from "./videoPrompt";
 import { writeCanvasDocument } from "./workspace";
 import type { createModelMedia } from "./modelMedia";
 import { readProjectAsset } from "./projectAssets";
+import { generationInputs, type InputEdge, type ImageReference } from "../../../shared/canvasInputs";
 
 export type ProductionShot = {
   id: string;
@@ -27,7 +28,9 @@ export type ProductionShot = {
   /** 镜头在最终成片中保留的时长；input.duration 是模型实际生成档位。 */
   targetDuration?: number;
   referenceImageUrl?: string;
+  lastFrameImageUrl?: string;
   referenceImageName?: string;
+  lastFrame?: ImageReference;
   referenceSourceType?: "imageNode" | "tailFrame" | "legacy";
   referenceImageSourceNodeId?: string;
   referenceImageSourceShotId?: string;
@@ -61,6 +64,7 @@ export type VideoVersion = {
   model: string;
   params: Record<string, string | number>;
   referenceImageUrl?: string;
+  lastFrameImageUrl?: string;
   source: "single" | "production";
 };
 
@@ -252,6 +256,7 @@ function videoVersionsFrom(value: unknown): VideoVersion[] {
       model: String(record.model || "minimax-h3-local"),
       params: record.params && typeof record.params === "object" ? record.params as Record<string, string | number> : {},
       ...(typeof record.referenceImageUrl === "string" ? { referenceImageUrl: record.referenceImageUrl } : {}),
+      ...(typeof record.lastFrameImageUrl === "string" ? { lastFrameImageUrl: record.lastFrameImageUrl } : {}),
       source: record.source === "single" ? "single" : "production",
       ...(record.reviewRework && typeof record.reviewRework === "object" ? { reviewRework: record.reviewRework as VideoVersion["reviewRework"] } : {}),
     });
@@ -267,6 +272,7 @@ function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["so
     prompt: shot.basePrompt ?? shot.input.prompt, effectivePrompt: shot.input.prompt, model: shot.modelId || "minimax-h3-local",
     params: { ratio: shot.input.ratio || "16:9", duration: shot.input.duration || 5, fps: shot.input.fps || 24 },
     ...(shot.referenceImageUrl ? { referenceImageUrl: shot.referenceImageUrl } : {}),
+    ...(shot.lastFrame ? { lastFrameImageUrl: shot.lastFrame.url } : {}),
     source,
   };
   shot.versions = [...(shot.versions ?? []).filter((item) => item.id !== id && item.url !== shot.url), version];
@@ -569,9 +575,16 @@ export function createProductionManager(options: {
       const forceRegenerate = regenerateShotId === String(shot.shotId || shot.id || `shot-${index + 1}`);
       const existingFile = !forceRegenerate && shot.status === "done" ? comfyFileFromUrl(selectedUrl) : undefined;
       const existingAsset = !forceRegenerate && shot.status === "done" && isProjectOutputUrl(selectedUrl);
-      const prompt = String(shot.videoPrompt ?? shot.prompt ?? shot.script ?? "").trim();
-      const referenceImageUrl = typeof shot.referenceImageUrl === "string" ? shot.referenceImageUrl : undefined;
-      const referenceImageName = typeof shot.referenceImageName === "string" ? shot.referenceImageName : undefined;
+      let prompt = String(shot.videoPrompt ?? shot.prompt ?? shot.script ?? "").trim();
+      let referenceImageUrl = typeof shot.referenceImageUrl === "string" ? shot.referenceImageUrl : undefined;
+      let referenceImageName = typeof shot.referenceImageName === "string" ? shot.referenceImageName : undefined;
+      let lastFrame: ImageReference | undefined;
+      const inputNode = shot.generationNodeId ? document?.nodes?.find(node => node.id === shot.generationNodeId) : undefined;
+      if (inputNode && (!existingFile && !existingAsset || forceRegenerate)) {
+        const resolved = generationInputs((document?.nodes || []).filter((node): node is typeof node & { id: string } => !!node.id), (document?.edges || []) as InputEdge[], inputNode.id!, prompt);
+        if (resolved.images.length > 2) throw new Error(`镜头 ${index + 1} 的首尾帧最多使用两张图片`);
+        prompt = resolved.prompt; referenceImageUrl = resolved.images[0]?.url; referenceImageName = resolved.images[0]?.name; lastFrame = resolved.images[1];
+      }
       const referenceSourceType = referenceImageUrl
         ? (shot.referenceSourceType === "imageNode" || shot.referenceSourceType === "tailFrame" || shot.referenceSourceType === "legacy" ? shot.referenceSourceType : "legacy")
         : undefined;
@@ -598,6 +611,7 @@ export function createProductionManager(options: {
         continuityFrom: typeof shot.continuityFrom === "string" ? shot.continuityFrom : predecessors.get(String(shot.shotId || shot.id)),
         number: index + 1,
         targetDuration,
+        lastFrame,
         basePrompt: prompt,
         title: String(shot.label || shot.title || `镜头 ${index + 1}`),
         input: {
@@ -648,6 +662,7 @@ export function createProductionManager(options: {
       clientRequestId: shot.clientRequestId ||= `production-${createHash("sha256").update(`${project.id}:${state.createdAt}:${shot.id}`).digest("hex")}`,
       taskType: "video", modelId: shot.modelId, projectId: project.id, canvasId: state.canvasId, nodeId: shot.nodeId || shot.id,
       prompt: shot.input.prompt, params: { ratio: shot.input.ratio, duration: shot.input.duration, fps: shot.input.fps, seed: shot.input.seed },
+      freezeReferences: true, lastFrame: shot.lastFrame,
       ...(shot.referenceImageUrl ? { firstFrame: { url: shot.referenceImageUrl, name: shot.referenceImageName } } : {}),
     }).catch(error => {
       // A rejected submission still has a persisted job. Associate it with the shot
@@ -681,6 +696,8 @@ export function createProductionManager(options: {
     }
     if (job.status !== "succeeded" || !job.assets[0]?.url) throw new Error(job.error || `镜头 ${shot.number} 生成失败`);
     shot.url = job.assets[0].url;
+    if (job.inputReferences?.firstFrame) { shot.referenceImageUrl = job.inputReferences.firstFrame.url; shot.referenceImageName = job.inputReferences.firstFrame.name; }
+    if (job.inputReferences?.lastFrame) shot.lastFrame = job.inputReferences.lastFrame;
     shot.file = undefined;
     shot.status = "done";
     shot.error = undefined;
@@ -702,6 +719,13 @@ export function createProductionManager(options: {
         const reference = await options.readReference(project, shot.referenceImageUrl, shot.referenceImageName);
         assertNotStopping(state, runtime.controller.signal);
         shot.input.firstFrame = await client.uploadImage(reference.content, reference.name, runtime.controller.signal);
+        save(project, state);
+      }
+      if (!shot.input.lastFrame && shot.lastFrame) {
+        if (!options.readReference) throw new Error('当前服务无法读取镜头尾帧');
+        const reference = await options.readReference(project, shot.lastFrame.url, shot.lastFrame.name);
+        assertNotStopping(state, runtime.controller.signal);
+        shot.input.lastFrame = await client.uploadImage(reference.content, reference.name, runtime.controller.signal);
         save(project, state);
       }
       assertNotStopping(state, runtime.controller.signal);

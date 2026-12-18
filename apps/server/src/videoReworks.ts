@@ -50,14 +50,15 @@ export function createVideoReworks(options: {
       id: job!.jobId, url: asset.url, promptId: job!.remoteJobId, createdAt: job!.updatedAt || row.createdAt,
       prompt: row.prompt, effectivePrompt: row.prompt, model: row.modelId,
       params: Object.fromEntries(Object.entries(row.params).filter((entry): entry is [string, string | number] => typeof entry[1] === "string" || typeof entry[1] === "number")),
-      ...(row.referenceUrl ? { referenceImageUrl: row.referenceUrl } : {}), source: "single",
+      ...(row.referenceUrl ? { referenceImageUrl: row.referenceUrl } : {}),
+      ...(row.lastFrameUrl ? { lastFrameImageUrl: row.lastFrameUrl } : {}), source: "single",
       reviewRework: { requestId: row.id, frameSetId: row.frameSetId, reviewRevision: row.review.revision, sourceUrl: row.sourceUrl, sourceVersionId: row.sourceVersionId },
     } : undefined;
     return { id: row.id, projectId: row.projectId, frameSetId: row.frameSetId, canvasId: row.canvasId, nodeId: row.nodeId,
       status: state, createdAt: row.createdAt, jobId: job?.jobId, version,
       sourceVersion: { id: row.sourceVersionId!, url: row.sourceUrl, prompt: row.basePrompt, effectivePrompt: row.basePrompt,
         model: row.modelId, params: Object.fromEntries(Object.entries(row.params).filter((entry): entry is [string, string | number] => typeof entry[1] === "string" || typeof entry[1] === "number")),
-        createdAt: row.sourceCreatedAt, referenceImageUrl: row.referenceUrl, source: "single" },
+        createdAt: row.sourceCreatedAt, referenceImageUrl: row.referenceUrl, lastFrameImageUrl: row.lastFrameUrl, source: "single" },
       error: job?.error || row.submissionError || (!job && !submitting.has(row.id) ? "应用在提交前退出，尚未创建生成任务；可重新准备重做" : undefined) };
   }
   function list(projectId: string, canvasId?: string, frameSetId?: string, nodeId?: string) {
@@ -92,13 +93,14 @@ export function createVideoReworks(options: {
     if (!basePrompt || !modelId) throw modelError("REWORK_SNAPSHOT_MISSING", "此历史视频缺少生成提示词或模型记录，无法按原版本重做");
     const selected = store.resolve(modelId === "minimax-h3-local" ? "local-h3-model" : modelId, "video", projectId);
     const referenceUrl = useJobSnapshot ? sourceJob!.inputSnapshot.firstFrame?.url : sourceVersion?.referenceImageUrl;
+    const lastFrameUrl = useJobSnapshot ? sourceJob!.inputSnapshot.lastFrame?.url : sourceVersion?.lastFrameImageUrl;
     const prompt = reviewReworkPrompt(String(basePrompt), review);
     const input = prepareMediaInput(mediaJobInputSchema.parse({ clientRequestId: "preview-only", taskType: "video", modelId: selected.model.id, projectId, canvasId: canvas.id, nodeId: context.nodeId,
       prompt, params: useJobSnapshot ? sourceJob!.effectiveParams || sourceJob!.inputSnapshot.params || {} : sourceVersion?.params || {},
-      ...(referenceUrl ? { firstFrame: { url: referenceUrl } } : {}) }), selected);
+      ...(referenceUrl ? { firstFrame: { url: referenceUrl } } : {}), ...(lastFrameUrl ? { lastFrame: { url: lastFrameUrl } } : {}) }), selected);
     const result = { projectId, frameSetId, canvasId: canvas.id, nodeId: context.nodeId, title: String(data.label || data.title || "当前镜头"),
       sourceUrl: review.sourceUrl, sourceVersionId: sourceVersion?.id || sourceJob?.id || `review-source-${frameSetId}`, sourceCreatedAt: sourceVersion?.createdAt || sourceJob?.createdAt || review.updatedAt || 0, basePrompt: String(basePrompt), modelId: selected.model.id,
-      modelName: `${selected.provider.name} · ${selected.model.displayName}`, prompt, params: input.params, referenceUrl, review };
+      modelName: `${selected.provider.name} · ${selected.model.displayName}`, prompt, params: input.params, referenceUrl, lastFrameUrl, review };
     const fingerprint = createHash("sha256").update(JSON.stringify({ ...result, route: selected.route, providerId: selected.provider.id, baseUrl: selected.baseUrl, modelKey: selected.model.modelKey,
       selectedVersion: data.selectedVideoVersionId, selectedUrl: data.url })).digest("hex");
     return { ...result, fingerprint };
@@ -121,7 +123,7 @@ export function createVideoReworks(options: {
     submitting.add(row.id);
     // Media jobs persist their idempotency key before contacting any provider. Recovery only queries it.
     void media.submit({ clientRequestId: requestId(row.id), taskType: "video", projectId, canvasId: row.canvasId, nodeId: row.nodeId,
-      modelId: row.modelId, prompt: row.prompt, params: row.params, ...(row.referenceUrl ? { firstFrame: { url: row.referenceUrl } } : {}) })
+      modelId: row.modelId, prompt: row.prompt, params: row.params, ...(row.referenceUrl ? { firstFrame: { url: row.referenceUrl } } : {}), ...(row.lastFrameUrl ? { lastFrame: { url: row.lastFrameUrl } } : {}) })
       .catch(error => { row.submissionError = error instanceof Error ? error.message : "提交失败";
         db.query("UPDATE video_reworks SET data=? WHERE id=?").run(JSON.stringify(row), row.id); })
       .finally(() => { submitting.delete(row.id); });

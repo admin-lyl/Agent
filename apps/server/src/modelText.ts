@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { modelError, normalizeBaseUrl, type ResolvedModel } from "./modelStore";
+import { textModelSupportsImages } from '../../../shared/creationAttachments';
+import type { TextImage } from './creationAttachments';
 
 export function redact(message: string, values: string[]) {
   let result = message;
@@ -18,7 +20,9 @@ export async function modelRequest(model: ResolvedModel, path: string, body?: un
   const controller = AbortSignal.timeout(options.timeoutMs || model.provider.timeoutMs);
   const method = (options.method || (body === undefined ? "GET" : "POST")).toUpperCase();
   const safeToRetry = method === "GET" || method === "HEAD";
-  const init: RequestInit = {method,headers:connectionHeaders(model),body:body===undefined?undefined:JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error"};
+  const headers = connectionHeaders(model);
+  if (body instanceof FormData) for (const key of Object.keys(headers)) if (key.toLowerCase() === 'content-type') delete headers[key];
+  const init: RequestInit = {method,headers,body:body===undefined?undefined:body instanceof FormData ? body : JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error"};
   const connectionFailure = (error: unknown) => Object.assign(
     modelError(safeToRetry ? "CONNECTION_FAILED" : "SUBMISSION_UNKNOWN", redact(
       connectionErrorMessage(error) + (safeToRetry ? "" : "；提交结果不确定，请先核对远端任务，避免重复生成"),
@@ -108,17 +112,21 @@ export const generatedAnalysisSchema = z.object({
     visualRules: modelString,
   }).optional(),
 });
-export async function generateStructuredText(model: ResolvedModel, instruction: string, input: unknown) {
+export async function generateStructuredText(model: ResolvedModel, instruction: string, input: unknown, options: { role?: string; images?: TextImage[] } = {}) {
+  const images = options.images || [];
+  if (images.length && !textModelSupportsImages({ ...model.model, routes: [model.route] })) throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换支持识图的模型，或关闭「使用图片参考」');
   const settings=model.route.params;
-  const system="你是专业的视频创作助手。只输出一个完整 JSON 对象，不输出 Markdown、解释或推理。用户明确写出的分镜、时长、画面文字和字幕必须保留。"+instruction;
+  const system=(options.role ?? "你是专业的视频创作助手。")+"只输出一个完整 JSON 对象，不输出 Markdown、解释或推理。用户明确写出的分镜、时长、画面文字和字幕必须保留。"+instruction;
   let text = "";
   if(model.route.adapterType==="anthropic-messages"){
-    const result=await modelRequest(model,"messages",{model:model.model.modelKey,max_tokens:Number(settings.maxTokens)||4096,system,messages:[{role:"user",content:JSON.stringify(input)}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{})});
+    const content = images.length ? [{ type: 'text', text: JSON.stringify(input) }, ...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } }))] : JSON.stringify(input);
+    const result=await modelRequest(model,"messages",{model:model.model.modelKey,max_tokens:Number(settings.maxTokens)||4096,system,messages:[{role:"user",content}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{})});
     text=(result.content||[]).filter((block:any)=>block.type==="text").map((block:any)=>block.text).join("");
   } else if(model.route.adapterType==="openai-chat"){
-    const result=await modelRequest(model,"chat/completions",{model:model.model.modelKey,stream:false,messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(input)}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{}),...(settings.maxTokens?{max_tokens:settings.maxTokens}:{}),...(settings.jsonMode?{response_format:{type:"json_object"}}:{})});
-    const content=result.choices?.[0]?.message?.content;
-    text=typeof content==="string"?content:Array.isArray(content)?content.map((part:any)=>part.text||"").join(""):"";
+    const content = images.length ? [{ type: 'text', text: JSON.stringify(input) }, ...images.map(image => ({ type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.data}` } }))] : JSON.stringify(input);
+    const result=await modelRequest(model,"chat/completions",{model:model.model.modelKey,stream:false,messages:[{role:"system",content:system},{role:"user",content}],...(settings.temperature!==undefined?{temperature:settings.temperature}:{}),...(settings.maxTokens?{max_tokens:settings.maxTokens}:{}),...(settings.jsonMode?{response_format:{type:"json_object"}}:{})});
+    const responseContent=result.choices?.[0]?.message?.content;
+    text=typeof responseContent==="string"?responseContent:Array.isArray(responseContent)?responseContent.map((part:any)=>part.text||"").join(""):"";
   } else throw modelError("ADAPTER_UNSUPPORTED","当前模型不能通过通用文本接口调用");
   try { const data=JSON.parse(text.trim().replace(/^~~~(?:json)?\s*|~~~$/g,"").replace(/^```(?:json)?\s*|```$/g,"")); if(!data||Array.isArray(data)||typeof data!=="object")throw Error();return data as Record<string,any>; }
   catch {throw modelError("STRUCTURED_OUTPUT_INVALID","模型未返回有效 JSON，请重试或手动更换模型",502);}

@@ -151,6 +151,12 @@ export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[
   for (const edge of edges) {
     const source = nodesById.get(edge.source);
     const target = nodesById.get(edge.target);
+    // Earlier attachment projects saved image inputs under the video port name.
+    // Repair the visual handle while retaining the original source and edge ID.
+    if (target?.type === 'imageGeneration' && edge.targetHandle === 'image' && ['image', 'imageGeneration'].includes(source?.type || '')) {
+      normalized.push({ ...edge, targetHandle: 'reference' });
+      continue;
+    }
     if (source?.type === "storyboardShot" && target?.type === "storyboardShot" && edge.targetHandle === "continuity") continue;
     if (source?.type === "videoGeneration" && target?.type === "videoMerge") continue;
     if (source?.type === "storyboardShot" && target?.type === "videoGeneration" && edge.targetHandle === "prompt"

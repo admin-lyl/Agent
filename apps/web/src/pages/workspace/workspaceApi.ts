@@ -1,5 +1,6 @@
 import { backendUnavailableMessage } from "../../lib/apiErrors";
 import type { ImageParams } from "../../../../../shared/imageGeneration";
+import type { OptimizationOptions, OptimizedDescription } from '../../../../../shared/promptOptimization';
 import type { ImageRequestInfo, ImageResultInfo } from "../../../../../shared/imageResults";
 import type { ProjectCover, ProjectMedia } from "../../../../../shared/projectCover";
 
@@ -205,13 +206,15 @@ export function listProjects() {
   return request<Project[]>("/api/projects");
 }
 
-export type ImageCreationInput = { requestId: string; prompt: string; modelId: string; directory: string; params: ImageParams };
+export type ImageCreationInput = { attachmentIds?: string[]; useAttachmentImages?: boolean; requestId: string; prompt: string; modelId: string; directory: string; params: ImageParams };
 export function createImageProject(input: ImageCreationInput) { return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/image-projects", json(input)); }
-export function optimizeImageDescription(input: { prompt: string; textModelId: string; ratio: string; background: string }) {
-  return request<{ prompt: string; modelId: string; modelName: string }>("/api/image-prompt/optimize", json(input));
+export type CanvasCreationInput = { requestId: string; name: string; directory: string };
+export function createCanvasProject(input: CanvasCreationInput) { return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/canvas-projects", { ...json(input), signal: AbortSignal.timeout(30_000) }); }
+export function optimizeImageDescription(input: { attachmentIds?: string[]; useAttachmentImages?: boolean; prompt: string; textModelId: string; ratio: string; background: string; options?: OptimizationOptions }) {
+  return request<OptimizedDescription>("/api/image-prompt/optimize", json(input));
 }
-export function optimizeVideoDescription(input: { prompt: string; textModelId: string }) {
-  return request<{ prompt: string; modelId: string; modelName: string }>("/api/video-prompt/optimize", json(input));
+export function optimizeVideoDescription(input: { attachmentIds?: string[]; useAttachmentImages?: boolean; prompt: string; textModelId: string; options?: OptimizationOptions }) {
+  return request<OptimizedDescription>("/api/video-prompt/optimize", json(input));
 }
 export type ImageBatch = MediaJob & { createdAt: number; prompt: string; params: Record<string, string | number> };
 export function submitImageJob(input: Record<string, unknown>) { return request<ImageBatch>('/api/model/image-jobs', json(input)); }
@@ -219,7 +222,7 @@ export function readImageHistory(projectId: string, canvasId: string, nodeId: st
   return request<ImageBatch[]>(`/api/model/image-history?${new URLSearchParams({ projectId, canvasId, nodeId })}`);
 }
 
-export function createProject(name: string, initial?: { originalPrompt: string; storyboard: unknown; autoGenerate?: boolean; directory?: string }) {
+export function createProject(name: string, initial?: { attachmentIds?: string[]; originalPrompt: string; storyboard: unknown; autoGenerate?: boolean; directory?: string }) {
   return request<ProjectDetail & { firstCanvas: ProjectCanvas }>("/api/projects", json({ name, ...initial }));
 }
 

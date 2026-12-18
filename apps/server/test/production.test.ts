@@ -9,6 +9,35 @@ const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;
 let comfyServer: ReturnType<typeof Bun.serve> | undefined;
 
+test('production resolves current ordered canvas images and text, and retry retains those inputs', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'h3-production-inputs-')); temporaryDirectories.push(directory);
+  const project = { id: 'project', name: 'References', directory }, canvas = { id: 'canvas', file: join(directory, 'canvas.json') };
+  const doc = { nodes: [
+    { id: 'first', type: 'image', data: { label: 'first', url: '/first.png' } },
+    { id: 'last', type: 'image', data: { label: 'last', url: '/last.png' } },
+    { id: 'text', type: 'text', data: { label: 'motion', text: 'slow pan' } },
+    { id: 'video', type: 'videoGeneration', data: { shotId: 'shot', videoPrompt: 'person', referenceMode: 'live', referenceOrder: ['["last","image"]', '["first","image"]'], params: { duration: 5 } } },
+  ], edges: [
+    { source: 'first', sourceHandle: 'image', target: 'video', targetHandle: 'image' },
+    { source: 'last', sourceHandle: 'image', target: 'video', targetHandle: 'image' },
+    { source: 'text', sourceHandle: 'text', target: 'video', targetHandle: 'prompt' },
+  ] };
+  writeFileSync(canvas.file, JSON.stringify(doc));
+  const requests: any[] = [], jobs = new Map<string, any>();
+  const media = { submit: async (input: any) => { requests.push(input); const job = { jobId: `job-${requests.length}`, status: 'failed', error: 'fixture stop', assets: [] }; jobs.set(job.jobId, job); return job; }, get: (id: string) => jobs.get(id), refresh: async (id: string) => jobs.get(id) };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {}, media: media as never, resolveModel: () => ({ id: 'cloud', duration: 5 }) });
+  manager.start(project, canvas);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests[0]).toMatchObject({ firstFrame: { url: '/last.png' }, lastFrame: { url: '/first.png' }, freezeReferences: true });
+  expect(requests[0].prompt).toContain('slow pan');
+  doc.nodes[0]!.data.url = '/changed.png'; writeFileSync(canvas.file, JSON.stringify(doc));
+  manager.retry(project);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].lastFrame).toEqual(requests[0].lastFrame);
+  expect(requests[1].clientRequestId).not.toBe(requests[0].clientRequestId);
+});
+
 test("retrying a confirmed failed media job creates a new request instead of reusing the failed job", async () => {
   const directory = mkdtempSync(join(tmpdir(), "h3-production-retry-"));
   temporaryDirectories.push(directory);

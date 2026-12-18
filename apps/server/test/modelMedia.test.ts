@@ -16,6 +16,9 @@ let store: ReturnType<typeof createModelStore>;
 let submitted = 0;
 let videoPolled = 0;
 let lastVideoBody: Record<string, unknown> | undefined;
+let lastWorkflow: Record<string, any> | undefined;
+let editImages: Uint8Array[] = [];
+let editMask: Buffer | undefined;
 let videoStatusResult: Record<string, unknown> | undefined;
 let videoStatusHttp = 200;
 const firstFramePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6X8AAAAASUVORK5CYII=", "base64");
@@ -24,6 +27,7 @@ beforeEach(() => {
   submitted = 0;
   videoPolled = 0;
   lastVideoBody = undefined;
+  lastWorkflow = undefined; editImages = []; editMask = undefined;
   videoStatusResult = undefined;
   videoStatusHttp = 200;
   directory = mkdtempSync(join(tmpdir(), "h3-model-media-"));
@@ -31,7 +35,22 @@ beforeEach(() => {
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE projects (id TEXT PRIMARY KEY,name TEXT,directory TEXT,createdAt INTEGER,updatedAt INTEGER); CREATE TABLE canvases (id TEXT PRIMARY KEY,projectId TEXT,name TEXT,file TEXT,createdAt INTEGER,updatedAt INTEGER);");
   remote = Bun.serve({ port: 0, async fetch(request) {
     const url = new URL(request.url);
-    if (request.method === "POST" && url.pathname === "/prompt") { submitted++; return Response.json({ prompt_id: "remote-image-1" }); }
+    if (url.pathname === '/system_stats') return Response.json({ system: { ram_total: 34_359_738_368 } });
+    if (url.pathname === '/object_info') return Response.json({
+      ...Object.fromEntries(['MiniMaxH3MemoryEfficientSolAttentionPatch', 'MiniMaxH3FusedModulation', 'MiniMaxH3ChunkFeedForward', 'EasyCache', 'RandomNoise', 'BasicGuider', 'KSamplerSelect', 'BasicScheduler', 'SamplerCustomAdvanced', 'VAEDecode', 'VAEDecodeAudio', 'CreateVideo', 'SaveVideo', 'LoadImage'].map(name => [name, {}])),
+      UNETLoader: { input: { required: { unet_name: [['minimax_h3_fl2va_dit_16g.safetensors']] } } },
+      CLIPLoader: { input: { required: { clip_name: [['qwen3vl_text_encoder.safetensors']] } } },
+      VAELoader: { input: { required: { vae_name: [['minimax_h3_video_vae_fp16.safetensors', 'minimax_h3_audio_vae_fp32.safetensors']] } } },
+      MiniMaxH3ImageToVideo: { input: { optional: { first_frame: ['IMAGE', {}], last_frame: ['IMAGE', {}] } } },
+    });
+    if (request.method === "POST" && url.pathname === "/prompt") { submitted++; lastWorkflow = (await request.json() as any).prompt; return Response.json({ prompt_id: "remote-image-1" }); }
+    if (url.pathname === '/upload/image') { const form = await request.formData(); return Response.json({ name: (form.get('image') as File).name }); }
+    if (url.pathname === '/images/edits') {
+      submitted++; const form = await request.formData();
+      editImages = await Promise.all(form.getAll('image[]').map(async file => new Uint8Array(await (file as File).arrayBuffer())));
+      editMask = form.get('mask') ? Buffer.from(await (form.get('mask') as File).arrayBuffer()) : undefined;
+      return Response.json({ data: [{ b64_json: firstFramePng.toString('base64') }] });
+    }
     if (request.method === "POST" && url.pathname === "/video/submit") {
       submitted++; lastVideoBody = await request.json() as Record<string, unknown>;
       if (lastVideoBody.prompt === "reject reference") return Response.json({ message: JSON.stringify(lastVideoBody) }, { status: 400 });
@@ -63,6 +82,78 @@ afterEach(() => {
 });
 
 describe("unified media jobs", () => {
+  test('local H3 uploads two ordered input files and connects both to its video workflow', async () => {
+    store.addModel('test-image-provider', { displayName: 'H3', modelKey: 'minimax-h3-local', enabled: true, routes: [{ taskType: 'video', adapterType: 'comfyui-h3-video', params: {}, enabled: true }] }, 'local-frames');
+    const document = { nodes: [{ id: 'a', type: 'image', data: { url: '/a.png' } }, { id: 'b', type: 'image', data: { url: '/b.png' } }, { id: 'v', type: 'videoGeneration', data: { referenceMode: 'live' } }], edges: ['a', 'b'].map(source => ({ source, sourceHandle: 'image', target: 'v', targetHandle: 'image' })) };
+    const copied = new Map<string, Buffer>();
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readCanvas: () => document,
+      readReference: async (_project, reference) => ({ name: 'image.png', content: copied.get(reference.url) || (reference.url === '/b.png' ? Buffer.concat([firstFramePng, Buffer.from('last')]) : firstFramePng) }),
+      writeAsset: async (_project, _canvas, _node, _name, content) => { const path = `input-${copied.size}.png`; copied.set('/api/projects/project/assets?path=' + path, Buffer.from(content)); return path; } });
+    const job = await media.submit({ clientRequestId: 'local-two-frame-inputs', taskType: 'video', modelId: 'local-frames', projectId: 'project', canvasId: 'canvas', nodeId: 'v', prompt: 'transition', params: {}, useCanvasInputs: true });
+    expect(job.status).toBe('queued'); expect(copied.size).toBe(2);
+    expect(lastWorkflow!['9'].inputs).toMatchObject({ first_frame: ['19', 0], last_frame: ['20', 0] });
+    expect(lastWorkflow!['19'].inputs.image).not.toBe(lastWorkflow!['20'].inputs.image);
+    expect(job.inputReferences.firstFrame.url).not.toBe(job.inputReferences.lastFrame.url);
+  });
+  test('keeps a frozen mask with its original image and rejects stale mask inputs before generation', async () => {
+    store.addModel('test-image-provider', { displayName: 'GPT', modelKey: 'gpt-image-1', enabled: true, routes: [{ taskType: 'image', adapterType: 'openai-images', params: {}, enabled: true }] }, 'gpt-mask');
+    const document: any = { nodes: [{ id: 'image', type: 'image', data: { url: '/original.png' } }, { id: 'edit', type: 'imageGeneration', data: { referenceMode: 'live', imageEdit: { sourceUrl: '/original.png', maskUrl: '/mask.png', mode: 'inpaint' } } }], edges: [{ source: 'image', target: 'edit', targetHandle: 'reference', sourceHandle: 'image' }] };
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readCanvas: () => document, readReference: async () => ({ content: firstFramePng, name: 'image.png' }), writeAsset: (project, canvas, node, name, content) => writeProjectAsset(project.directory, canvas, node, name, content) });
+    const input = { clientRequestId: 'masked-canvas-edit', taskType: 'image', modelId: 'gpt-mask', projectId: 'project', canvasId: 'canvas', nodeId: 'edit', prompt: 'red flower', params: {}, useCanvasInputs: true };
+    const job = await media.submit(input); expect(job.status).toBe('succeeded'); expect(editMask).toEqual(firstFramePng);
+    expect(store.findJob(job.jobId)?.inputSnapshot.mask.url).toContain('/api/projects/project/assets?path=');
+    document.nodes[0].data.url = '/replacement.png';
+    await expect(media.submit({ ...input, clientRequestId: 'changed-masked-input' })).rejects.toThrow('原图已变化');
+    expect(submitted).toBe(1);
+    await expect(media.submit({ ...input, clientRequestId: 'unsupported-mask-adapter', useCanvasInputs: false, modelId: 'test-image-model', images: [{ url: '/original.png' }], mask: { url: '/mask.png' } })).rejects.toThrow('GPT');
+  });
+  test('resolves live canvas references, freezes input files and deduplicates after the graph changes', async () => {
+    const document = { nodes: [{ id: 'image', type: 'image', data: { url: '', label: '人物' } }, { id: 'video', type: 'videoGeneration', data: { referenceMode: 'live' } }],
+      edges: [{ source: 'image', sourceHandle: 'image', target: 'video', targetHandle: 'image' }] };
+    const copies = new Map<string, Buffer>();
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readCanvas: () => document,
+      readReference: async (_project, reference) => ({ name: 'image.png', content: copies.get(reference.url) || firstFramePng }),
+      writeAsset: async (_project, _canvas, _node, _name, content) => { const path = `assets/input-${copies.size}.png`; copies.set(`/api/projects/project/assets?path=${encodeURIComponent(path)}`, Buffer.from(content)); return path; } });
+    const input = { clientRequestId: 'live-canvas-video-001', taskType: 'video', modelId: 'test-video-model', projectId: 'project', canvasId: 'canvas', nodeId: 'video', prompt: '人物转身', params: {}, useCanvasInputs: true };
+    await expect(media.submit(input)).rejects.toThrow('暂无内容'); expect(submitted).toBe(0);
+    document.nodes[0]!.data.url = '/uploaded.png';
+    const job = await media.submit(input);
+    expect(lastVideoBody?.images).toEqual([{ role: 'first_frame', url: `data:image/png;base64,${firstFramePng.toString('base64')}` }]);
+    const saved = store.findJob(job.jobId)! as any;
+    expect(saved.inputSnapshot.firstFrame.url).toContain('/api/projects/project/assets?path=');
+    expect(saved.inputSnapshot.useCanvasInputs).toBe(false);
+    document.nodes[0]!.data.url = '/replacement.png';
+    expect((await media.submit(input)).jobId).toBe(job.jobId); expect(submitted).toBe(1);
+    expect(copies.size).toBe(1);
+  });
+
+  test('submits ordered first and last frames and rejects unsupported references before submission', async () => {
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readReference: async () => ({ name: 'image.png', content: firstFramePng }), writeAsset: async () => 'unused' });
+    const input = { clientRequestId: 'ordered-frame-inputs', taskType: 'video', modelId: 'test-video-model', projectId: 'project', canvasId: 'canvas', nodeId: 'video', prompt: '移动', params: {}, firstFrame: { url: '/a.png' }, lastFrame: { url: '/b.png' } };
+    await media.submit(input);
+    expect((lastVideoBody?.images as any[]).map(image => image.role)).toEqual(['first_frame', 'last_frame']);
+    await expect(media.submit({ ...input, clientRequestId: 'unsupported-image-ref', taskType: 'image', modelId: 'test-cloud-image-model', firstFrame: undefined, lastFrame: undefined, images: [{ url: '/a.png' }] })).rejects.toThrow('仅支持文字');
+    expect(submitted).toBe(1);
+  });
+
+  test('transports every GPT image edit reference as multipart image bytes', async () => {
+    store.addModel('test-image-provider', { displayName: 'GPT', modelKey: 'gpt-image-1', enabled: true, routes: [{ taskType: 'image', adapterType: 'openai-images', params: {}, enabled: true }] }, 'gpt-edit');
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readReference: async () => ({ name: 'reference.png', content: firstFramePng }), writeAsset: (project, canvas, node, name, content) => writeProjectAsset(project.directory, canvas, node, name, content) });
+    const job = await media.submit({ clientRequestId: 'gpt-multi-image-edit', taskType: 'image', modelId: 'gpt-edit', projectId: 'project', canvasId: 'canvas', nodeId: 'edit', prompt: '将人物放入场景', params: {}, images: [{ url: '/a.png' }, { url: '/b.png' }] });
+    expect(job.status).toBe('succeeded'); expect(editImages).toHaveLength(2);
+    expect(Buffer.from(editImages[0]!)).toEqual(firstFramePng);
+    expect(job.imageRequest.endpoint).toBe('images/edits');
+  });
+
+  test('feeds a checkpoint reference into VAE encoding and image-to-image sampling', async () => {
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readReference: async () => ({ name: 'reference.png', content: firstFramePng }), writeAsset: async () => 'unused' });
+    await media.submit({ clientRequestId: 'checkpoint-reference', taskType: 'image', modelId: 'test-image-model', projectId: 'project', canvasId: 'canvas', nodeId: 'image', prompt: '保留人物，改变光线', params: { count: 2 }, images: [{ url: '/a.png' }] });
+    expect(lastWorkflow?.['8'].class_type).toBe('LoadImage');
+    expect(lastWorkflow?.['10'].inputs.pixels).toEqual(['9', 0]);
+    expect(lastWorkflow?.['5'].inputs.latent_image).toEqual(['11', 0]);
+    expect(lastWorkflow?.['5'].inputs.denoise).toBe(0.65);
+    expect(lastWorkflow?.['11'].inputs.amount).toBe(2);
+  });
   test("records a cloud failure with bounded redacted diagnostics and never resubmits it while polling", async () => {
     store.saveProvider({ ...store.provider("test-image-provider"), models: undefined, credentialAction: "replace", credential: "private-provider-key", headers: { "x-secret": "private-header-value" } }, "test-image-provider");
     videoStatusResult = { status: "Failed", code: 50001, reason: "Request failed: Unknown error. private-provider-key private-header-value Bearer other-token data:image/png;base64,AAAA", debug: { token: "must-not-be-stored" } };

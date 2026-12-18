@@ -31,6 +31,7 @@ export type VideoVersion = {
   model: string;
   params: Record<string, string | number>;
   referenceImageUrl?: string;
+  lastFrameImageUrl?: string;
   source: "single" | "production";
 };
 
@@ -40,13 +41,21 @@ export type PendingVideoVersion = {
   model: string;
   params: Record<string, string | number>;
   referenceImageUrl?: string;
+  lastFrameImageUrl?: string;
 };
 
 export type H3NodeData = {
+  attachmentId?: string;
+  attachmentUrl?: string;
+  imageEdit?: { sourceUrl: string; maskUrl: string; mode: 'inpaint' | 'expand' };
+  referenceMode?: 'live' | 'fixed';
+  referenceOrder?: string[];
+  selectedImageAssetId?: string;
   taskControlRunning?: boolean;
   reviewReworkRunning?: boolean;
   imageBatches?: import('../workspace/workspaceApi').ImageBatch[];
   imagePendingInput?: Record<string, unknown>;
+  videoPendingInput?: Record<string, unknown>;
   sourceImageAssetId?: string;
   sourceImageJobId?: string;
   label: string;
@@ -116,6 +125,7 @@ export type H3NodeData = {
   progress?: number;
   productionManaged?: boolean;
   referenceImageUrl?: string;
+  lastFrameImageUrl?: string;
   referenceImageName?: string;
   /** 不可变首帧快照的来源；快照本身仍由 referenceImageUrl 提交给模型。 */
   referenceSourceType?: "imageNode" | "tailFrame" | "legacy";
@@ -226,6 +236,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
     outputs: [{ id: "image", label: "图片", dataType: "image" }],
     defaults: () => ({
       label: "图片生成",
+      referenceMode: 'live',
       status: "idle",
       prompt: "",
       params: { ratio: "1:1", resolution: "standard", count: 1, background: "auto" },
@@ -236,16 +247,17 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
   },
   videoGeneration: {
     label: "视频生成",
-    description: "用文本提示词和可选首帧生成视频",
+    description: "用文本提示词和可选首尾帧生成视频",
     category: "生成",
     icon: markRaw(IconMovie),
     inputs: [
       { id: "prompt", label: "提示词", dataType: "text" },
-      { id: "image", label: "首帧图", dataType: "image" },
+      { id: "image", label: "首尾帧", dataType: "image" },
     ],
     outputs: [{ id: "video", label: "视频", dataType: "video" }],
     defaults: () => ({
       label: "视频生成",
+      referenceMode: 'live',
       status: "idle",
       prompt: "",
       params: { ratio: "16:9", duration: 5, fps: 24 },

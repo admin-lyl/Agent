@@ -2,6 +2,8 @@ import type { InjectionKey } from "vue";
 import type { ImageBatch } from '../workspace/workspaceApi';
 
 export type CanvasNodeActions = {
+  editImage: (id: string) => void;
+  branchInputs: (ids: string[], type: 'imageGeneration' | 'videoGeneration') => void;
   flushSave: () => Promise<boolean>;
   adoptImage: (sourceId: string, batch: ImageBatch, asset: ImageBatch['assets'][number], video?: boolean) => void;
   duplicateNode: (id: string) => void;

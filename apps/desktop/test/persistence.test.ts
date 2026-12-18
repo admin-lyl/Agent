@@ -59,12 +59,15 @@ test("drafts and recent directories survive a desktop restart on a different por
   const draftKey = "h3-creation-draft-v1";
   const directoriesKey = "h3-recent-save-directories-v1";
   const layoutKey = "h3-home-layout-v1";
+  const entryKey = "h3-studio-entry-v1";
+  const entry = { version: 1, mode: "canvas", creation: { requestId: crypto.randomUUID(), name: "待打开画布", directory: path } };
   const collapsedLayout = { version: 1, sidebarCollapsed: true };
   const draft = { version: 1, draftId: "restart-test", prompt: "重启后继续创作", textMode: "rules", textModelId: "", saveDirectory: join(path, "workspace") };
   const recent = [join(path, "workspace"), join(path, "another-workspace")];
   await first.api("/api/ui-state/" + draftKey, "PUT", { value: draft });
   await first.api("/api/ui-state/" + directoriesKey, "PUT", { value: recent });
   await first.api("/api/ui-state/" + layoutKey, "PUT", { value: collapsedLayout });
+  await first.api("/api/ui-state/" + entryKey, "PUT", { value: entry });
   expect((await fetch(first.runtime.url + "/api/ui-state")).status).toBe(403);
   expect((await first.request("/api/ui-state/defaultModel.text", "PUT", { value: "overwritten" })).status).toBe(400);
   expect((await first.request("/api/ui-state/" + directoriesKey, "PUT", { value: [123] })).status).toBe(400);
@@ -78,12 +81,13 @@ test("drafts and recent directories survive a desktop restart on a different por
   try {
     const second = await boot(path);
     expect(second.runtime.port).not.toBe(previousPort);
-    expect(await second.api("/api/ui-state")).toEqual({ [draftKey]: draft, [directoriesKey]: recent, [layoutKey]: collapsedLayout });
+    expect(await second.api("/api/ui-state")).toEqual({ [draftKey]: draft, [directoriesKey]: recent, [layoutKey]: collapsedLayout, [entryKey]: entry });
     await second.api("/api/ui-state/" + draftKey, "PUT", { value: null });
     await second.api("/api/ui-state/" + layoutKey, "PUT", { value: { version: 1, sidebarCollapsed: false } });
+    await second.api("/api/ui-state/" + entryKey, "PUT", { value: { ...entry, creation: null } });
     await second.runtime.close();
     const third = await boot(path);
-    expect(await third.api("/api/ui-state")).toEqual({ [draftKey]: null, [directoriesKey]: recent, [layoutKey]: { version: 1, sidebarCollapsed: false } });
+    expect(await third.api("/api/ui-state")).toEqual({ [draftKey]: null, [directoriesKey]: recent, [layoutKey]: { version: 1, sidebarCollapsed: false }, [entryKey]: { ...entry, creation: null } });
   } finally { await new Promise<void>(resolve => blocker.close(() => resolve())); }
 });
 

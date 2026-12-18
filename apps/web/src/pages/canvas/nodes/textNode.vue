@@ -4,7 +4,7 @@
     :data="data"
     :selected="selected"
     node-type="text"
-    :detail="`${text.length} 字`">
+    :detail="`${data.attachmentId ? '创作附件 · ' : ''}${text.length} 字`">
     <textarea
       v-model="text"
       class="nodeTextArea nodrag nowheel"
@@ -13,15 +13,21 @@
       @pointerdown.stop
       @dblclick.stop
       @wheel.stop />
+    <div class="textActions nodrag nopan" @pointerdown.stop>
+      <el-button text size="small" :disabled="!text.trim()" title="创建图片生成节点，自动引用这份文本" @click.stop="actions?.branchInputs([id], 'imageGeneration')">生成图片</el-button>
+      <el-button text size="small" :disabled="!text.trim()" title="创建视频生成节点，自动引用这份文本" @click.stop="actions?.branchInputs([id], 'videoGeneration')">生成视频</el-button>
+    </div>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, inject } from "vue";
+import { canvasNodeActionsKey } from '../canvasContext';
 import type { H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const actions = inject(canvasNodeActionsKey);
 const text = computed({
   get: () => props.data.text ?? "",
   set: (value: string) => { props.data.text = value; },
@@ -29,6 +35,8 @@ const text = computed({
 </script>
 
 <style scoped>
+.textActions { display: flex; justify-content: flex-end; gap: 4px; }
+.textActions .el-button { margin: 0; }
 .nodeTextArea {
   box-sizing: border-box;
   width: 100%;

@@ -101,6 +101,7 @@
           @ungroup="ungroupSelection"
           @delete="deleteSelection"
           @arrange="(mode) => arrangeSelection(flow, mode)" />
+        <selectionHandle @release="connectSelection" />
         <addNodeMenu
           :visible="addMenu.visible"
           :x="addMenu.x"
@@ -160,6 +161,7 @@
         @pick-cancel="finishAssetPick(undefined)" />
 
       <input ref="uploadInput" class="hiddenInput" type="file" multiple accept="image/*,video/*" @change="onUploadChange" />
+      <imageTools v-if="editingImage" :source-id="editingImage.id" :source-url="editingImage.url" @close="editingImage = undefined" @apply="applyImageEdit" />
     </div>
   </div>
 </template>
@@ -195,6 +197,8 @@ import canvasControls from "./components/canvasControls.vue";
 import generationTaskButton from "../../components/generationTaskButton.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
+import selectionHandle from './components/selectionHandle.vue';
+import imageTools, { type ImageEditResult } from './components/imageTools.vue';
 import addNodeMenu from "./components/addNodeMenu.vue";
 import canvasContextMenu, { type ContextMenuItem } from "./components/contextMenu.vue";
 import nodeSearch from "./components/nodeSearch.vue";
@@ -219,15 +223,17 @@ import {
   type MenuSpec,
   type NodeType,
 } from "./nodeSpecs";
-import { createNode, documentSnapshot, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
+import { createNode, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
 import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
-import { loadCanvas, renameCanvas, saveCanvas, snapshotImageReference, uploadMedia } from "./canvasApi";
-import { lockFrameReference, migrateLegacyFrameReference, type FrameReferenceSource } from "./frameReferences";
+import { createHistoryDocument } from './historyDocument';
+import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
+import { migrateLegacyFrameReference } from "./frameReferences";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
 import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
 import { syncControlledVideos } from '../../../../../shared/generationTaskControls';
+import { reusableInputKind } from '../../../../../shared/canvasInputs';
 import { syncVideoReworks } from "./videoReworkSync";
 import { openModelSetup } from "../../lib/modelSetup";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
@@ -269,12 +275,14 @@ const documentMeta = ref<Record<string, unknown>>({});
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
+const editingImage = ref<{ id: string; url: string }>();
 let persistedName = props.canvasName;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let commitTimer: ReturnType<typeof setTimeout> | undefined;
 let clipboard: { nodes: StoredNode[]; edges: StoredEdge[] } | undefined;
 
 const addMenu = reactive({
+  sources: [] as string[],
   visible: false,
   x: 0,
   y: 0,
@@ -412,7 +420,6 @@ function currentDocument() {
     edges: edges.value.map(toStoredEdge),
   };
 }
-const snapshot = () => documentSnapshot(currentDocument());
 const persistedSnapshot = () => JSON.stringify({
   toonflowCanvas: true,
   version: 2,
@@ -441,21 +448,27 @@ const saveQueue = createSaveQueue({
   onError(error) { ElMessage.error(error instanceof Error ? error.message : "保存失败"); },
 });
 
-const history = useCanvasHistory(snapshot, async (value) => {
-  const parsed = JSON.parse(value) as { nodes: StoredNode[]; edges: StoredEdge[] };
+const historyDocument = createHistoryDocument();
+const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument()), async (value) => {
+  const parsed = historyDocument.restore(value, currentDocument());
   nodes.value = parsed.nodes.map(normalizeCanvasNode);
   edges.value = parsed.edges as CanvasEdge[];
   await nextTick();
 });
 
 provide(canvasNodeActionsKey, {
+  editImage(id) {
+    const source = flow.findNode(id);
+    if (source?.data.url) editingImage.value = { id, url: source.data.url };
+  },
+  branchInputs,
   flushSave,
   adoptImage(sourceId, batch, asset, video = false) {
     const source = nodes.value.find(n => n.id === sourceId);
     if (!source) return;
     let image = nodes.value.find(n => n.type === 'image' && n.data.sourceImageAssetId === asset.assetId);
     if (!image) {
-      const offset = nodes.value.filter(n => n.data.sourceImageJobId === batch.jobId).length;
+      const offset = nodes.value.filter(n => n.type === 'image' && n.data.sourceImageJobId && n.position.x === source.position.x + 490).length;
       image = createNode('image', { x: source.position.x + 490, y: source.position.y + offset * 280 });
       image.data = { ...image.data, label: `已采用图片 ${offset + 1}`, mediaName: `生成图片 ${offset + 1}`, status: 'done', url: asset.url,
         sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourcePrompt: batch.prompt, modelId: batch.modelId,
@@ -467,9 +480,8 @@ provide(canvasNodeActionsKey, {
       node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
       nodes.value.push(node);
       edges.value.push({ id: crypto.randomUUID(), source: image.id, target: node.id, sourceHandle: 'image', targetHandle: 'image' });
-      // Generated project assets have immutable, unique paths. Lock the existing
-      // asset immediately so navigation cannot race an asynchronous snapshot copy.
-      lockFrameReference(node.data, asset.url, { type: 'imageNode', nodeId: image.id, url: asset.url, name: image.data.mediaName || '生成图片' });
+      // Follow the adopted image; submission saves its immutable input snapshot.
+      node.data.referenceMode = 'live';
       ElMessage.success('已添加视频节点，设置提示词和视频模型后即可生成');
     } else ElMessage.success('图片已采用，可在画布中继续创作');
     for (const node of nodes.value) node.selected = node.id === image.id;
@@ -481,6 +493,51 @@ provide(canvasNodeActionsKey, {
   pickAssetForNode: (id: string) => void pickAssetForNode(id),
   saveNodeToAssets: (id: string) => void saveNodesToAssets([id]),
 });
+
+function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration') {
+  const sources = [...new Set(ids)].map(id => flow.findNode(id));
+  if (!sources.length) return;
+  if (sources.some(source => !reusableInputKind(source))) {
+    ElMessage.warning('请选择已有内容的图片或文本素材后再生成');
+    return;
+  }
+  const ready = sources.filter(source => !!source);
+  history.commit();
+  const node = createNode(type, {
+    x: Math.max(...ready.map(source => source.computedPosition.x + (source.dimensions.width || 320))) + 80,
+    y: Math.min(...ready.map(source => source.computedPosition.y)),
+  });
+  node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
+  // Stack branches instead of hiding a prior branch under a new node.
+  for (const other of [...flow.getNodes.value].sort((a, b) => a.computedPosition.y - b.computedPosition.y)) {
+    if (Math.abs(other.computedPosition.x - node.position.x) < 300 && Math.abs(other.computedPosition.y - node.position.y) < 320) node.position.y = other.computedPosition.y + (other.dimensions.height || 300) + 80;
+  }
+  deselectAll(); node.selected = true; flow.addNodes(node);
+  for (const source of ready) {
+    const kind = reusableInputKind(source)!;
+    onConnect({ source: source.id, sourceHandle: kind, target: node.id, targetHandle: kind === 'text' ? 'prompt' : type === 'imageGeneration' ? 'reference' : 'image' });
+  }
+  void nextTick().then(() => flow.fitView({ nodes: [node.id], padding: 0.5, maxZoom: 1, duration: 250 }));
+  return node;
+}
+
+function applyImageEdit(result: ImageEditResult) {
+  const source = flow.findNode(result.sourceId);
+  if (!source || source.data.url !== result.sourceUrl) { ElMessage.warning('原图片已变化，请重新打开图片编辑'); editingImage.value = undefined; return; }
+  history.commit();
+  let sourceId = result.sourceId;
+  if (result.url) {
+    const image = createNode('image', { x: source.computedPosition.x, y: source.computedPosition.y + (source.dimensions.height || 280) + 100 });
+    Object.assign(image.data, { label: `${source.data.label} · ${result.label}`, url: result.url, mediaName: `${result.label}.png`, status: 'done' });
+    deselectAll(); image.selected = true; flow.addNodes(image); sourceId = image.id;
+  }
+  if (result.prompt) {
+    const node = branchInputs([sourceId], 'imageGeneration');
+    if (node) Object.assign(node.data, { label: `${source.data.label} · ${result.label}`, prompt: result.prompt, modelId: result.modelId, params: result.params,
+      ...(result.maskUrl ? { imageEdit: { sourceUrl: result.url || result.sourceUrl, maskUrl: result.maskUrl, mode: result.mode } } : {}) });
+  } else void nextTick().then(() => flow.fitView({ nodes: [sourceId], padding: 0.5, maxZoom: 1, duration: 200 }));
+  editingImage.value = undefined;
+}
 
 async function refreshProduction() {
   if (!loaded.value || productionRefreshing) return;
@@ -866,11 +923,13 @@ function openAddMenu(
   addMenu.items = items;
   addMenu.position = position;
   addMenu.handle = handle;
+  addMenu.sources = [];
 }
 
 function closeAddMenu() {
   addMenu.visible = false;
   addMenu.handle = undefined;
+  addMenu.sources = [];
 }
 
 function closeContextMenu() {
@@ -988,30 +1047,6 @@ function onContextSelect(key: string) {
 }
 
 // ---------- 节点创建与连线 ----------
-function imageSource(nodeId: string): FrameReferenceSource | undefined {
-  const source = flow.findNode(nodeId);
-  const url = typeof source?.data?.url === "string" ? source.data.url.trim() : "";
-  if (!source || !["image", "imageGeneration"].includes(source.type || "") || !url) return undefined;
-  return { type: "imageNode", nodeId: source.id, url, name: String(source.data.mediaName || source.data.label || "参考图片") };
-}
-
-async function lockNewImageReference(targetId: string, source: FrameReferenceSource) {
-  const target = flow.findNode(targetId);
-  if (!target || target.type !== "videoGeneration" || target.data.referenceImageUrl) return;
-  target.data.referenceLockPending = true;
-  try {
-    const snapshotUrl = await snapshotImageReference(props.projectId, props.canvasId, target.id, source);
-    const edgeStillMatches = edges.value.some((edge) => edge.source === source.nodeId && edge.target === target.id && edge.targetHandle === "image");
-    if (!edgeStillMatches || target.data.referenceImageUrl) return;
-    lockFrameReference(target.data, snapshotUrl, source);
-    ElMessage.success("已锁定首帧快照；上游图片变化时不会自动替换。");
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "锁定首帧参考失败");
-  } finally {
-    target.data.referenceLockPending = false;
-  }
-}
-
 function onConnect(connection: Connection) {
   if (!connection.source || !connection.target || connection.source === connection.target) return;
   const exists = edges.value.some((edge) =>
@@ -1019,18 +1054,12 @@ function onConnect(connection: Connection) {
     && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
   if (exists) return;
   const target = flow.findNode(connection.target);
-  const remaining = edges.value.filter((edge) =>
-    isStoryboardAssociationEdge(edge) || edge.target !== connection.target || edge.targetHandle !== connection.targetHandle);
-  if (target?.type === "videoGeneration" && connection.targetHandle === "image") {
-    const source = imageSource(connection.source);
-    if (source && target.data.referenceImageUrl) {
-      ElMessage.warning("已连接新的图片来源；现有锁定首帧保持不变，请在节点面板中确认后再更新。");
-    }
-    edges.value = [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge];
-    if (source && !target.data.referenceImageUrl) void lockNewImageReference(target.id, source);
-    return;
-  }
-  edges.value = normalizeStoryboardEdges(nodes.value, [...remaining, { ...connection, id: crypto.randomUUID(), type: "simplebezier" } as CanvasEdge]);
+  const source = flow.findNode(connection.source);
+  const sourcePort = specOf(source?.type)?.outputs.find(port => port.id === connection.sourceHandle);
+  const targetPort = specOf(target?.type)?.inputs.find(port => port.id === connection.targetHandle);
+  if (!sourcePort || !targetPort || sourcePort.dataType !== targetPort.dataType) return;
+  if (target && targetPort.dataType === 'image') target.data.referenceMode = 'live';
+  edges.value = normalizeStoryboardEdges(nodes.value, [...edges.value, { ...connection, id: crypto.randomUUID(), type: 'simplebezier' } as CanvasEdge]);
 }
 
 function onConnectEnd(event?: MouseEvent | TouchEvent) {
@@ -1059,6 +1088,7 @@ function onConnectEnd(event?: MouseEvent | TouchEvent) {
 
 async function createFromMenu(type: NodeType) {
   const { position, handle } = addMenu;
+  const sources = [...addMenu.sources];
   closeAddMenu();
   const node = createNode(type, position);
   if (type === "videoGeneration" || type === "imageGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
@@ -1068,6 +1098,24 @@ async function createFromMenu(type: NodeType) {
   flow.addNodes(node);
   await nextTick();
   if (handle) connectNewNode(node.id, type, handle);
+  if (sources.length) connectSelection(sources, 0, 0, node.id);
+}
+
+function connectSelection(sourceIds: string[], x: number, y: number, targetId?: string) {
+  const sources = sourceIds.map(id => flow.findNode(id)).filter(node => !!node && !!specOf(node.type)?.outputs.length);
+  if (!sources.length) return;
+  const compatible = (type: string | undefined) => sources.every(source => specOf(source!.type)!.outputs.some(output => specOf(type)?.inputs.some(input => input.dataType === output.dataType)));
+  if (!targetId) {
+    openAddMenu(x, y, menuSpecs.filter(spec => compatible(spec.type)));
+    addMenu.sources = sources.map(node => node!.id); return;
+  }
+  const target = flow.findNode(targetId);
+  if (!target || !compatible(target.type) || sources.some(source => source!.id === targetId)) return void ElMessage.warning('该节点无法接收选中的全部素材，请选择图片或视频生成节点');
+  for (const source of sources) {
+    const output = specOf(source!.type)!.outputs.find(output => specOf(target.type)!.inputs.some(input => input.dataType === output.dataType))!;
+    const input = specOf(target.type)!.inputs.find(input => input.dataType === output.dataType)!;
+    onConnect({ source: source!.id, sourceHandle: output.id, target: targetId, targetHandle: input.id });
+  }
 }
 
 function connectNewNode(id: string, type: NodeType, handle: NonNullable<typeof addMenu.handle>) {
@@ -1108,13 +1156,7 @@ function createAtCenter(type: NodeType) {
 }
 
 function deselectAll() {
-  let changed = false;
-  const next = nodes.value.map((node) => {
-    if (!node.selected) return node;
-    changed = true;
-    return { ...node, selected: false };
-  });
-  if (changed) nodes.value = next;
+  flow.removeSelectedNodes(flow.getSelectedNodes.value);
 }
 
 // ---------- 选择与编辑 ----------
@@ -1295,6 +1337,19 @@ async function onUploadChange(event: Event) {
 async function onDrop(event: DragEvent) {
   event.preventDefault();
   const point = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
+  const candidate = event.dataTransfer?.getData('application/h3-image-result');
+  if (candidate) {
+    try {
+      const value = JSON.parse(candidate);
+      const batch = nodes.value.find(node => node.id === value.sourceId)?.data.imageBatches?.find(batch => batch.jobId === value.jobId);
+      const asset = batch?.assets.find(asset => asset.assetId === value.assetId);
+      if (!asset || !batch) return;
+      const image = createNode('image', point);
+      image.data = { ...image.data, url: asset.url, mediaName: '生成图片', sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, status: 'done' };
+      deselectAll(); image.selected = true; flow.addNodes(image);
+    } catch { ElMessage.warning('图片结果已变化，请重新拖出'); }
+    return;
+  }
   // 从素材库拖进来的文件只有库内相对路径，直接按扩展名生成素材节点。
   const assetPath = event.dataTransfer?.getData(assetDragType);
   if (assetPath) {
@@ -1458,13 +1513,25 @@ function onKeydown(event: KeyboardEvent) {
   if (command && key === "z") { event.preventDefault(); event.shiftKey ? void redo() : void undo(); }
   else if (command && key === "y") { event.preventDefault(); void redo(); }
   else if (command && key === "c") { event.preventDefault(); copySelection(); }
-  else if (command && key === "v") { event.preventDefault(); void pasteNodes(); }
+  else if (command && key === "v") { event.preventDefault(); void pasteClipboard(); }
   else if (command && key === "d") { event.preventDefault(); void duplicateSelection(); }
   else if (command && key === "a") { event.preventDefault(); nodes.value = nodes.value.map((node) => ({ ...node, selected: true })); }
   else if (command && key === "f") { event.preventDefault(); searchRef.value?.open(); }
   else if (command && key === "s") { event.preventDefault(); void save(true); }
   else if (key === "delete" || key === "backspace") { event.preventDefault(); deleteSelection(); }
   else if (key === "escape") { closeAllMenus(); deselectAll(); }
+}
+
+async function pasteClipboard() {
+  try {
+    const items = await navigator.clipboard.read();
+    const files: File[] = [];
+    for (const item of items) for (const type of item.types.filter(type => type.startsWith('image/'))) {
+      files.push(new File([await item.getType(type)], `粘贴图片-${Date.now()}.png`, { type })); break;
+    }
+    if (files.length) { await createMediaNodes(files); return; }
+  } catch { /* The browser may deny system clipboard access; canvas copies remain available. */ }
+  await pasteNodes();
 }
 
 function onKeyup(event: KeyboardEvent) {

@@ -72,6 +72,7 @@
     <div
       v-if="nodeSelected && $slots.bottom"
       class="nodeBottomPanel nodrag nopan nowheel"
+      :style="panelStyle"
       @pointerdown.stop
       @dblclick.stop
       @wheel.stop>
@@ -98,6 +99,17 @@ const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
 const spec = computed(() => specOf(props.nodeType)!);
 const nodeSelected = computed(() => !!props.selected);
+const panelStyle = computed(() => {
+  const node = flow.findNode(props.id);
+  if (!node || !nodeSelected.value) return {};
+  const zoom = flow.viewport.value.zoom || 1;
+  const point = flow.flowToScreenCoordinate(node.computedPosition);
+  const width = Math.min(620, (window.innerWidth - 32) / zoom);
+  const height = Math.min(560, window.innerHeight - 120);
+  const left = Math.max(16, Math.min(point.x, window.innerWidth - width * zoom - 16));
+  const top = Math.max(80, Math.min(point.y + (node.dimensions.height + 12) * zoom, window.innerHeight - height - 16));
+  return { left: `${(left - point.x) / zoom}px`, top: `${(top - point.y) / zoom}px`, width: `${width}px`, maxHeight: `${height / zoom}px`, overflowY: 'auto' as const };
+});
 const editing = ref(false);
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();

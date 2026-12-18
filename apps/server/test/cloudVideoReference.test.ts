@@ -60,3 +60,32 @@ test('cloud transport retains project isolation and cannot submit missing refere
   expect(missing.status).toBe(404); expect(missing.message).toContain('不存在');
   expect(fixture.videoRequests).toHaveLength(0);
 });
+
+test('live generated-image references with display labels keep a readable snapshot extension', async () => {
+  const { input, asset } = await projectWithImage();
+  const path = '/api/canvases/' + input.canvasId, doc = (await api(path)).data;
+  doc.nodes.push({ id: 'adopted', type: 'image', position: { x: 0, y: 400 }, data: { label: '已采用图片 1', mediaName: '生成图片 1', url: asset.url } });
+  const video = doc.nodes.find((node: any) => node.id === 'video'); video.data.referenceMode = 'live';
+  doc.edges.push({ id: 'reference', source: 'adopted', sourceHandle: 'image', target: 'video', targetHandle: 'image' });
+  await api(path, doc, 'PUT');
+  const response = await api('/api/model/jobs', { ...input, useCanvasInputs: true });
+  expect(response.status).toBe(202); expect(fixture.videoRequests).toHaveLength(1);
+  const reference = response.data.inputReferences.firstFrame;
+  expect(new URL(reference.url, fixture.runtime.url).searchParams.get('path')).toEndWith('.png');
+  expect(reference.url).not.toBe(asset.url);
+  const snapshot = await fetch(fixture.runtime.url + reference.url);
+  expect(snapshot.status).toBe(200);
+  const originalBytes = Buffer.from(await snapshot.arrayBuffer());
+  expect(originalBytes.toString('base64')).toBe(fixture.videoRequests[0].images[0].url.split(',')[1]);
+  const replacement = Buffer.from(await (await fetch(String(fixture.mock.url) + 'view?filename=fixture-1.png')).arrayBuffer());
+  const upload = await (await fetch(fixture.runtime.url + '/api/uploads?name=replacement.png', { method: 'POST', headers: { 'content-type': 'image/png' }, body: replacement })).json();
+  doc.nodes.find((node: any) => node.id === 'adopted').data.url = upload.data.url;
+  await api(path, doc, 'PUT');
+  expect((await api('/api/model/jobs', { ...input, useCanvasInputs: true })).data.jobId).toBe(response.data.jobId);
+  expect(fixture.videoRequests).toHaveLength(1);
+  fixture.controls.videoStatus = 'Failed'; await api('/api/model/jobs/' + response.data.jobId);
+  const next = await api('/api/model/jobs', { ...input, clientRequestId: crypto.randomUUID(), useCanvasInputs: true });
+  expect(next.status).toBe(202); expect(fixture.videoRequests).toHaveLength(2);
+  expect(fixture.videoRequests[1].images[0].url.split(',')[1]).toBe(replacement.toString('base64'));
+  expect(Buffer.from(await (await fetch(fixture.runtime.url + reference.url)).arrayBuffer())).toEqual(originalBytes);
+});

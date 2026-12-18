@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { extname } from "node:path";
 
 export type ComfyFile = { filename: string; subfolder?: string; type?: string };
-export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile };
+export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile; lastFrame?: ComfyFile };
 export type VideoJobState = {
   promptId: string;
   status: "pending" | "running" | "done" | "failed" | "unknown" | "checking";
@@ -74,6 +74,10 @@ function workflow(input: GenerateVideoInput) {
     const image = [input.firstFrame.subfolder, input.firstFrame.filename].filter(Boolean).join("/");
     graph["19"] = node("LoadImage", { image });
     imageToVideoInputs.first_frame = ["19", 0];
+  }
+  if (input.lastFrame) {
+    graph["20"] = node("LoadImage", { image: [input.lastFrame.subfolder, input.lastFrame.filename].filter(Boolean).join("/") });
+    imageToVideoInputs.last_frame = ["20", 0];
   }
   return graph;
 }
@@ -155,11 +159,12 @@ export function createH3Client(options: { baseUrl?: string } = {}) {
       const error = missingNodes.length ? `缺少 ComfyUI 节点：${missingNodes.join(", ")}`
         : inputMissingFirstFrame(nodes) ? "当前 MiniMax H3 节点不支持 first_frame，请更新 H3 ComfyUI 节点"
         : missingModels.length ? `缺少 H3 模型：${missingModels.join(", ")}` : resourceWarning;
-      return { ...common, reachable, h3Available: missingNodes.length === 0, ready: !error,
+      const imageInputs = (nodes.MiniMaxH3ImageToVideo as { input?: { optional?: Record<string, unknown> } } | undefined)?.input?.optional;
+      return { ...common, reachable, h3Available: missingNodes.length === 0, ready: !error, supportsLastFrame: !!imageInputs?.last_frame && !!nodes.LoadImage,
         comfyuiVersion: system?.comfyui_version, ramTotal, missingNodes, missingModels, resourceWarning, error };
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
-      return { ...common, reachable, h3Available: false, ready: false, error: error instanceof Error ? error.message : "无法连接本地 H3 服务" };
+      return { ...common, reachable, h3Available: false, ready: false, supportsLastFrame: false, error: error instanceof Error ? error.message : "无法连接本地 H3 服务" };
     }
   }
 
@@ -183,6 +188,8 @@ export function createH3Client(options: { baseUrl?: string } = {}) {
   async function submitVideo(input: GenerateVideoInput, signal?: AbortSignal, requestedPromptId?: string) {
     const state = await health(signal);
     if (!state.ready) throw Object.assign(new Error(state.error || "本地 H3 尚未就绪"), { status: 503 });
+    if (input.lastFrame && !input.firstFrame) throw Object.assign(new Error('请先指定首帧，再添加尾帧'), { status: 400 });
+    if (input.lastFrame && !state.supportsLastFrame) throw Object.assign(new Error('当前本地 H3 节点尚不支持尾帧，请更新节点后再使用首尾帧生成'), { status: 400 });
     signal?.throwIfAborted();
     const submitted = await json("prompt", {
       method: "POST",
@@ -237,13 +244,17 @@ export function createH3Client(options: { baseUrl?: string } = {}) {
     const expectedGraph = workflow(input);
     const expected = expectedGraph["9"].inputs;
     const expectedImage = expectedGraph["19"]?.inputs.image;
+    const expectedLastImage = expectedGraph["20"]?.inputs.image;
     const matchesGraph = (graph: Record<string, { class_type?: string; inputs?: Record<string, unknown> }> | undefined) => {
       const actual = graph?.["9"]?.inputs;
       return graph?.["9"]?.class_type === "MiniMaxH3ImageToVideo"
         && graph?.["1"]?.inputs?.unet_name === "minimax_h3_fl2va_dit_16g.safetensors"
         && actual?.prompt === expected.prompt && actual?.width === expected.width
         && actual?.height === expected.height && actual?.length === expected.length
-        && graph?.["19"]?.inputs?.image === expectedImage;
+        && graph?.["19"]?.inputs?.image === expectedImage
+        && graph?.["20"]?.inputs?.image === expectedLastImage
+        && JSON.stringify(actual?.first_frame) === JSON.stringify(expected.first_frame)
+        && JSON.stringify(actual?.last_frame) === JSON.stringify(expected.last_frame);
     };
     const queue = await json("queue", { signal }, 30_000);
     for (const [key, status] of [["queue_running", "running"], ["queue_pending", "pending"]] as const) {

@@ -3,7 +3,7 @@ import { startServer } from '../../src/runtime';
 import { createModelStore } from '../../src/modelStore';
 
 // A small valid PNG generated locally; never calls an external image service.
-function fixturePng(index: number) {
+export function fixturePng(index: number) {
   const width = 240, height = 160;
   const rows = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
@@ -23,7 +23,8 @@ function fixturePng(index: number) {
 export async function imageCreationFixture(directory: string, webDirectory?: string) {
   const textRequests: any[] = [], imageRequests: any[] = [], workflows = new Map<string, { prompt: any; readyAt: number }>();
   const videoRequests: any[] = [];
-  const controls = { textDelay: 0, imageDelay: 0, badText: false, failImage: false, videoStatus: 'InProgress',
+  const controls = { textDelay: 0, imageDelay: 0, badText: false, badRewrite: false, failImage: false, videoStatus: 'InProgress',
+    analysis: null as Record<string, unknown> | null, rewrite: null as Record<string, unknown> | null,
     imageCountField: 'batch_size' as 'batch_size' | 'n', imageReturnLimit: 0, failImageAt: 0,
     imageResponseShape: 'default' as 'default' | 'mirrored' | 'empty-data' | 'truncated-data' | 'invalid' };
   const mock = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -33,15 +34,35 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
       return Response.json({ requestId: `fixture-video-${videoRequests.length}` });
     }
     if (url.pathname === '/video/status') return Response.json({ status: controls.videoStatus, reason: controls.videoStatus === 'Failed' ? 'fixture video failure' : undefined });
-    if (url.pathname === '/chat/completions') {
-      const body = await request.json() as any; textRequests.push(body); await Bun.sleep(controls.textDelay);
-      const video = body.messages?.[0]?.content.includes('本次任务是优化视频创作描述');
-      return Response.json({ choices: [{ message: { content: controls.badText ? 'invalid output' : JSON.stringify({ prompt: video
-        ? '五秒的白猫视频：白猫缓步走过雨夜街角，镜头低机位平稳跟随，霓虹倒影随脚步轻轻晃动，保持动作连贯。'
-        : '一只白猫站在雨夜街角，低机位中景，柔和霓虹灯倒影，细腻毛发。' }) } }] });
+    if (url.pathname === '/chat/completions' || url.pathname === '/messages') {
+      const body = await request.json() as any; textRequests.push(body);
+      const system = body.system || body.messages?.[0]?.content || '';
+      const userContent = body.messages.at(-1).content;
+      const input = JSON.parse(typeof userContent === 'string' ? userContent : userContent.find((part: any) => part.type === 'text').text);
+      const analysis = system.includes('本次任务是识别创作意图');
+      const video = system.includes('本次任务是优化视频创作描述');
+      const prompt = String(input.prompt);
+      const result = system.includes('shotCount 为1到24的整数') ? {
+        detected: { title: '参考素材创作', targetDuration: 5, shotCount: 1, ratio: '16:9', style: '电影感', pace: '标准', characters: '', bgm: '', ambience: '', visualInstructions: [] },
+        storyBible: { premise: prompt, characters: '保持主体', setting: '室内', visualRules: '柔和光线' },
+      } : system.includes('按要求的镜头数量返回') ? {
+        title: '参考素材分镜', shots: [{ title: '素材特写', script: prompt, videoPrompt: prompt, duration: 5, camera: '缓慢推进', narration: '' }],
+      } : analysis ? controls.analysis || {
+        purpose: /广告/.test(prompt) ? 'advertising' : 'general',
+        subjects: /茶饮/.test(prompt) ? ['product', 'landscape'] : ['other'],
+        style: /动漫/.test(prompt) ? 'anime' : 'preserve', constraints: [], missingDetails: [], completeness: 'brief', conflicts: [],
+      } : controls.rewrite || {
+        prompt: prompt.slice(0, 1000) + (video ? '：主体动作连贯，镜头低机位平稳跟随。' : '，主体位置清晰，光线柔和，细节自然。'),
+        summary: [video ? '补充动作与镜头衔接，保留原有要求。' : '补充主体位置和光线，保留原有要求。'], conflicts: [],
+      };
+      const content = controls.badText || (!analysis && controls.badRewrite) ? 'invalid output' : JSON.stringify(result);
+      await Bun.sleep(controls.textDelay);
+      return Response.json(url.pathname === '/messages' ? { content: [{ type: 'text', text: content }] } : { choices: [{ message: { content } }] });
     }
-    if (url.pathname === '/images/generations') {
-      const body = await request.json() as any; imageRequests.push(body); const callNumber = imageRequests.length; await Bun.sleep(controls.imageDelay);
+    if (url.pathname === '/images/generations' || url.pathname === '/images/edits') {
+      const form = url.pathname === '/images/edits' ? await request.formData() : undefined;
+      const body = form ? { ...Object.fromEntries([...form.entries()].filter(([key]) => key !== 'image[]' && key !== 'mask')), mask: form.get('mask') ? Buffer.from(await (form.get('mask') as File).arrayBuffer()).toString('base64') : undefined, references: await Promise.all(form.getAll('image[]').map(async image => Buffer.from(await (image as File).arrayBuffer()).toString('base64'))) } : await request.json() as any;
+      imageRequests.push(body); const callNumber = imageRequests.length; await Bun.sleep(controls.imageDelay);
       if (controls.failImage || controls.failImageAt === callNumber) return Response.json({ message: 'fixture image failure' }, { status: 400 });
       const requested = body.model === 'Qwen/Qwen-Image' ? body[controls.imageCountField] || 1 : body.n || 1;
       const images = Array.from({ length: controls.imageReturnLimit ? Math.min(requested, controls.imageReturnLimit) : requested }, (_, i) => ({ b64_json: fixturePng(body.seed === undefined ? i : (body.seed + i) % 4).toString('base64') }));

@@ -1,8 +1,11 @@
 <template>
   <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']">
     <div class="generationBody nodrag nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
-      <textarea v-model="prompt" class="genPrompt" placeholder="描述画面主体、场景与风格…" aria-label="图片生成提示词" :disabled="!!connectedPrompt || running" />
-      <small v-if="connectedPrompt">提示词来自「{{ connectedPrompt.sourceLabel }}」</small>
+      <textarea v-model="prompt" class="genPrompt" placeholder="描述画面主体、场景与风格…" aria-label="图片生成提示词" :disabled="running" />
+      <small v-if="connectedPrompt">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</small>
+      <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" :disabled="running" />
+      <small v-if="data.imageEdit">{{ data.imageEdit.mode === 'expand' ? '扩图' : '局部重绘' }} · 已保存编辑区域，使用 GPT 图片模型 <button type="button" class="textAction" :disabled="running" @click="data.imageEdit = undefined">移除编辑区域</button></small>
+      <label v-if="adapter === 'comfyui-checkpoint-image' && hasImages" class="strengthControl">变化强度 {{ Number(data.params?.denoise ?? 0.65).toFixed(2) }}<input type="range" min="0.05" max="0.95" step="0.05" :value="data.params?.denoise ?? 0.65" :disabled="running" aria-label="图生图变化强度" @input="data.params = { ...data.params, denoise: Number(($event.target as HTMLInputElement).value) }" /><small>数值越低，保留原图越多</small></label>
       <imageSettings v-model:model-id="model" v-model:params="params" :models="imageModels" :disabled="running" />
       <button v-if="!imageModels.length" class="textAction" type="button" @click="openModelSetup('image')">配置图片模型</button>
       <div v-if="batches.length" class="batchHeader">
@@ -10,9 +13,10 @@
         <button type="button" class="textAction" :disabled="running" @click="reuseBatch">使用本批提示词</button>
       </div>
       <div v-if="visibleBatch?.assets.length" class="imageCandidates" :class="{ single: visibleBatch.assets.length === 1 }">
-        <article v-for="asset in visibleBatch.assets" :key="asset.assetId" class="candidate">
+        <article v-for="asset in visibleBatch.assets" :key="asset.assetId" class="candidate" :class="{ adopted: data.selectedImageAssetId === asset.assetId }" draggable="true" @dragstart.stop="dragCandidate($event, asset)">
           <el-image :src="asset.url" fit="contain" :preview-src-list="visibleBatch.assets.map(a => a.url)" :initial-index="visibleBatch.assets.indexOf(asset)" preview-teleported hide-on-click-modal />
           <div class="candidateActions">
+            <button type="button" @click="selectOutput(asset)">{{ data.selectedImageAssetId === asset.assetId ? "当前输出" : "设为输出" }}</button>
             <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset)">采用</button>
             <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset, true)">转视频</button>
             <a :href="asset.url + '&download=true'" download>下载</a>
@@ -43,16 +47,27 @@ import nodeSkeleton from '../nodeSkeleton.vue';
 import imageSettings from '../../home/imageSettings.vue';
 import { getModelDefaults, listModels, submitImageJob, readMediaJob, cancelMediaJob, completeImageBatch, readImageHistory, type ImageBatch, type MediaJob, type ModelRecord } from '../../workspace/workspaceApi';
 import { resolveConnectedPrompt } from '../connectedInputs';
+import { canvasInputs, generationInputs, referenceError } from '../../../../../../shared/canvasInputs';
+import inputReferences from '../components/inputReferences.vue';
 import { canvasNodeActionsKey } from '../canvasContext';
 import { openModelSetup } from '../../../lib/modelSetup';
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
+const hasImages = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id).some(item => item.kind === 'image'));
 const actions = inject(canvasNodeActionsKey);
 const running = ref(false), stopping = ref(false), restoring = ref(true);
 const imageModels = ref<ModelRecord[]>([]);
 const batches = ref<ImageBatch[]>(props.data.imageBatches || []);
 const selectedBatchId = ref(batches.value[0]?.jobId || '');
 const visibleBatch = computed(() => batches.value.find(b => b.jobId === selectedBatchId.value) || batches.value[0]);
+function selectOutput(asset: ImageBatch['assets'][number]) {
+  props.data.selectedImageAssetId = asset.assetId; props.data.url = asset.url;
+}
+function dragCandidate(event: DragEvent, asset: ImageBatch['assets'][number]) {
+  if (!visibleBatch.value || !event.dataTransfer) return;
+  event.dataTransfer.setData('application/h3-image-result', JSON.stringify({ sourceId: props.id, jobId: visibleBatch.value.jobId, assetId: asset.assetId }));
+  event.dataTransfer.effectAllowed = 'copy';
+}
 function resultForBatch(batch: ImageBatch) {
   return batch.imageResult || imageResultInfo(Number(batch.effectiveParams?.count ?? batch.params?.count ?? 1), batch.assets.length, batch.assets.length);
 }
@@ -64,7 +79,9 @@ const canStopTracking = computed(() => !!props.data.jobId && !['succeeded', 'fai
 let disposed = false;
 let polling = 0;
 const connectedPrompt = computed(() => resolveConnectedPrompt(flow.getNodes.value, flow.getEdges.value, props.id));
-const prompt = computed({ get: () => connectedPrompt.value?.text ?? props.data.prompt ?? '', set: (value: string) => { if (!connectedPrompt.value) props.data.prompt = value; } });
+const prompt = computed({ get: () => props.data.prompt ?? '', set: (value: string) => { props.data.prompt = value; } });
+const selectedModel = computed(() => imageModels.value.find(item => item.id === model.value));
+const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'image' && route.enabled)?.adapterType || '');
 const model = computed({ get: () => props.data.modelId || '', set: (value: string) => { props.data.modelId = value; props.data.model = value; } });
 const params = computed<ImageParams>({
   get: () => ({ ratio: String(props.data.params?.ratio || '1:1'), resolution: String(props.data.params?.resolution || 'standard'), count: Number(props.data.params?.count || 1), background: String(props.data.params?.background || 'auto') }),
@@ -84,7 +101,7 @@ function applyJob(job: MediaJob) {
     if (index < 0) batches.value.unshift(batch); else batches.value.splice(index, 1, batch);
     selectedBatchId.value = job.jobId;
     props.data.imageBatches = batches.value;
-    props.data.url = job.assets[0]?.url; props.data.resultAssets = job.assets;
+    if (!props.data.selectedImageAssetId && job.assets[0]) selectOutput(job.assets[0]); props.data.resultAssets = job.assets;
   }
   if (job.status === 'succeeded') {
     props.data.status = job.assets.length ? 'done' : 'failed';
@@ -136,7 +153,7 @@ onMounted(async () => {
 function reloadModels() { void loadModels().catch(error => ElMessage.error(error.message)); }
 onBeforeUnmount(() => { disposed = true; polling++; window.removeEventListener('model-settings-changed', reloadModels); });
 function reuseBatch() {
-  const batch = visibleBatch.value; if (!batch || connectedPrompt.value) return;
+  const batch = visibleBatch.value; if (!batch) return;
   prompt.value = batch.prompt; model.value = batch.modelId; props.data.params = { ...batch.params };
 }
 async function completeBatch() {
@@ -164,11 +181,15 @@ async function generate() {
     }
     let input = resumable.value ? props.data.imagePendingInput : undefined;
     if (!input) {
-      if (!prompt.value.trim()) throw new Error('请先填写图片提示词');
+      const resolved = generationInputs(flow.getNodes.value, flow.getEdges.value, props.id, prompt.value);
+      if (!resolved.prompt) throw new Error('请先填写图片提示词');
+      const referenceIssue = referenceError(adapter.value, selectedModel.value?.modelKey || '', 'image', resolved.images.length);
+      if (referenceIssue) throw new Error(referenceIssue);
+      if (resolved.mask && (adapter.value !== 'openai-images' || !/^gpt-image/i.test(selectedModel.value?.modelKey || ''))) throw new Error('局部编辑需要支持蒙版的 GPT 图片模型，请更换模型');
       if (!model.value) { openModelSetup('image'); return; }
       const error = imageParamsError(imageCapability(imageModels.value.find(m => m.id === model.value)), params.value);
       if (error) throw new Error(error);
-      input = { clientRequestId: resumable.value ? props.data.clientRequestId : crypto.randomUUID(), taskType: 'image', modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim(), params: { ...props.data.params, ...params.value } };
+      input = { clientRequestId: resumable.value ? props.data.clientRequestId : crypto.randomUUID(), taskType: 'image', modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim() || ' ', useCanvasInputs: true, params: { ...props.data.params, ...params.value } };
     }
     props.data.imagePendingInput = input; props.data.clientRequestId = String(input.clientRequestId);
     props.data.jobId = undefined; props.data.jobStatus = 'submitting'; props.data.status = 'running'; props.data.message = '正在提交图片任务…';
@@ -195,6 +216,8 @@ async function stopTracking() {
 </script>
 
 <style scoped>
+.strengthControl{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:11px}.strengthControl small{color:var(--el-text-color-secondary)}
+.candidate.adopted{border-color:var(--el-color-primary);box-shadow:0 0 0 1px var(--el-color-primary)}
 .jobMessage.countWarning{padding:9px 10px;border:1px solid #836533;border-radius:8px;background:#372d1c;color:#ffd08b}
 .generationBody{display:flex;flex-direction:column;gap:10px}.genPrompt{box-sizing:border-box;width:100%;min-height:90px;max-height:260px;resize:vertical;padding:9px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-fill-color-light);color:var(--el-text-color-primary);font:inherit;font-size:12px;line-height:1.7}.genPrompt:focus{outline:1px solid var(--el-color-primary)}.batchHeader{display:flex;gap:8px;justify-content:space-between}.batchHeader select{min-width:0;background:var(--el-fill-color);color:var(--el-text-color-primary);border:1px solid var(--el-border-color);border-radius:6px;font-size:12px}.imageCandidates{display:grid;grid-template-columns:1fr 1fr;gap:9px}.imageCandidates.single{grid-template-columns:1fr}.candidate{min-width:0;border:1px solid var(--el-border-color);border-radius:8px;overflow:hidden;background:var(--el-fill-color-light)}.candidate .el-image{display:block;width:100%;height:150px;cursor:zoom-in}.single .el-image{height:250px}.candidateActions{display:flex;justify-content:space-around;gap:3px;padding:8px 3px}.candidateActions button,.candidateActions a,.textAction{padding:3px;border:0;background:none;color:var(--el-color-primary);text-decoration:none;font:inherit;font-size:11px;cursor:pointer}.textAction:disabled{opacity:.5;cursor:default}.emptyResults{min-height:140px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:var(--el-fill-color-light);border-radius:8px;color:var(--el-text-color-secondary);font-size:12px}.legacyImage{max-width:100%;max-height:280px;object-fit:contain}.jobMessage{margin:0;line-height:1.6;font-size:11px;color:var(--el-text-color-secondary);white-space:pre-wrap;overflow-wrap:anywhere}.nodeFooter{display:flex;justify-content:flex-end;align-items:center;gap:12px}
 </style>

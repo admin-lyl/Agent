@@ -1,4 +1,5 @@
 import { backendUnavailableMessage } from "../../lib/apiErrors";
+import type { AttachmentSelection } from '../../../../../shared/creationAttachments';
 
 export type StoryboardShot = {
   id: string;
@@ -134,7 +135,7 @@ export function normalizeStoryboardContinuity(plan: StoryboardPlan, originalProm
   return { ...plan, storyBible, shots };
 }
 
-export async function planStoryboard(input: {
+export async function planStoryboard(input: AttachmentSelection & {
   textMode?: "model" | "rules";
   textModelId?: string;
   draftId?: string;
@@ -163,7 +164,7 @@ export async function planStoryboard(input: {
   return payload.data;
 }
 
-export async function analyzeStoryboard(prompt: string, selection?: { textMode: "model" | "rules"; textModelId?: string; draftId?: string }) {
+export async function analyzeStoryboard(prompt: string, selection?: AttachmentSelection & { textMode: "model" | "rules"; textModelId?: string; draftId?: string }) {
   let response: Response;
   try {
     response = await fetch("/api/storyboard/analyze", {

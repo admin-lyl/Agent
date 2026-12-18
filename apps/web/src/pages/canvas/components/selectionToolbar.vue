@@ -10,13 +10,22 @@
       @dblclick.stop
       @contextmenu.prevent.stop>
       <div class="toolbarActions">
+        <el-button v-if="selectedImage" text @click="actions?.editImage(selectedImage.id)">编辑图片</el-button>
+        <template v-if="canReuse">
+          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入图片生成`" @click="actions?.branchInputs(selected.map(node => node.id), 'imageGeneration')">{{ selectedImage ? '图生图' : '生成图片' }}</el-button>
+          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入视频生成，图片作为首尾帧`" @click="actions?.branchInputs(selected.map(node => node.id), 'videoGeneration')">{{ selectedImage ? '转视频' : '生成视频' }}</el-button>
+          <span class="toolbarDivider" />
+        </template>
+        <template v-if="canArrange">
         <el-button text :icon="IconLayoutColumns" :disabled="!canArrange" @click="emit('arrange', 'horizontal')">水平排列</el-button>
         <el-button text :icon="IconLayoutRows" :disabled="!canArrange" @click="emit('arrange', 'vertical')">垂直排列</el-button>
         <el-button text :icon="IconLayoutGrid" :disabled="!canArrange" @click="emit('arrange', 'grid')">宫格排列</el-button>
         <span class="toolbarDivider" aria-hidden="true" />
         <el-button text :icon="IconCopyPlus" @click="emit('duplicate')">创建副本</el-button>
         <el-button text :icon="IconBoxMultiple" :disabled="!canGroup" @click="emit('group')">打组</el-button>
-        <el-button text :icon="IconDeselect" :disabled="!hasGroup" @click="emit('ungroup')">解组</el-button>
+        </template>
+        <el-button v-if="hasGroup" text :icon="IconDeselect" @click="emit('ungroup')">解组</el-button>
+        <el-button v-if="!canArrange" text :icon="IconCopyPlus" @click="emit('duplicate')">创建副本</el-button>
         <el-button text :icon="IconTrash" @click="emit('delete')">删除</el-button>
       </div>
     </el-card>
@@ -24,7 +33,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, inject } from "vue";
+import { canvasNodeActionsKey } from '../canvasContext';
+import { reusableInputKind } from '../../../../../../shared/canvasInputs';
 import { getRectOfNodes, useVueFlow } from "@vue-flow/core";
 import {
   IconBoxMultiple,
@@ -47,6 +58,9 @@ const flow = useVueFlow();
 const selected = computed(() => flow.getSelectedNodes.value);
 const visible = computed(() => selected.value.length > 0);
 const canArrange = computed(() => selected.value.length > 1);
+const actions = inject(canvasNodeActionsKey);
+const canReuse = computed(() => selected.value.length > 0 && selected.value.every(node => reusableInputKind(node)));
+const selectedImage = computed(() => selected.value.length === 1 && ['image', 'imageGeneration'].includes(selected.value[0]?.type || '') && selected.value[0]?.data.url ? selected.value[0] : undefined);
 const hasGroup = computed(() => selected.value.some((node) => node.type === "canvasGroup"));
 const canGroup = computed(() => selected.value.filter((node) => node.type !== "canvasGroup").length > 1);
 
@@ -55,9 +69,10 @@ const toolbarStyle = computed(() => {
   if (!nodes.length) return { display: "none" };
   const rect = getRectOfNodes(nodes);
   const point = flow.flowToScreenCoordinate({ x: rect.x + rect.width / 2, y: rect.y });
+  const halfWidth = Math.min((window.innerWidth - 24) / 2, canArrange.value ? 460 : canReuse.value ? 240 : 130);
   return {
-    left: `${point.x}px`,
-    top: `${point.y - 14}px`,
+    left: `${Math.max(halfWidth + 12, Math.min(window.innerWidth - halfWidth - 12, point.x))}px`,
+    top: `${Math.max(104, point.y - 14)}px`,
     transform: "translate(-50%, -100%)",
   };
 });
@@ -65,6 +80,7 @@ const toolbarStyle = computed(() => {
 
 <style scoped>
 .selectionToolbar {
+  max-width: calc(100vw - 24px);
   position: fixed;
   z-index: 2200;
   border-radius: var(--el-border-radius-base);
@@ -74,6 +90,7 @@ const toolbarStyle = computed(() => {
 
 .toolbarActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }

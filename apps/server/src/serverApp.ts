@@ -29,6 +29,8 @@ import { createVideoReworks } from "./videoReworks";
 import { createGenerationTaskControls } from "./generationTaskControls";
 import { optimizeImagePrompt, optimizeVideoPrompt } from "./promptOptimization";
 import { installUiState } from "./uiState";
+import { attachmentIdsSchema, createAttachmentStore, installCreationAttachments } from './creationAttachments';
+import { textModelSupportsImages } from '../../../shared/creationAttachments';
 import { installDirectoryPicker } from "./directoryPicker";
 import { createActivity } from "./activity";
 import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
@@ -87,10 +89,12 @@ const videoInputSchema = z.object({
   fps: z.literal(24).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
   firstFrame: z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().min(1).max(255).optional() }).optional(),
+  lastFrame: z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().min(1).max(255).optional() }).optional(),
   continuity: z.object({ storyBible: z.object({ premise: z.string(), characters: z.string(), setting: z.string(), visualRules: z.string() }).optional(), storyBeat: z.string().optional(), startState: z.string().optional(), action: z.string().optional(), endState: z.string().optional(), continuityNotes: z.string().optional(), screenText: z.string().optional(), overlayText: z.string().optional(), audioCue: z.string().optional(), transition: z.string().optional() }).optional(),
 });
 
 const storyboardPlanSchema = z.object({
+  attachmentIds: attachmentIdsSchema.optional(), useAttachmentImages: z.boolean().optional(),
   textMode: z.enum(["model", "rules"]).optional(),
   textModelId: z.string().min(1).optional(),
   draftId: z.string().optional(),
@@ -439,7 +443,9 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   if (!projectColumns.includes("lastOpenedAt")) database.exec("ALTER TABLE projects ADD COLUMN lastOpenedAt INTEGER NOT NULL DEFAULT 0");
   database.exec("UPDATE projects SET lastOpenedAt = updatedAt WHERE lastOpenedAt = 0");
   const modelStore = createModelStore(database, options.dataDirectory);
+  const creationAttachments = createAttachmentStore(database, options.dataDirectory);
   database.exec("CREATE TABLE IF NOT EXISTS image_creations (requestId TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, projectId TEXT NOT NULL, canvasId TEXT NOT NULL)");
+  database.exec("CREATE TABLE IF NOT EXISTS canvas_creations (requestId TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, projectId TEXT NOT NULL, canvasId TEXT NOT NULL)");
   const uploadsDirectory = resolve(options.dataDirectory, "uploads");
   mkdirSync(uploadsDirectory, { recursive: true });
 
@@ -597,15 +603,20 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     if (!IMAGE_TYPES.has(extname(absolute).toLowerCase())) throw Object.assign(new Error("首帧图片格式不受支持"), { status: 415 });
     const content = readFileSync(absolute);
     if (!content.length || content.length > 100 * 1024 * 1024) throw Object.assign(new Error("首帧图片大小无效"), { status: 413 });
+    // A canvas label is not a filename. Keep the verified source extension when
+    // copying a reference or ComfyUI would receive an unreadable .bin snapshot.
+    name = basename(name, extname(name)) + extname(absolute).toLowerCase();
     return { content, name };
   }
 
   async function prepareVideoInput(parsed: z.infer<typeof videoInputSchema>) {
-    const { firstFrame: reference, projectId, ...video } = parsed;
+    const { firstFrame: reference, lastFrame, projectId, ...video } = parsed;
     const input = { ...video, prompt: composeVideoPrompt(video) };
+    if (lastFrame && !reference) throw modelError('REFERENCE_INVALID', '请先指定首帧，再添加尾帧');
     if (!reference) return input;
     const image = await resolveVideoReference(reference, projectId);
-    return { ...input, firstFrame: await h3Client().uploadImage(image.content, image.name) };
+    const tail = lastFrame ? await resolveVideoReference(lastFrame, projectId) : undefined;
+    return { ...input, firstFrame: await h3Client().uploadImage(image.content, image.name), ...(tail ? { lastFrame: await h3Client().uploadImage(tail.content, tail.name) } : {}) };
   }
 
   const videoFrames = createVideoFrames({ db: database, findProject: id => findProject.get(id) ?? null,
@@ -616,6 +627,11 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   const videoReviews = createVideoReviews({ db: database, projectExists: id => !!findProject.get(id), frames: videoFrames.get });
   const modelMedia = createModelMedia({
     store: modelStore,
+    readCanvas: (projectId, canvasId) => {
+      const canvas = findCanvas.get(canvasId);
+      if (!canvas || canvas.projectId !== projectId) throw modelError('CANVAS_NOT_FOUND', '画布不存在或不属于当前项目', 404);
+      return JSON.parse(readFileSync(canvas.file, 'utf8'));
+    },
     findProject: (id) => findProject.get(id) ?? null,
     readReference: async (projectId, reference) => resolveVideoReference(reference, projectId),
     writeAsset: (project, canvasId, nodeId, name, content) => writeProjectAsset(project.directory, canvasId, nodeId, name, content),
@@ -673,6 +689,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   });
 
   installUiState(app, database);
+  installCreationAttachments(app, creationAttachments);
   app.use(express.json({ limit: "64mb" }));
   app.post("/api/projects/:id/video-frames", (req, res) => {
     const input = z.object({ sourceUrl: z.string().min(1).max(4096), retry: z.boolean().default(false) }).parse(req.body);
@@ -817,17 +834,17 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   });
 
   app.post("/api/image-prompt/optimize", tracked(async (req, res, next) => {
-    try { res.json({ code: 200, data: await optimizeImagePrompt(modelStore, req.body), message: "描述已优化" }); }
+    try { res.json({ code: 200, data: await optimizeImagePrompt(modelStore, req.body, creationAttachments), message: "描述已优化" }); }
     catch (error) { next(error); }
   }));
 
   app.post("/api/video-prompt/optimize", tracked(async (req, res, next) => {
-    try { res.json({ code: 200, data: await optimizeVideoPrompt(modelStore, req.body), message: "描述已优化" }); }
+    try { res.json({ code: 200, data: await optimizeVideoPrompt(modelStore, req.body, creationAttachments), message: "描述已优化" }); }
     catch (error) { next(error); }
   }));
 
   app.post("/api/image-projects", (req, res) => {
-    const input = z.object({ requestId: z.string().uuid(), prompt: z.string().trim().min(1).max(12_000), modelId: z.string().min(1).max(128),
+    const input = z.object({ attachmentIds: attachmentIdsSchema.optional(), useAttachmentImages: z.boolean().optional(), requestId: z.string().uuid(), prompt: z.string().trim().min(1).max(12_000), modelId: z.string().min(1).max(128),
       directory: z.string().max(4096).default(""), params: z.object({ ratio: z.string().max(20), resolution: z.string().max(30), count: z.number().int(), background: z.string().max(30) }) }).parse(req.body);
     const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
     const prior = database.query("SELECT * FROM image_creations WHERE requestId=?").get(input.requestId) as { fingerprint: string; projectId: string; canvasId: string } | null;
@@ -840,7 +857,10 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const selectedDirectory = input.directory.trim() || workspaceRoot();
     if (!selectedDirectory) throw modelError("WORKSPACE_REQUIRED", "请先选择工作目录", 400);
     const model = modelStore.resolve(input.modelId, "image");
-    prepareMediaInput({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId, projectId: "pending", canvasId: "pending", nodeId: "pending", prompt: input.prompt, params: input.params }, model);
+    const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+    const imageFiles = prepared.files.filter(file => file.kind === 'image' && input.useAttachmentImages !== false);
+    prepareMediaInput({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId, projectId: "pending", canvasId: "pending", nodeId: "pending", prompt: prepared.prompt, params: input.params,
+      images: imageFiles.map(file => ({ url: `/api/creation-attachments/${file.id}/content`, name: file.name })) }, model);
     const parent = normalizedProjectDirectory(resolve(selectedDirectory));
     if (!directoryExists(parent)) throw modelError("DIRECTORY_MISSING", "保存位置不存在，请重新选择", 404);
     if (parent === parse(parent).root) throw modelError("INVALID_DIRECTORY", "请选择磁盘中的文件夹作为保存位置");
@@ -854,24 +874,57 @@ export function createApp(database: Database, options: { dataDirectory: string; 
       insertProject.run(meta.id, name, normalizedProjectDirectory(target), now, now, "created", now);
       const project = findProject.get(meta.id)!;
       const canvas = createCanvasRecord(project, "图片创作");
+      const references = creationAttachments.materialize(prepared.files, project, canvas.id);
+      const edges = references.filter(file => file.kind === 'text' || input.useAttachmentImages !== false).map(file => ({ id: randomUUID(), source: file.nodeId, target: nodeId, sourceHandle: file.kind, targetHandle: file.kind === 'text' ? 'prompt' : 'reference' }));
       writeCanvasDocument(canvas.file, { toonflowCanvas: true, version: 2,
-        nodes: [{ id: nodeId, type: "imageGeneration", position: { x: 100, y: 100 }, style: { width: "420px" }, data: {
+        nodes: [...references.map(file => file.node), { id: nodeId, type: "imageGeneration", position: { x: 100, y: 100 }, style: { width: "420px" }, data: {
           label: "图片生成", prompt: input.prompt, modelId: input.modelId, model: input.modelId, params: input.params,
           projectId: project.id, canvasId: canvas.id, clientRequestId: input.requestId, status: "running", jobStatus: "submitting", message: "正在提交图片任务…",
-        } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 }, meta: { name: canvas.name, sourcePrompt: input.prompt, imageCreation: { focusNodeId: nodeId } } });
+        } }], edges, viewport: { x: 0, y: 0, zoom: 1 }, meta: { name: canvas.name, sourcePrompt: input.prompt, imageCreation: { focusNodeId: nodeId } } });
       database.query("INSERT INTO image_creations VALUES(?,?,?,?)").run(input.requestId, fingerprint, project.id, canvas.id);
-      return { project, canvas };
+      return { project, canvas, references };
     })();
     // Persist the node before dispatch. The canvas discovers the durable job through
     // its node history even if the creation response or a later save is lost.
     void modelMedia.submit({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId,
-      projectId: created.project.id, canvasId: created.canvas.id, nodeId, prompt: input.prompt, params: input.params }).catch(() => undefined);
+      projectId: created.project.id, canvasId: created.canvas.id, nodeId, prompt: prepared.prompt, params: input.params,
+      images: created.references.filter(file => file.kind === 'image' && input.useAttachmentImages !== false).map(file => ({ url: file.url, name: file.name, sourceNodeId: file.nodeId })) }).catch(() => undefined);
     res.status(201).json({ code: 201, data: { ...projectPayload(created.project), firstCanvas: { id: created.canvas.id, name: created.canvas.name } }, message: "已创建图片创作" });
   });
 
+  app.post("/api/canvas-projects", (req, res) => {
+    const input = z.object({ requestId: z.string().uuid(), name: z.string().trim().min(1).max(120), directory: z.string().trim().min(1).max(4096) }).strict().parse(req.body);
+    const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    const prior = database.query("SELECT * FROM canvas_creations WHERE requestId=?").get(input.requestId) as { fingerprint: string; projectId: string; canvasId: string } | null;
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw modelError("IDEMPOTENCY_CONFLICT", "此创建请求已用于其他内容，请重新发起创作", 409);
+      const project = findProject.get(prior.projectId), canvas = findCanvas.get(prior.canvasId);
+      if (!project || !canvas || !existsSync(canvas.file)) throw modelError("PROJECT_NOT_FOUND", "此前创建的项目或画布已不存在，请重新新建画布", 404);
+      return res.json({ code: 200, data: { ...projectPayload(project), firstCanvas: { id: canvas.id, name: canvas.name } }, message: "已恢复创建结果" });
+    }
+    const parent = normalizedProjectDirectory(resolve(input.directory));
+    if (!directoryExists(parent)) throw modelError("DIRECTORY_MISSING", "保存位置不存在，请重新选择", 404);
+    if (parent === parse(parent).root) throw modelError("INVALID_DIRECTORY", "请选择磁盘中的文件夹作为保存位置");
+    try { accessSync(parent, constants.R_OK | constants.W_OK); } catch { throw modelError("DIRECTORY_NOT_WRITABLE", "保存位置不可写，请重新选择", 403); }
+    // No model or storyboard is needed. Persist creation identity with the empty
+    // canvas so a lost response or client restart cannot create another project.
+    const created = database.transaction(() => {
+      const target = uniqueProjectDirectory(parent, input.name); mkdirSync(target, { recursive: true });
+      const now = Date.now(), meta = { id: randomUUID(), name: input.name, createdAt: now };
+      writeProjectMeta(target, meta);
+      insertProject.run(meta.id, meta.name, normalizedProjectDirectory(target), now, now, "created", now);
+      const project = findProject.get(meta.id)!;
+      const canvas = createCanvasRecord(project, "画布 1");
+      database.query("INSERT INTO canvas_creations VALUES(?,?,?,?)").run(input.requestId, fingerprint, project.id, canvas.id);
+      return { project, canvas };
+    })();
+    res.status(201).json({ code: 201, data: { ...projectPayload(created.project), firstCanvas: { id: created.canvas.id, name: created.canvas.name } }, message: "已创建空白画布" });
+  });
+
   app.post("/api/projects", (req, res) => {
-    const { name, directory, originalPrompt, storyboard, autoGenerate } = z
+    const { name, directory, originalPrompt, storyboard, autoGenerate, attachmentIds } = z
       .object({
+        attachmentIds: attachmentIdsSchema.optional(),
         name: z.string().trim().min(1).max(120),
         directory: z.string().trim().min(1).optional(),
         originalPrompt: z.string().max(12_000).optional(),
@@ -879,6 +932,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
         autoGenerate: z.boolean().optional(),
       })
       .parse(req.body);
+    const attachmentFiles = creationAttachments.load(attachmentIds);
     const selectedDirectory = directory || workspaceRoot();
     if (!selectedDirectory) throw modelError("WORKSPACE_REQUIRED", "请先选择工作目录", 400);
     // Fail before creating a project on disk when one-click production has no
@@ -901,9 +955,10 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     insertProject.run(meta.id, name, projectDirectory, now, now, "created", now);
     const project = findProject.get(meta.id) as ProjectRow;
     const canvas = createCanvasRecord(project, "画布 1");
+    const references = creationAttachments.materialize(attachmentFiles, project, canvas.id);
     if (storyboard) {
       const videoModelId = storyboard.videoModelId || modelStore.defaults().video || undefined;
-      const nodes: Array<Record<string, unknown>> = [];
+      const nodes: Array<Record<string, unknown>> = references.map(file => file.node);
       storyboard.shots.forEach((shot, index) => {
         const x = 80;
         const y = 80 + index * 492;
@@ -978,6 +1033,8 @@ export function createApp(database: Database, options: { dataDirectory: string; 
         meta: { name: canvas.name, sourcePrompt: originalPrompt || "", storyboard: { ...storyboard, originalPrompt: originalPrompt || "" } },
       });
       if (autoGenerate) production.start(project, canvas);
+    } else if (references.length) {
+      writeCanvasDocument(canvas.file, { toonflowCanvas: true, version: 2, nodes: references.map(file => file.node), edges: [], viewport: { x: 0, y: 0, zoom: 1 }, meta: { name: canvas.name } });
     }
     res.status(201).json({
       code: 201,
@@ -1381,12 +1438,15 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   // ---------- 本地 MiniMax H3 / Agent ----------
   app.post("/api/storyboard/analyze", tracked(async (req, res, next) => {
     try {
-      const { prompt } = z.object({ prompt: z.string().trim().min(1).max(12_000) }).parse(req.body);
+      const input = z.object({ prompt: z.string().trim().min(1).max(12_000), attachmentIds: attachmentIdsSchema.optional(), useAttachmentImages: z.boolean().optional() }).parse(req.body);
+      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+      const prompt = prepared.prompt;
+      const selected = req.body.textMode !== 'rules' && (req.body.textMode === 'model' || req.body.textModelId) ? modelStore.resolve(req.body.textModelId, 'text') : undefined;
+      if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined)) throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
       const brief = parseStoryboardBrief(prompt);
       let selectedAnalysis: Record<string, any> | undefined;
       let analysisSource: Record<string, unknown> = { textMode: "rules", stage: "analyze" };
-      if (req.body.textMode !== "rules" && (req.body.textMode === "model" || req.body.textModelId)) {
-        const selected = modelStore.resolve(req.body.textModelId, "text");
+      if (selected) {
         const release = modelStore.lockText(selected.provider.id);
         try {
           analysisSource = executionSource(selected, "analyze");
@@ -1395,7 +1455,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
             if (!planned) throw modelError("MODEL_NOT_READY", "本地 Qwen 未返回分析结果，请检查服务或更换模型", 502);
             selectedAnalysis = { detected: { ...brief.settings, title: planned.title, shotCount: planned.shots.length }, storyBible: undefined };
           } else {
-            const response = await generateStructuredText(selected, analysisInstruction, { prompt, explicitShots: brief.explicitShots });
+            const response = await generateStructuredText(selected, analysisInstruction, { prompt, explicitShots: brief.explicitShots }, { images: prepared.images });
             const validated = generatedAnalysisSchema.safeParse(response);
             if (!validated.success) throw structuredOutputError("创作分析", validated.error.issues);
             selectedAnalysis = validated.data;
@@ -1446,13 +1506,16 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     try {
       const input = storyboardPlanSchema.parse(req.body);
       const selected = input.textMode !== "rules" && (input.textMode === "model" || input.textModelId) ? modelStore.resolve(input.textModelId, "text") : undefined;
+      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+      input.prompt = prepared.prompt;
+      if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined)) throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
       let planned: Awaited<ReturnType<typeof requestH3Storyboard>> = null;
       if (selected) {
         const release = modelStore.lockText(selected.provider.id);
         try {
           if (selected.route.adapterType === "local-qwen-storyboard") planned = await requestH3Storyboard(input, selected.provider.timeoutMs, selected);
           else {
-            const response = await generateStructuredText(selected, planningInstruction, { ...input, brief: parseStoryboardBrief(input.prompt, input), confirmedBrief: req.body.confirmedBrief });
+            const response = await generateStructuredText(selected, planningInstruction, { ...input, brief: parseStoryboardBrief(input.prompt, input), confirmedBrief: req.body.confirmedBrief }, { images: prepared.images });
             const validated = generatedPlanSchema.safeParse(response);
             if (!validated.success) throw structuredOutputError("分镜", validated.error.issues);
             const data = validated.data;

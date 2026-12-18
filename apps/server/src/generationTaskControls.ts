@@ -90,7 +90,7 @@ export function createGenerationTaskControls(options: {
         version: url && snapshot ? { id: job.id, url, promptId: job.remoteJobId, createdAt: job.updatedAt || job.createdAt,
           prompt: snapshot.prompt, effectivePrompt: snapshot.prompt, model: job.modelId,
           params: Object.fromEntries(Object.entries(job.effectiveParams || snapshot.params || {}).filter((entry): entry is [string, string | number] => ['string', 'number'].includes(typeof entry[1]))),
-          referenceImageUrl: snapshot.firstFrame?.url, source: 'single' as const } : undefined };
+          referenceImageUrl: snapshot.firstFrame?.url, lastFrameImageUrl: snapshot.lastFrame?.url, source: 'single' as const } : undefined };
     });
   }
   function mergeCanvas(projectId: string, canvasId: string, doc: { nodes?: any[]; [key: string]: any }) {

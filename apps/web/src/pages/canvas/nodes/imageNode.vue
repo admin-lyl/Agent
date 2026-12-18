@@ -4,7 +4,7 @@
     :data="data"
     :selected="selected"
     node-type="image"
-    :detail="data.mediaName ? '已选择' : ''">
+    :detail="data.attachmentId ? '创作附件' : data.mediaName ? '已选择' : ''">
     <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent @drop.prevent="dropFile">
       <img v-if="data.url" :src="data.url" :alt="data.mediaName || '画布图片'" draggable="false" />
       <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">
@@ -22,6 +22,11 @@
         size="small"
         placeholder="图片名称"
         @pointerdown.stop />
+    </div>
+    <div v-if="data.url" class="imageTools nodrag nopan" @pointerdown.stop>
+      <el-button text size="small" @click.stop="actions?.editImage(id)">编辑图片</el-button>
+      <el-button text size="small" title="创建图片生成节点，自动带入这张参考图" @click.stop="actions?.branchInputs([id], 'imageGeneration')">图生图</el-button>
+      <el-button text size="small" title="创建视频生成节点，自动使用这张图作为首帧" @click.stop="actions?.branchInputs([id], 'videoGeneration')">转视频</el-button>
     </div>
     <div class="nodeFooter">
       <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
@@ -63,8 +68,10 @@ async function onFileChange(event: Event) {
 }
 
 async function dropFile(event: DragEvent) {
+  if ((event.dataTransfer?.files.length || 0) > 1) return; // The canvas imports a multi-file drop as separate nodes.
   const file = event.dataTransfer?.files?.[0];
   if (!file) return;
+  event.stopPropagation();
   if (!file.type.startsWith("image/")) return ElMessage.warning("请拖入图片文件");
   await applyFile(file);
 }
@@ -85,6 +92,7 @@ async function applyFile(file: File) {
 </script>
 
 <style scoped>
+.imageTools{display:flex;justify-content:center;gap:4px}.imageTools .el-button{margin:0}
 .mediaArea {
   position: relative;
   display: flex;
