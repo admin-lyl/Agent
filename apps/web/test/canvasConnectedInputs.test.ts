@@ -4,6 +4,20 @@ import { isStoryboardAssociationEdge, normalizeStoryboardEdges, toStoredEdge, ty
 import { filterTargets } from "../src/pages/canvas/nodeSpecs";
 
 describe("canvas generation text inputs", () => {
+  test("preserves Agent prompt and film connections through reload without creating storyboard associations", () => {
+    const nodes = [
+      { id:'script',type:'storyboardShot',position:{x:0,y:0},data:{label:'脚本',shotId:'s1',agentManaged:true} },
+      { id:'video',type:'videoGeneration',position:{x:200,y:0},data:{label:'视频',shotId:'s1',agentManaged:true} },
+      { id:'film',type:'videoMerge',position:{x:400,y:0},data:{label:'成片',agentManaged:true} },
+    ] as CanvasNode[];
+    const edges = [
+      {id:'prompt',source:'script',target:'video',sourceHandle:'text',targetHandle:'prompt',data:{kind:'textInput',agentManaged:true}},
+      {id:'film-input',source:'video',target:'film',sourceHandle:'video',targetHandle:'video',data:{kind:'filmInput',agentManaged:true}},
+    ] as CanvasEdge[];
+    expect(normalizeStoryboardEdges(nodes,edges).map(toStoredEdge)).toEqual(edges.map(toStoredEdge));
+    expect(normalizeStoryboardEdges(nodes,[])).toEqual([]);
+  });
+
   test("offers both image and video generation from a text output", () => {
     const targets = filterTargets({ type: "source", nodeType: "text", handleId: "text" });
     expect(targets.map(({ type }) => type)).toContain("imageGeneration");

@@ -1,61 +1,33 @@
 <template>
   <div class="canvasPage" :inert="leaving">
     <header class="canvasTopbar">
-      <button class="backButton" type="button" @click="leaveCanvas">
-        <IconArrowLeft :size="16" />
-        <span>{{ backLabel }}</span>
-      </button>
-      <img class="brandMark" src="/brand.png" alt="H3 Video" />
-      <span class="projectName" :title="projectName">{{ projectName }}</span>
-      <span class="projectSeparator">/</span>
-      <input
-        v-model="nameDraft"
-        class="canvasName"
-        aria-label="画布名称"
-        spellcheck="false"
-        @blur="commitName"
-        @keydown.enter.prevent="commitName"
-        @keydown.stop />
-      <el-dropdown trigger="click" @command="onCanvasCommand">
-        <el-button class="canvasSwitcher" :icon="IconLayoutGrid" :loading="loadingCanvases">
-          切换画布
-          <IconChevronDown :size="13" />
-        </el-button>
-        <template #dropdown>
-          <el-dropdown-menu class="canvasDropdown">
-            <el-dropdown-item
-              v-for="item in projectCanvases"
-              :key="item.id"
-              :command="item.id"
-              :disabled="item.id === canvasId">
-              <span class="canvasDropdownItem"><span>{{ item.name }}</span><small v-if="production?.canvasId === item.id">制作中</small><small v-else-if="item.id === canvasId">当前</small></span>
-            </el-dropdown-item>
-            <el-dropdown-item divided command="__create__"><IconPlus :size="14" />新建画布</el-dropdown-item>
-            <el-dropdown-item v-if="projectCanvases.length > 1" command="__delete__" class="deleteCanvasCommand">删除当前画布</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <span class="saveState" :class="saveStatus">{{ saveLabel }}</span>
-      <div class="topActions">
-        <generationTaskButton />
-        <el-button-group>
-          <el-button :icon="IconArrowBackUp" :disabled="!history.canUndo.value" @click="undo">撤销</el-button>
-          <el-button :icon="IconArrowForwardUp" :disabled="!history.canRedo.value" @click="redo">重做</el-button>
-        </el-button-group>
-        <el-button :icon="IconDeviceFloppy" :loading="saving" @click="save(true)">保存</el-button>
-        <el-button :icon="IconFolders" :type="assetsVisible ? 'primary' : 'default'" @click="toggleAssets">素材库</el-button>
-        <el-button :icon="IconMessageChatbot" :type="agentVisible ? 'primary' : 'default'" @click="agentVisible = !agentVisible">助手</el-button>
+      <div class="canvasUtilityPill">
+        <button class="backButton" type="button" :title="`返回${backLabel}`" :aria-label="`返回${backLabel}`" @click="leaveCanvas">
+          <IconArrowLeft :size="18" /><span class="visuallyHidden">{{ backLabel }}</span>
+        </button>
+        <button class="settingsButton" type="button" title="模型设置" aria-label="模型设置" @click="openModelSetup('text')"><IconSettings :size="18" /></button>
+      </div>
+      <div class="canvasIdentityPill">
+        <span class="projectName" :title="projectName">{{ projectName }}</span>
+        <span class="projectSeparator" aria-hidden="true" />
+        <input v-model="nameDraft" class="canvasName" aria-label="画布名称" spellcheck="false" @blur="commitName" @keydown.enter.prevent="commitName" @keydown.stop />
+        <span class="saveState" :class="saveStatus" :title="saveLabel" role="status"><span class="visuallyHidden">{{ saveLabel }}</span></span>
       </div>
     </header>
+    <div class="canvasViewSwitcher" role="group" aria-label="工作区视图">
+      <button type="button" :class="{ active: activeView === 'canvas' }" :aria-pressed="activeView === 'canvas'" @click="activeView = 'canvas'"><IconVector :size="15" />画布</button>
+      <button type="button" :class="{ active: activeView === 'document' }" :aria-pressed="activeView === 'document'" @click="activeView = 'document'"><IconFileText :size="15" />项目文件</button>
+    </div>
 
     <div
       ref="workspace"
       class="canvasWorkspace"
-      :class="{ edgesHidden: !showEdges, handMode: handModeActive }"
+      :class="{ edgesHidden: !showEdges, handMode: handModeActive, agentOpen: agentVisible }"
       @dblclick.capture="onCanvasDblClick"
       @dragover.prevent
       @drop="onDrop">
       <VueFlow
+        v-show="activeView === 'canvas'"
         :id="flowId"
         v-model:nodes="nodes"
         v-model:edges="edges"
@@ -86,14 +58,48 @@
         :edges-updatable="false"
         :disable-keyboard-a11y="true"
         @connect="onConnect">
-        <Background :gap="16" pattern-color="var(--el-border-color)" />
+        <Background :gap="16" pattern-color="#303236" />
         <canvasControls
           v-model:tool="tool"
           v-model:snap-enabled="snapEnabled"
           v-model:show-edges="showEdges"
           @arrange="arrangeCanvas"
+          @add="openToolbarAddMenu"
           @search="searchRef?.open()"
-          @upload="pickUpload" />
+          @upload="pickUpload">
+          <template #library>
+            <el-tooltip content="素材库" placement="top" :show-arrow="false" :hide-after="0">
+              <el-button class="toolButton" text aria-label="素材库" :aria-pressed="assetsVisible" :icon="IconFolders" :type="assetsVisible ? 'primary' : 'default'" @click="toggleAssets" />
+            </el-tooltip>
+          </template>
+          <template #actions>
+            <generationTaskButton icon-only />
+            <el-tooltip content="撤销（Ctrl+Z）" placement="top" :show-arrow="false" :hide-after="0">
+              <el-button class="toolButton" text aria-label="撤销" :icon="IconArrowBackUp" :disabled="!history.canUndo.value" @click="undo" />
+            </el-tooltip>
+            <el-tooltip content="重做（Ctrl+Shift+Z）" placement="top" :show-arrow="false" :hide-after="0">
+              <el-button class="toolButton" text aria-label="重做" :icon="IconArrowForwardUp" :disabled="!history.canRedo.value" @click="redo" />
+            </el-tooltip>
+            <el-tooltip content="保存（Ctrl+S）" placement="top" :show-arrow="false" :hide-after="0">
+              <el-button class="toolButton" text aria-label="保存" :icon="IconDeviceFloppy" :loading="saving" @click="save(true)" />
+            </el-tooltip>
+            <el-dropdown trigger="click" placement="top" @command="onCanvasCommand">
+              <el-button class="toolButton canvasSwitcher" text :icon="IconLayoutGrid" :loading="loadingCanvases" title="切换画布" aria-label="切换画布" />
+              <template #dropdown>
+                <el-dropdown-menu class="canvasDropdown">
+                  <el-dropdown-item v-for="item in projectCanvases" :key="item.id" :command="item.id" :disabled="item.id === canvasId">
+                    <span class="canvasDropdownItem"><span>{{ item.name }}</span><small v-if="production?.canvasId === item.id">制作中</small><small v-else-if="item.id === canvasId">当前</small></span>
+                  </el-dropdown-item>
+                  <el-dropdown-item divided command="__create__"><IconPlus :size="14" />新建画布</el-dropdown-item>
+                  <el-dropdown-item v-if="projectCanvases.length > 1 && !documentMeta.agentProject" command="__delete__" class="deleteCanvasCommand">删除当前画布</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </template>
+          <template #assistant>
+            <toonflowAgentButton v-if="!agentVisible" @open="agentVisible = true" />
+          </template>
+        </canvasControls>
         <canvasEmpty v-if="loaded && !nodes.length && !loading" @create="createAtCenter" />
         <selectionToolbar
           @duplicate="duplicateSelection"
@@ -112,6 +118,10 @@
           @close="closeAddMenu" />
         <nodeSearch ref="searchRef" />
       </VueFlow>
+      <projectFiles v-if="activeView === 'document'" :project-id="projectId" :project-name="projectName" :canvas-id="canvasId" :canvas-name="nameDraft" :nodes="nodes" :agent-open="agentVisible" @locate="locateProjectFile" @reference="addProjectReference" @changed="projectFilesChanged" />
+      <div v-if="activeView === 'document' && !agentVisible" class="documentAgentLauncher">
+        <toonflowAgentButton standalone @open="agentVisible = true" />
+      </div>
 
       <div v-if="loading" class="canvasLoading">
         <span class="spinner" aria-hidden="true" />
@@ -142,13 +152,9 @@
         aria-label="断开连接"
         @click="disconnectEdge" />
 
-      <agentPanel
-        v-if="agentVisible"
-        :canvas-id="canvasId"
-        :selected-shot="selectedAssistantShot"
-        :disabled="productionIsWorking(production)"
-        @apply="applyAssistantProposal"
-        @close="agentVisible = false" />
+      <creationAssistant v-if="agentVisible" ref="assistantPanel" id="agentPanel" :project-id="projectId" :canvas-id="canvasId"
+        :canvas-name="nameDraft" :selected-shot="selectedAssistantShot" :shot-ids="assistantShotIds" :selection-count="assistantSelectionCount" :load-error="agentError"
+        @retry="initializeAssistant" @close="agentVisible = false" />
 
       <assetLibrary
         v-if="assetsVisible"
@@ -185,15 +191,19 @@ import {
   IconArrowBackUp,
   IconArrowForwardUp,
   IconArrowLeft,
-  IconChevronDown,
   IconDeviceFloppy,
+  IconFileText,
   IconFolders,
   IconLayoutGrid,
-  IconMessageChatbot,
   IconPlus,
+  IconSettings,
   IconUnlink,
+  IconVector,
 } from "@tabler/icons-vue";
 import canvasControls from "./components/canvasControls.vue";
+import projectFiles from "./components/projectFiles.vue";
+import type { ProjectFileEntry, ProjectFileLocation } from "./projectFilesApi";
+import { projectFileDrafts } from "./projectFileDrafts";
 import generationTaskButton from "../../components/generationTaskButton.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
@@ -202,7 +212,12 @@ import imageTools, { type ImageEditResult } from './components/imageTools.vue';
 import addNodeMenu from "./components/addNodeMenu.vue";
 import canvasContextMenu, { type ContextMenuItem } from "./components/contextMenu.vue";
 import nodeSearch from "./components/nodeSearch.vue";
-import agentPanel from "./components/agentPanel.vue";
+import creationAssistant from './agent/creationAssistant.vue';
+import { readAssistantUi, updateAssistantUi } from './agent/assistantUi';
+import toonflowAgentButton from './agent/toonflowAgentButton.vue';
+import { agentContextKey } from './agent/agentContext';
+import { agentRequest } from './agent/agentApi';
+import { agentRunning, type AgentState } from '../../../../../shared/agentProject';
 import assetLibrary from "./components/assetLibrary.vue";
 import {
   assetDragType,
@@ -237,12 +252,12 @@ import { reusableInputKind } from '../../../../../shared/canvasInputs';
 import { syncVideoReworks } from "./videoReworkSync";
 import { openModelSetup } from "../../lib/modelSetup";
 import type { StoryboardPlan } from "../storyboard/storyboardApi";
-import { applyShotProposal, type AssistantProposal, type AssistantShot } from "./shotEditing";
+import type { AssistantShot } from "./shotEditing";
 import { productionIsWorking, syncProductionNodes } from "./productionSync";
 import { createSaveQueue } from "./saveQueue";
 
-const props = withDefaults(defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan; backLabel?: string }>(), { backLabel: "创作台" });
-const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas] }>();
+const props = withDefaults(defineProps<{ canvasId: string; canvasName: string; projectId: string; projectName: string; initialPrompt?: string; initialStoryboard?: StoryboardPlan; initialFocusNodeId?: string; backLabel?: string }>(), { backLabel: "创作台" });
+const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [canvas: ProjectCanvas & { focusNodeId?: string }] }>();
 
 const flowId = `h3-canvas-${props.canvasId}`;
 const flow = useVueFlow(flowId);
@@ -260,10 +275,12 @@ const dirty = ref(false);
 const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
 const nameDraft = ref(props.canvasName);
 const tool = ref<"move" | "hand" | "select">("move");
+const activeView = ref<'canvas' | 'document'>('canvas');
 const controlPressed = ref(false);
 const snapEnabled = ref(false);
 const showEdges = ref(true);
-const agentVisible = ref(!!props.initialStoryboard);
+const agentVisible = ref(true);
+const assistantPanel = ref<InstanceType<typeof creationAssistant>>();
 const assetsVisible = ref(false);
 const production = ref<ProductionState | null>(null);
 let productionAppliedAt = 0;
@@ -344,33 +361,25 @@ const selectedAssistantShot = computed<AssistantShot | undefined>(() => {
     targetDuration: data.targetDuration ?? data.duration, storyBeat: data.storyBeat, startState: data.startState,
     action: data.action, endState: data.endState, continuityNotes: data.continuityNotes, storyBible: data.storyBible };
 });
-
-function applyAssistantProposal(proposal: AssistantProposal, before: AssistantShot) {
-  if (productionIsWorking(production.value)) return void ElMessage.warning("请等待当前制作结束后再应用修改");
-  if (JSON.stringify(selectedAssistantShot.value) !== JSON.stringify(before)) return void ElMessage.warning("镜头内容已变化，请重新生成提案");
-  try {
-    history.commit();
-    applyShotProposal(nodes.value, selectedAssistantShot.value?.shotId || "", proposal);
-    history.commit();
-    ElMessage.success("修改已应用，后续镜头的承接状态已对齐；可手动生成新版本");
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "应用修改失败"); }
-}
+const assistantSelectionCount = computed(() => uniqueShotIds(flow.getSelectedNodes.value.map(node=>node.data.shotId)).length);
+const assistantShotIds = computed(() => uniqueShotIds(flow.getSelectedNodes.value.filter(node=>node.data.agentManaged).map(node=>node.data.shotId)));
 
 function uniqueShotIds(values: unknown[]) {
   return [...new Set(values.map((value) => typeof value === "string" ? value.trim() : "").filter(Boolean))];
 }
 
 function orderedShotIds() {
-  const canvasShotIds = uniqueShotIds(nodes.value
+  const ordinaryNodes = nodes.value.filter(node => !node.data.agentManaged);
+  const canvasShotIds = uniqueShotIds(ordinaryNodes
     .filter((node) => node.type === "videoGeneration" && node.data.shotId)
     .map((node) => node.data.shotId));
-  const storedOrder = uniqueShotIds(nodes.value
+  const storedOrder = uniqueShotIds(ordinaryNodes
     .find((node) => node.type === "videoMerge")?.data.shotOrder ?? []);
   if (storedOrder.length === canvasShotIds.length && storedOrder.every((id) => canvasShotIds.includes(id))) return storedOrder;
   const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
   const formalOrder = uniqueShotIds((storyboard?.shots ?? []).map((shot) => shot.id ?? shot.shotId));
   if (formalOrder.length && formalOrder.length === canvasShotIds.length && formalOrder.every((id) => canvasShotIds.includes(id))) return formalOrder;
-  return uniqueShotIds(nodes.value
+  return uniqueShotIds(ordinaryNodes
     .map((node, index) => ({ node, index }))
     .filter(({ node }) => node.type === "videoGeneration" && node.data.shotId)
     .sort((left, right) => Number(left.node.data.shotNumber || 0) - Number(right.node.data.shotNumber || 0) || left.index - right.index)
@@ -378,6 +387,7 @@ function orderedShotIds() {
 }
 
 function syncMergeNodeData(node: CanvasNode, shotOrder = orderedShotIds()) {
+  if (node.data.agentManaged) return false;
   let changed = false;
   const set = <K extends keyof H3NodeData>(key: K, value: H3NodeData[K]) => {
     if (JSON.stringify(node.data[key]) === JSON.stringify(value)) return;
@@ -407,7 +417,7 @@ function currentDocument() {
   return {
     nodes: nodes.value.map((node) => {
       const stored = toStoredNode(node);
-      if (node.type === "videoMerge") {
+      if (node.type === "videoMerge" && !node.data.agentManaged) {
         stored.data.label = shotOrder.length === 1 ? "成片输出" : "合并成片";
         stored.data.projectId = props.projectId;
         stored.data.canvasId = props.canvasId;
@@ -446,6 +456,112 @@ const saveQueue = createSaveQueue({
     saveStatus.value = state.status;
   },
   onError(error) { ElMessage.error(error instanceof Error ? error.message : "保存失败"); },
+});
+
+const agentState = ref<AgentState>();
+const agentBusy = ref(false);
+const agentError = ref('');
+const assistantConversationId = ref('default');
+let agentTimer: ReturnType<typeof setInterval> | undefined, agentDisposed = false, agentRefreshVersion = 0;
+let agentRefreshPending: Promise<void> | undefined;
+async function initializeAssistant() {
+  agentError.value = '';
+  try {
+    await agentRequest(`/api/projects/${encodeURIComponent(props.projectId)}/agent/initialize`, {canvasId:props.canvasId});
+    await refreshAgent(true);
+  } catch(error) { agentError.value=(error as Error).message; }
+}
+async function refreshAgent(force = false, replaceCanvas = false) {
+  if (!loaded.value || !force && agentBusy.value) return;
+  while (agentRefreshPending) {
+    if (!force) return;
+    await agentRefreshPending;
+  }
+  let finishRefresh!: () => void;
+  agentRefreshPending = new Promise<void>(resolve => { finishRefresh = resolve; });
+  const refreshVersion=agentRefreshVersion;
+  try {
+    const [state, document] = await Promise.all([agentRequest(`/api/projects/${encodeURIComponent(props.projectId)}/agent?`+new URLSearchParams({canvasId:props.canvasId,conversationId:assistantConversationId.value})), loadCanvas(props.canvasId)]);
+    if (agentDisposed || refreshVersion!==agentRefreshVersion) return;
+    agentState.value = state;agentError.value='';
+    if (replaceCanvas || !dirty.value && !saving.value && !nodes.value.some(node=>node.dragging)) {
+      const selected = new Set(nodes.value.filter(n => n.selected).map(n => n.id));
+      const oldIds = nodes.value.map(n=>n.id).join('|');
+      loaded.value = false;
+      nodes.value = (document.nodes as CanvasNode[]).map(node => ({...normalizeCanvasNode(node), selected:selected.has(node.id)}));
+      edges.value = document.edges as CanvasEdge[];
+      documentMeta.value = {...document.meta};
+      await nextTick(); loaded.value = true; saveQueue.initialize(persistedSnapshot());
+      if (oldIds !== nodes.value.map(n=>n.id).join('|')) history.reset();
+    }
+  } catch (error) { if(force) agentError.value=(error as Error).message; }
+  finally { agentRefreshPending = undefined; finishRefresh(); }
+}
+const removalRequests=new Map<string,string>();
+async function agentCommand(action:string, body:unknown = {}) {
+    if(agentBusy.value || !agentState.value)return false;
+    agentRefreshVersion++;
+    agentBusy.value = true;
+    try {
+      if(!await flushSave())return false;
+      const path = `/api/projects/${encodeURIComponent(props.projectId)}/agent`;
+      const payload={revision:agentState.value.revision,canvasId:props.canvasId,...body as object} as Record<string,unknown>;
+      if(action==='remove'){
+        const key=JSON.stringify(payload.targets);let requestId=removalRequests.get(key);
+        if(!requestId){requestId=crypto.randomUUID();removalRequests.set(key,requestId);}payload.requestId=requestId;
+      }
+      const response = await agentRequest(path+(action==='update'?'':'/'+action), payload, action==='update'?'PUT':'POST');
+      if(response.canvasId===props.canvasId)agentState.value=response;
+      if(action==='remove')removalRequests.delete(JSON.stringify(payload.targets));
+      await refreshAgent(true,true); return true;
+    } catch(error) { ElMessage.error((error as Error).message); await refreshAgent(true); return false; }
+    finally { agentBusy.value = false; }
+}
+async function addProjectReference(entry:ProjectFileEntry){
+  try{
+    if(entry.type==='node'){
+      const sourceCanvasId=entry.locations?.[0]?.canvasId;
+      if(!sourceCanvasId)throw Error('节点所属画布已不存在');
+      const ref=await agentRequest<import('../../../../../shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/nodes`,{canvasId:sourceCanvasId,nodeId:entry.name});
+      await refreshAgent(true);agentVisible.value=true;await nextTick();assistantPanel.value?.addReference(ref.id,sourceCanvasId);return;
+    }
+    const ref=await agentRequest<import('../../../../../shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/files`,{path:entry.path,name:entry.label});
+    await refreshAgent(true);agentVisible.value=true;await nextTick();assistantPanel.value?.addReference(ref.id);
+  }catch(error){ElMessage.error((error as Error).message);}
+}
+async function projectFilesChanged(change:{action:string;path:string;oldPath?:string}){
+  if(change.action==='trash'){
+    try{await agentRequest(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/missing`,{path:change.oldPath||change.path});await refreshAgent(true);assistantPanel.value?.checkReferences();}
+    catch(error){ElMessage.error('助手引用来源状态更新失败：'+(error as Error).message);}
+    return;
+  }
+  if(!['move','rename'].includes(change.action)||!change.oldPath)return;
+  try{
+    await agentRequest(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/moved`,{oldPath:change.oldPath,path:change.path});
+    await refreshAgent(true);
+    assistantPanel.value?.checkReferences();
+  }catch(error){ElMessage.error('助手引用来源更新失败：'+(error as Error).message);}
+}
+provide(agentContextKey, {
+  state: agentState, busy: agentBusy, command:agentCommand,
+  async switchConversation(conversationId){
+    assistantConversationId.value=conversationId;
+    await updateAssistantUi(props.projectId,{conversationId});
+    await refreshAgent(true);
+  },
+  async createConversation(title){
+    const conversation=await agentRequest<import('../../../../../shared/agentProject').AgentConversation>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/conversations`,{requestId:crypto.randomUUID(),...(title?{title}:{})});
+    assistantConversationId.value=conversation.id;
+    await updateAssistantUi(props.projectId,{conversationId:conversation.id});
+    await refreshAgent(true);
+    return conversation;
+  },
+  async renameConversation(conversationId,title){
+    await agentRequest(`/api/projects/${encodeURIComponent(props.projectId)}/agent/conversations/${encodeURIComponent(conversationId)}`,{title},'PUT');
+    await refreshAgent(true);
+  },
+  focus(id,canvasId) { if(canvasId&&canvasId!==props.canvasId)void locateProjectFile({canvasId,canvasName:'',nodeId:id||undefined});else void focusDocumentNode(id); },
+  openShot(shotId){ agentVisible.value=true;void nextTick().then(()=>assistantPanel.value?.editShot(shotId)); },
 });
 
 const historyDocument = createHistoryDocument();
@@ -540,6 +656,7 @@ function applyImageEdit(result: ImageEditResult) {
 }
 
 async function refreshProduction() {
+  if (documentMeta.value.agentProject) return;
   if (!loaded.value || productionRefreshing) return;
   productionRefreshing = true;
   try {
@@ -627,7 +744,7 @@ async function startProductionAction(action: "start" | "resume" | "merge" | "rem
 async function mergeOrStart() {
   if (production.value?.status === "stopping") throw new Error("项目正在停止，请等待取消确认后再继续");
   // “进入画布精修”后应以当前画布内容制作，先把刚编辑的提示词和参数落盘。
-  const mergeNode = nodes.value.find((node) => node.type === "videoMerge");
+  const mergeNode = nodes.value.find((node) => node.type === "videoMerge" && !node.data.agentManaged);
   if (mergeNode) syncMergeNodeData(mergeNode);
   if (!await flushSave()) throw new Error("画布尚未保存，无法开始制作");
   if (!production.value) return startProductionAction("start");
@@ -847,7 +964,16 @@ onMounted(async () => {
       seeded = true;
     }
     if (seeded) await save(true);
+    const assistantUi=await readAssistantUi(props.projectId).catch(()=>({visible:true} as Awaited<ReturnType<typeof readAssistantUi>>));
+    assistantConversationId.value=assistantUi.conversationId||'default';
+    agentVisible.value=assistantUi.visible??true;
+    await initializeAssistant();
+    agentTimer=setInterval(()=>{if(agentState.value)void refreshAgent();},1500);
     await refreshProduction();
+    if (props.initialFocusNodeId) {
+      await waitForNodeMeasurements();
+      await focusDocumentNode(props.initialFocusNodeId);
+    }
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : "未知错误";
     saveQueue.failLoading();
@@ -861,6 +987,7 @@ onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 
 onMounted(() => { void refreshProjectCanvases(); });
 
 onBeforeUnmount(() => {
+  agentDisposed = true;
   window.removeEventListener('video-rework-changed', refreshProduction);
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("keyup", onKeyup);
@@ -869,6 +996,7 @@ onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
   if (productionTimer) clearInterval(productionTimer);
+  if (agentTimer) clearInterval(agentTimer);
   if (loaded.value && !leaving.value) void save();
 });
 
@@ -895,6 +1023,10 @@ async function save(force = false): Promise<boolean> {
 }
 
 async function flushSave() {
+  if (!await projectFileDrafts(props.projectId).saveAll()) {
+    ElMessage.error('项目文件还有未保存的修改，请先处理保存错误或文件冲突。');
+    return false;
+  }
   if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
   if (loaded.value) history.commit();
   return save(true);
@@ -925,6 +1057,41 @@ function openAddMenu(
   addMenu.handle = handle;
   addMenu.sources = [];
 }
+
+function openToolbarAddMenu(event: MouseEvent) {
+  const bounds = workspace.value?.getBoundingClientRect();
+  if (!bounds) return;
+  openAddMenu(event.clientX, event.clientY, menuSpecs, flow.screenToFlowCoordinate({ x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }));
+}
+
+async function focusDocumentNode(id: string) {
+  activeView.value = 'canvas';
+  await nextTick();
+  flow.removeSelectedElements();
+  const node = flow.findNode(id);
+  if (node) flow.addSelectedNodes([node]);
+  await flow.fitView({ nodes: [id], padding: 0.4, maxZoom: 1.2, duration: 250 });
+}
+
+async function locateProjectFile(location: ProjectFileLocation) {
+  try {
+    if (location.canvasId === props.canvasId) {
+      if (location.nodeId) await focusDocumentNode(location.nodeId);
+      else activeView.value = 'canvas';
+      return;
+    }
+    if (!await flushSave()) throw new Error('当前画布尚未保存，请保存后重试。');
+    const detail = await getProject(props.projectId);
+    const target = detail.canvases.find(canvas => canvas.id === location.canvasId);
+    if (!target) throw new Error('关联画布已不存在，请刷新项目文件。');
+    emit('open-canvas', { ...target, focusNodeId: location.nodeId });
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打开关联画布失败');
+  }
+}
+
+watch(activeView, () => closeAllMenus());
+watch(agentVisible,value=>{if(loaded.value)void updateAssistantUi(props.projectId,{visible:value}).catch(error=>ElMessage.error(error.message));});
 
 function closeAddMenu() {
   addMenu.visible = false;
@@ -957,6 +1124,7 @@ function onGlobalPointerDown(event: PointerEvent) {
 }
 
 function onCanvasDblClick(event: MouseEvent) {
+  if (activeView.value !== 'canvas') return;
   const target = event.target as HTMLElement;
   if (!target.closest(".vue-flow__pane")) return;
   openAddMenu(event.clientX, event.clientY, menuSpecs);
@@ -1055,6 +1223,7 @@ function onConnect(connection: Connection) {
   if (exists) return;
   const target = flow.findNode(connection.target);
   const source = flow.findNode(connection.source);
+  if (target?.data.agentManaged && (agentRunning(agentState.value) || !['asset','image'].includes(String(target.data.agentKind)) || connection.targetHandle!=='reference' || !['asset','image','reference'].includes(String(source?.data.agentKind)))) return void ElMessage.info('暂停后可将项目参考或资产连接到图片节点；其他制作关系由工程维护');
   const sourcePort = specOf(source?.type)?.outputs.find(port => port.id === connection.sourceHandle);
   const targetPort = specOf(target?.type)?.inputs.find(port => port.id === connection.targetHandle);
   if (!sourcePort || !targetPort || sourcePort.dataType !== targetPort.dataType) return;
@@ -1166,6 +1335,7 @@ function selectedIds() {
 
 function copyNodes(ids: Set<string>) {
   if (!ids.size) return;
+  if(nodes.value.some(node=>ids.has(node.id)&&node.data.agentManaged)){clipboard=undefined;ElMessage.info('请让项目 Agent 添加或复制镜头，以保留工程引用');return;}
   clipboard = {
     nodes: nodes.value.filter((node) => ids.has(node.id)).map(toStoredNode),
     edges: edges.value.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map(toStoredEdge),
@@ -1236,8 +1406,28 @@ function collectWithChildren(id: string) {
   return ids;
 }
 
+async function removeAgentNodes(ids:Set<string>) {
+  if(agentBusy.value||agentRunning(agentState.value))return void ElMessage.info('请先暂停当前制作，再移除工程内容');
+  const managed=nodes.value.filter(node=>ids.has(node.id)&&node.data.agentManaged);
+  const targets=new Map<string,{kind:'shot'|'asset'|'reference';id:string}>();
+  for(const node of managed){
+    const kind=String(node.data.agentKind||'');
+    if(node.type==='canvasGroup')continue;
+    if(['image','video'].includes(kind)){
+      if(managed.some(other=>other.data.agentKind==='shot'&&other.data.targetId===node.data.targetId))continue;
+      return void ElMessage.info('分镜图和视频属于镜头；请在镜头卡片中选择“移除镜头”，已有文件与版本会保留');
+    }
+    if(!['shot','asset','reference'].includes(kind))return void ElMessage.info('需求和成片入口由工程保留；可以移除镜头、资产或资料');
+    targets.set(kind+':'+node.data.targetId,{kind:kind as 'shot'|'asset'|'reference',id:String(node.data.targetId)});
+  }
+  if(targets.size&&await agentCommand('remove',{targets:[...targets.values()]})){
+    const ordinary=nodes.value.filter(node=>ids.has(node.id)&&!node.data.agentManaged).map(node=>node.id);
+    if(ordinary.length)flow.removeNodes(ordinary,true);
+  }
+}
 function removeNode(id: string) {
   const ids = collectWithChildren(id);
+  if(nodes.value.some(node=>ids.has(node.id)&&node.data.agentManaged))return void removeAgentNodes(ids);
   flow.removeNodes([...ids], true);
 }
 
@@ -1246,12 +1436,14 @@ function deleteSelection() {
   if (!selected.length) return;
   const ids = new Set<string>();
   for (const node of selected) for (const id of collectWithChildren(node.id)) ids.add(id);
+  if(nodes.value.some(node=>ids.has(node.id)&&node.data.agentManaged))return void removeAgentNodes(ids);
   flow.removeNodes([...ids], true);
 }
 
 function groupSelection() {
   const selected = flow.getSelectedNodes.value.filter((node) => node.type !== "canvasGroup");
   if (selected.length < 2) return;
+  if(selected.some(node=>node.data.agentManaged))return void ElMessage.info('工程按镜头场景分组，可让项目 Agent 调整所属场景');
   const rect = getRectOfNodes(selected);
   const padding = 32;
   const header = 40;
@@ -1284,6 +1476,7 @@ function groupSelection() {
 function ungroupSelection() {
   const groups = flow.getSelectedNodes.value.filter((node) => node.type === "canvasGroup");
   if (!groups.length) return;
+  if(groups.some(node=>node.data.agentManaged))return void ElMessage.info('工程分组由镜头的场景设定维护');
   const ids = new Set(groups.map((node) => node.id));
   const positions = new Map(groups.map((node) => [node.id, { ...node.position }]));
   nodes.value = nodes.value
@@ -1318,6 +1511,7 @@ function onEdgeClick({ event, edge }: EdgeMouseEvent) {
 function disconnectEdge() {
   if (!edgeMenu.value) return;
   const edge = edges.value.find((item) => item.id === edgeMenu.value?.id);
+  if (edge?.data?.agentManaged && (agentRunning(agentState.value) || edge.targetHandle!=='reference')) {edgeMenu.value=undefined;return void ElMessage.info('暂停后可修改参考连线；分镜到视频和成片的关系由工程维护');}
   if (edge && !isStoryboardAssociationEdge(edge)) flow.removeEdges(edge.id);
   edgeMenu.value = undefined;
 }
@@ -1336,6 +1530,7 @@ async function onUploadChange(event: Event) {
 
 async function onDrop(event: DragEvent) {
   event.preventDefault();
+  if (activeView.value !== 'canvas') return;
   const point = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
   const candidate = event.dataTransfer?.getData('application/h3-image-result');
   if (candidate) {
@@ -1510,6 +1705,9 @@ function onKeydown(event: KeyboardEvent) {
   if (editing) return;
   const command = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
+  if (activeView.value === 'document') {
+    return;
+  }
   if (command && key === "z") { event.preventDefault(); event.shiftKey ? void redo() : void undo(); }
   else if (command && key === "y") { event.preventDefault(); void redo(); }
   else if (command && key === "c") { event.preventDefault(); copySelection(); }
@@ -1545,6 +1743,10 @@ function resetTemporaryHand() {
 
 <style scoped>
 .canvasPage {
+  --canvas-accent: #389cff;
+  --h3-accent: #389cff;
+  --h3-accent-ink: #fff;
+  position: relative;
   display: flex;
   width: 100%;
   height: 100dvh;
@@ -1554,44 +1756,77 @@ function resetTemporaryHand() {
 }
 
 .canvasTopbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 25;
   display: flex;
-  height: 52px;
-  flex: 0 0 52px;
+  max-width: calc(50% - 95px);
+  height: 36px;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--el-border-color);
-  background: var(--el-bg-color);
+  gap: 8px;
 }
 
-.backButton {
+.canvasUtilityPill,
+.canvasIdentityPill,
+.canvasViewSwitcher {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #3b3e42;
+  border-radius: 12px;
+  background: #1b1d1f;
+  box-shadow: 0 3px 14px #0003;
+}
+
+.canvasUtilityPill { flex: 0 0 auto; }
+.canvasIdentityPill { min-width: 0; padding: 3px 9px; }
+.backButton,
+.settingsButton {
+  display: grid;
+  place-items: center;
+  width: 30px;
   height: 30px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--el-border-radius-base);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--el-text-color-regular);
-  font-size: 12px;
+  color: #bdc2c9;
   cursor: pointer;
 }
 
-.backButton:hover {
-  border-color: var(--el-border-color);
-  color: var(--el-text-color-primary);
+.backButton:hover,
+.settingsButton:hover { background: #ffffff0c; color: #fff; }
+.backButton:focus-visible,
+.settingsButton:focus-visible,
+.canvasViewSwitcher button:focus-visible { outline: 2px solid var(--canvas-accent); outline-offset: 2px; }
+
+.canvasViewSwitcher {
+  position: absolute;
+  z-index: 25;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
-.brandMark {
-  display: block;
-  width: 38px;
-  height: 26px;
-  object-fit: contain;
+.canvasViewSwitcher button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: #9ba0a8;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
 }
+.canvasViewSwitcher button:hover { color: #e5e8ed; }
+.canvasViewSwitcher button.active { color: #fff; background: var(--canvas-accent); }
 
 .projectName {
-  max-width: 180px;
+  max-width: 105px;
   overflow: hidden;
   color: var(--el-text-color-secondary);
   font-size: 11px;
@@ -1599,15 +1834,16 @@ function resetTemporaryHand() {
   white-space: nowrap;
 }
 
-.projectSeparator { color: var(--el-text-color-placeholder); }
+.projectSeparator { width: 1px; height: 14px; margin: 0 3px; background: #41444a; flex-shrink: 0; }
 .canvasSwitcher { flex: 0 0 auto; }
 .canvasDropdownItem { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; }
 .canvasDropdownItem small { color: var(--el-color-primary); font-size: 10px; }
 .deleteCanvasCommand { color: var(--el-color-danger); }
 
 .canvasName {
-  width: min(280px, 30vw);
-  padding: 4px 8px;
+  width: 160px;
+  min-width: 70px;
+  padding: 4px 5px;
   border: 1px solid transparent;
   border-radius: var(--el-border-radius-small);
   outline: none;
@@ -1624,39 +1860,63 @@ function resetTemporaryHand() {
 }
 
 .saveState {
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: #788476;
 }
 
 .saveState.dirty {
-  color: var(--el-color-warning);
+  background: var(--el-color-warning);
 }
 
 .saveState.error {
-  color: var(--el-color-danger);
+  background: var(--el-color-danger);
 }
 
 .saveState.saving {
-  color: var(--el-color-primary);
+  background: var(--canvas-accent);
 }
 
-.topActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
+.visuallyHidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+.documentAgentLauncher {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 5;
+  transform: translateX(-50%);
 }
 
 .canvasWorkspace {
   position: relative;
   flex: 1;
   min-height: 0;
-  background: var(--el-bg-color);
+  background: #101113;
 }
 
 .canvasWorkspace :deep(.vue-flow) {
   width: 100%;
   height: 100%;
+}
+
+@media (min-width: 1101px) {
+  .canvasWorkspace.agentOpen :deep(.vue-flow) { width: calc(100% - var(--assistant-width, 448px)); }
+}
+
+@media (max-width: 960px) {
+  .canvasTopbar { max-width: calc(100% - 185px); }
+  .projectName, .projectSeparator { display: none; }
+  .canvasName { width: 140px; }
+  .canvasViewSwitcher { left: auto; right: 14px; transform: none; }
+}
+@media (max-width: 480px) {
+  .canvasTopbar { left: 8px; gap: 5px; max-width: calc(100% - 165px); }
+  .canvasIdentityPill { padding: 3px; }
+  .canvasName { width: 80px; min-width: 45px; }
+  .canvasViewSwitcher { right: 8px; }
 }
 
 .canvasWorkspace :deep(.vue-flow__pane) {

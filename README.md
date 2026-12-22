@@ -85,7 +85,7 @@
 - **多图生成**：Qwen-Image 按所选数量逐张请求并汇总到同一批次，选 4 张会逐步显示 4 张。每张保存后记录进度，刷新不会重新生成已完成的图片；失败或旧批次缺图时，可点击「补齐剩余 N 张」。详见[图片数量问题检查与修复](docs/image-generation-count-fix.md)。
 - **图片候选与批次**：生成节点支持多图预览、下载、历史批次和「采用」为独立图片节点；「转视频」建立首帧引用，设置视频模型后再生成。刷新、应用重启和创建响应丢失后可恢复已有记录，不自动重复生成。参数按模型支持情况开放。
 - **深链接**：`/?project=<id>&canvas=<id>` 可直接打开项目或画布，刷新不丢状态。
-- **创作助手**：右侧浮动面板，走 `/api/agent/chat` 的 SSE 通道（当前是占位实现，未接规划模型）。
+- **创作助手**：普通画布、空白项目和 Agent 工程使用同一助手，支持连续对话、附件引用、单镜提案、模型选择和制作进度。默认先出方案，确认应用后修改画布；草稿与面板状态可以恢复。用法见[创作助手说明](docs/agent-project.md)，A 轮实现及 B／C 轮范围见[统一创作助手改造方案](docs/unified-creation-assistant-plan.md)。
 
 ## 截图
 
@@ -153,7 +153,7 @@ Windows 构建会检查并修复生成目录和 EXE 的低完整性标签，避�
 
 首次打开无需登录，可以选择以下方式：
 
-- **配置 API**：选择文本、图片或视频用途，选择已支持的供应商/协议，填写自己的地址、API Key 和模型 ID。可读取模型目录或手动填写，单独检测连接，再保存为默认模型。目录和连接检查不会提交生成任务；视频目前支持 SiliconFlow 视频协议，不代表兼容任意供应商的视频 API。
+- **配置 API**：选择文本、图片或视频用途，选择已支持的供应商/协议，填写自己的地址、API Key 和模型 ID。可读取模型目录或手动填写，单独检测连接，再保存为默认模型。目录和连接检查不会提交生成任务；视频支持 SiliconFlow 视频协议及 [H3 公网视频 API](docs/h3-public-api.md)。H3 公网接口保留服务地址中的 `/h3` 前缀，无需手填模型 ID，支持文字生成、异步查询和带认证的视频下载；其它视频协议需对应适配器。
 - **连接本地模型**：检测常用的 H3 / ComfyUI、ComfyUI checkpoint 和 Qwen 分镜服务，也可填写其他端口。H3 检查工作流节点、权重和资源；图片检查所选 checkpoint；Qwen 服务受访问密钥保护时需要填写用户自己的密钥。通用 Ollama / Qwen 可使用“配置 API → OpenAI 兼容服务”，填写 `/v1` 地址并按实际情况选择无需密钥。
 - **安装本地模型**：进入第二版模型管理页，检测系统、NVIDIA 显卡、驱动、内存和磁盘空间，再确认存储位置、下载体积和模型条款。也可从“设置 → 本地模型管理”进入。
 - **稍后配置**：直接进入项目，创建、编辑、保存画布和素材；文本分镜可用本地规则模式。需要生成时可从节点或设置重新打开配置引导。
@@ -330,7 +330,11 @@ SQLite（`data/h3-video.sqlite`）只做索引与设置：
 | `DELETE` | `/api/assets/remove` | 删除素材或文件夹（递归） |
 | `GET` | `/api/projects/:id/assets?path=` | 读取项目内节点素材（支持 `Range`、`download=true`） |
 | `PUT` | `/api/projects/:id/assets?canvas=&node=&name=` | 把素材复制到 `<项目>/assets/<画布>/<节点>/`，返回地址 |
-| `POST` | `/api/agent/chat` | SSE 对话（占位） |
+| `POST` | `/api/projects/:id/agent/initialize` | 幂等初始化项目默认会话，保留普通画布内容 |
+| `GET` | `/api/projects/:id/agent?canvasId=…` | 统一助手消息、提案、模型及指定画布的制作状态 |
+| `POST` | `/api/projects/:id/agent/messages` | 按明确的画布、镜头范围和执行方式发送消息 |
+| `POST` | `/api/projects/:id/agent/proposals` | 应用／放弃提案，或应用并开始制作；校验内容修订和请求去重 |
+| `POST` | `/api/agent/chat` | 已退役，返回 `410 ASSISTANT_UNIFIED`；单镜修改使用统一助手 |
 | `GET` | `/api/model/health` | H3 服务、节点、模型清单与资源健康检查 |
 | `POST` | `/api/model/video` | 提交本地 MiniMax H3 视频任务，立即返回 HTTP 202 和 promptId |
 | `GET` | `/api/model/video/status/:promptId` | 查询排队、运行、完成或失败状态，完成时返回视频地址 |

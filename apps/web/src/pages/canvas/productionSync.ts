@@ -4,12 +4,16 @@ import type { H3NodeData } from "./nodeSpecs";
 export const productionIsWorking = (state: Pick<ProductionState, "status"> | null) =>
   !!state && ["queued", "generating", "checking", "merging", "stopping"].includes(state.status);
 
-export function syncProductionNodes(nodes: Array<{ type?: string; data: H3NodeData }>, state: ProductionState | null, lastAppliedAt: number) {
+export function syncProductionNodes(nodes: Array<{ id?: string; type?: string; data: H3NodeData }>, state: ProductionState | null, lastAppliedAt: number) {
   const working = productionIsWorking(state);
-  const videoNodes = nodes.filter((node) => node.type === "videoGeneration" && node.data.shotId);
+  const scope = state?.canvasScope;
+  const targets = scope ? nodes.filter((node) =>
+    node.type === "videoGeneration" && !!node.data.shotId && scope.shotIds.includes(node.data.shotId)
+    || node.type === "videoMerge" && node.id === scope.mergeNodeId) : nodes;
+  const videoNodes = targets.filter((node) => node.type === "videoGeneration" && node.data.shotId);
   const wasManaged = new Map(videoNodes
     .map((node) => [node.data.shotId!, node.data.productionManaged === true]));
-  for (const node of nodes) if (node.type === "videoGeneration") node.data.productionManaged = working;
+  for (const node of targets) if (node.type === "videoGeneration") node.data.productionManaged = working;
   if (!state || !working && state.updatedAt <= lastAppliedAt) return lastAppliedAt;
 
   // 第一遍先解析所有镜头的最终选片，避免子节点排在父节点前时读取到父节点旧 URL。
@@ -37,7 +41,7 @@ export function syncProductionNodes(nodes: Array<{ type?: string; data: H3NodeDa
   }
 
   // 第二遍应用节点状态及依赖候选；此时任何画布顺序都使用同一批最终选片。
-  for (const node of nodes) {
+  for (const node of targets) {
     if (node.type === "videoMerge") {
       Object.assign(node.data, { status: state.merge.status === "pending" ? "idle" : state.merge.status,
         url: state.merge.output, message: state.merge.error || state.stage, progress: state.progress,

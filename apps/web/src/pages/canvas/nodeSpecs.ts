@@ -45,6 +45,8 @@ export type PendingVideoVersion = {
 };
 
 export type H3NodeData = {
+  needsUpdate?: boolean;
+  agentManaged?: boolean; agentKind?: string; targetId?: string; taskStatus?: string; readStatus?: string; selectedTaskId?: string; modelName?: string; versions?: {id:string;url:string;createdAt:number}[];
   attachmentId?: string;
   attachmentUrl?: string;
   imageEdit?: { sourceUrl: string; maskUrl: string; mode: 'inpaint' | 'expand' };

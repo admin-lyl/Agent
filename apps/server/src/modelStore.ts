@@ -12,6 +12,7 @@ export const adapters = [
   { id: "local-qwen-storyboard", label: "本地 Qwen 分镜服务", taskType: "text", implemented: true },
   { id: "comfyui-h3-video", label: "ComfyUI · MiniMax H3", taskType: "video", implemented: true },
   { id: "siliconflow-video", label: "SiliconFlow 视频", taskType: "video", implemented: true },
+  { id: "h3-public-video", label: "H3 公网视频", taskType: "video", implemented: true },
   { id: "comfyui-checkpoint-image", label: "ComfyUI · Checkpoint 图片", taskType: "image", implemented: true },
   { id: "siliconflow-image", label: "SiliconFlow 图片", taskType: "image", implemented: true },
   { id: "openai-images", label: "OpenAI Images", taskType: "image", implemented: true },

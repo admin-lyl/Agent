@@ -49,7 +49,7 @@ const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>(
 const production = inject(productionContextKey, undefined);
 const busy = ref(false);
 const flow = useVueFlow();
-const shots = computed(() => timelineShots(flow.getNodes.value, props.data.shotOrder));
+const shots = computed(() => timelineShots(flow.getNodes.value.filter(node => !node.data.agentManaged), props.data.shotOrder));
 const totalDuration = computed(() => shots.value.reduce((total, shot) => total + (Number.isFinite(shot.duration) ? shot.duration : 0), 0));
 const timelineError = computed(() => { const shot = shots.value.find((item) => item.error); return shot ? shot.title + "：" + shot.error : ""; });
 const durationDifference = computed(() => {

@@ -42,6 +42,8 @@ beforeEach(async () => {
     }
     if (path === "/qwen/api/storyboard/test") return Response.json({ status: "complete", result: { title: "Local Qwen test", durationSeconds: 5, shots: [{ script: "海边", videoPrompt: "海边", seconds: 5 }] } });
     if (request.headers.get("authorization") !== `Bearer ${secret}`) return Response.json({ error: { message: "Invalid API Key" } }, { status: 401 });
+    if (path === '/h3/health') return Response.json({ ok: true, service: 'H3 LongVideo Plus' });
+    if (path === '/h3/api/defaults') return Response.json({ settings: { quantization: 'fp8', fps: 24 } });
     if (path === "/v1/models") return Response.json({ data: [{ id: "mock-text" }, { id: "mock-image" }] });
     if (path === "/v1/chat/completions") {
       generated++;
@@ -67,6 +69,29 @@ function cloud(overrides: Record<string, unknown> = {}) {
 function legacyQwen(overrides: Record<string, unknown> = {}) {
   return { requestId: crypto.randomUUID(), presetId: "qwen-storyboard", taskType: "text", baseUrl: `${remote.url}legacy-qwen`, modelKey: "qwen-storyboard", credential: secret, authType: "bearer", ...overrides };
 }
+
+test('H3 public video setup exposes the correct adapter and saves encrypted reusable defaults without generation', async () => {
+  const setup = await request('/api/settings/setup');
+  const preset = setup.data.presets.find((item: any) => item.id === 'h3-public');
+  expect(preset).toMatchObject({ location: 'self-hosted', authType: 'bearer', capabilities: [{ taskType: 'video', adapterType: 'h3-public-video', modelKey: 'h3-public-video' }] });
+  const input = cloud({ presetId: preset.id, taskType: 'video', baseUrl: `${remote.url}h3`, modelKey: preset.capabilities[0].modelKey });
+  const saved = await request('/api/settings/setup/connection', input);
+  expect(saved.status).toBe(200);
+  expect(saved.data.defaults.video).toBe(saved.data.model.id);
+  expect(saved.data.provider.location).toBe('self-hosted');
+  expect(saved.data.model.routes[0].adapterType).toBe('h3-public-video');
+  const connection = { providerId: saved.data.provider.id, adapterType: 'h3-public-video' };
+  expect((await request('/api/settings/providers/probe', connection)).data.authentication).toBe('passed');
+  expect((await request('/api/settings/providers/catalog', connection)).data).toEqual([{ modelKey: 'h3-public-video', displayName: 'H3 公网视频（文字生成）' }]);
+  expect(serviceRequests.every(path => ['/h3/health', '/h3/api/defaults'].includes(path))).toBe(true);
+  expect(JSON.stringify(saved)).not.toContain(secret);
+  const stored = runtime.database.query('SELECT secret FROM model_providers WHERE id=?').get(saved.data.provider.id) as { secret: string };
+  expect(stored.secret).not.toContain(secret);
+  await runtime.close(); runtime = await startServer({ dataDirectory: directory });
+  expect((await request('/api/settings/setup/connection', input)).data.model.id).toBe(saved.data.model.id);
+  expect((await request('/api/settings/model-defaults')).data.video).toBe(saved.data.model.id);
+  expect(generated).toBe(0);
+});
 
 test("a clean install opens and saves projects without models; skipping setup survives restart", async () => {
   expect((await request("/api/settings/providers")).data).toEqual([]);

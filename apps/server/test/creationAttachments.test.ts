@@ -80,6 +80,33 @@ test('OpenAI and Anthropic optimization receive image bytes and decoded text; no
   expect(sentInput(fixture.textRequests.at(-1)).prompt).toContain('蓝色玻璃茶杯');
 });
 
+test('JSON attachments preserve text in previews, model context and project assets with text size limits', async () => {
+  const source = '{\n  "角色": "红衣女孩",\n  "镜头": [{ "描述": "雨夜车站", "时长": 5 }]\n}\n';
+  const uploaded = await upload('分镜.JSON', source);
+  expect(uploaded.status).toBe(201);
+  expect(uploaded.data).toMatchObject({ name: '分镜.JSON', kind: 'text', mimeType: 'application/json' });
+  const preview = await fetch(fixture.runtime.url + '/api/creation-attachments/' + uploaded.data.id + '/content');
+  expect(preview.headers.get('content-type')).toContain('application/json');
+  expect(await preview.text()).toBe(source);
+  const utf16 = await upload('角色.json', Buffer.concat([Buffer.from([255,254]), Buffer.from(source, 'utf16le')]));
+  expect(utf16.status).toBe(201);
+  expect(await (await fetch(fixture.runtime.url + '/api/creation-attachments/' + utf16.data.id + '/content')).text()).toBe(source);
+  expect((await upload('过大.json', JSON.stringify({ text: 'x'.repeat(attachmentLimits.textBytes) }))).status).toBe(400);
+  expect((await upload('二进制.json', Buffer.from([0xff,0x00]))).status).toBe(400);
+  const optimized = await api('/api/video-prompt/optimize', { prompt, textModelId: 'text-a', attachmentIds: [uploaded.data.id] });
+  expect(optimized.status).toBe(200);
+  expect(typeof content(fixture.textRequests.at(-1))).toBe('string');
+  expect(sentInput(fixture.textRequests.at(-1)).prompt).toContain(source);
+  const created = await api('/api/projects', { name: 'JSON 创作', directory, originalPrompt: prompt, attachmentIds: [uploaded.data.id] });
+  expect(created.status).toBe(201);
+  const canvas = (await api('/api/canvases/' + created.data.firstCanvas.id)).data;
+  expect(canvas.nodes).toHaveLength(1);
+  expect(canvas.nodes[0]).toMatchObject({ type: 'text', data: { text: source, attachmentId: uploaded.data.id } });
+  const url = new URL(canvas.nodes[0].data.attachmentUrl, fixture.runtime.url);
+  expect(url.searchParams.get('path')).toEndWith('.json');
+  expect(await (await fetch(url)).text()).toBe(source);
+});
+
 test('storyboard analysis and planning receive references; project preserves assets without assigning a first frame', async () => {
   const files = await references(), attachmentIds = files.map(file => file.id);
   const input = { prompt, attachmentIds, textMode: 'model', textModelId: 'vision', duration: 5, shots: 1 };
@@ -150,6 +177,8 @@ test('invalid or excessive references and overlong context fail without a model 
 
 test('desktop drafts and attachment contents survive backend restart on a new port', async () => {
   const attachments = await references();
+  const jsonText = '{"人物":"红衣女孩"}';
+  attachments.push((await upload('角色.json', jsonText)).data);
   const draft = { version: 1, draftId: 'draft', prompt, textMode: 'model', textModelId: 'vision', saveDirectory: '', attachments, useAttachmentImages: false };
   expect((await api('/api/ui-state/h3-creation-draft-v1', { value: draft }, 'PUT')).status).toBe(200);
   const studio = { version: 1, draftId: 'studio', prompt, generationType: 'video', textChoice: 'vision', imageModelId: 'gpt-image', params, originalPrompt: '', suggestion: null, creation: null, attachments, useAttachmentImages: false };
@@ -162,6 +191,7 @@ test('desktop drafts and attachment contents survive backend restart on a new po
     const response = await fetch(restarted.url + '/api/creation-attachments/' + attachments[0].id + '/content');
     expect(Buffer.from(await response.arrayBuffer())).toEqual(fixturePng(1));
     expect(readFileSync(join(directory, 'creation-attachments', attachments[0].id))).toEqual(fixturePng(1));
+    expect(await (await fetch(restarted.url + '/api/creation-attachments/' + attachments[2].id + '/content')).text()).toBe(jsonText);
   } finally { await restarted.close(); }
 });
 

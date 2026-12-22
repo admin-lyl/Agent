@@ -93,7 +93,7 @@ try {
   await click(".homeTopbar .generationTaskButton");
   await click(".taskActions button");
   await until("!!document.querySelector('.canvasPage')", "source canvas");
-  await click(".canvasTopbar .generationTaskButton");
+  await click(".canvasControls .generationTaskButton");
   await until("document.querySelector('.samplingLabel')?.textContent.includes('19/20')", "shared canvas task state");
   passed.push("Open canvas navigates to the correct project; canvas and homepage share one task state");
   fixture.controls.phase = "decoding"; fixture.broadcast();

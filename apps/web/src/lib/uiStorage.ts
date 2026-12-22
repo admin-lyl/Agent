@@ -2,15 +2,20 @@ import type { ImageParams } from '../../../../shared/imageGeneration';
 import type { CreationAttachment } from '../../../../shared/creationAttachments';
 import type { OptimizationOptions, OptimizationMetadata } from '../../../../shared/promptOptimization';
 import type { ImageCreationInput, CanvasCreationInput } from '../pages/workspace/workspaceApi';
+import type { AgentSettings, AgentCreationInput } from "../../../../shared/agentProject";
+export type AgentDraft = { version: 1; draftId: string; projectId: string; prompt: string; attachments: CreationAttachment[]; referenceIds: string[];
+  referenceVersions?: Record<string,string>; canvasId?: string; scopeShotId?: string; settings?: AgentSettings; pendingContent?: string };
+export type AssistantUi = { visible?: boolean; width?: number; height?: number; draft?: AgentDraft; drafts?: Record<string, AgentDraft>; conversationId?: string };
 export type StudioEntry = { version: 1; mode: 'conversation' | 'canvas'; creation: CanvasCreationInput | null };
 export type StudioDraft = {
   attachments?: CreationAttachment[]; useAttachmentImages?: boolean;
-  version: 1; draftId: string; prompt: string; generationType: 'video' | 'image'; textChoice: string; imageModelId: string;
+  version: 1; draftId: string; prompt: string; generationType: 'video' | 'image' | 'agent'; textChoice: string; imageModelId: string;
   params: ImageParams; originalPrompt: string;
   paramsByModel?: Record<string, ImageParams>;
   optimizationOptions?: OptimizationOptions;
   suggestion: { prompt: string; modelId: string; modelName: string; context: string; optimization?: OptimizationMetadata } | null;
   creation: ImageCreationInput | null;
+  agentSettings?: AgentSettings; agentCreation?: AgentCreationInput | null;
 };
 export type CreationDraft = {
   attachments?: CreationAttachment[]; useAttachmentImages?: boolean;
@@ -22,6 +27,8 @@ export type CreationDraft = {
   saveDirectory: string;
 };
 export type UiState = {
+  "h3-agent-draft-v1": AgentDraft | null;
+  "h3-assistant-ui-v1": { version: 1; projects: Record<string, AssistantUi> } | null;
   "h3-studio-entry-v1": StudioEntry | null;
   "h3-home-layout-v1": { version: 1; sidebarCollapsed: boolean } | null;
   "h3-creation-draft-v1": CreationDraft | null;
@@ -29,7 +36,7 @@ export type UiState = {
   "h3-studio-draft-v1": StudioDraft | null;
 };
 type Key = keyof UiState;
-const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1", "h3-home-layout-v1", "h3-studio-entry-v1"];
+const keys: Key[] = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1", "h3-home-layout-v1", "h3-studio-entry-v1", "h3-agent-draft-v1", "h3-assistant-ui-v1"];
 
 export function createUiStorage(options: {
   desktop: boolean;
@@ -45,6 +52,7 @@ export function createUiStorage(options: {
   function localValue(key: Key): UiState[Key] {
     try {
       const value = JSON.parse(options.local.getItem(key) || "null");
+      if (key === 'h3-assistant-ui-v1') return value?.version === 1 && value.projects && typeof value.projects === 'object' ? value : null;
       if (key === "h3-studio-entry-v1") return value?.version === 1 && ['conversation', 'canvas'].includes(value.mode) && (value.creation === null || (typeof value.creation?.requestId === 'string' && typeof value.creation?.name === 'string' && typeof value.creation?.directory === 'string')) ? value : null;
       if (key === "h3-home-layout-v1") return value?.version === 1 && typeof value.sidebarCollapsed === "boolean" ? { version: 1, sidebarCollapsed: value.sidebarCollapsed } : null;
       if (key === "h3-recent-save-directories-v1") return Array.isArray(value) && value.every(item => typeof item === "string") ? value.slice(0, 5) : null;

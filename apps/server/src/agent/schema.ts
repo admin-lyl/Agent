@@ -1,0 +1,21 @@
+import { z } from 'zod';
+
+const id = z.string().trim().min(1).max(128), refs = z.array(id).max(16).default([]);
+const assetSchema = z.object({ id, kind: z.enum(['character','look','view','scene','prop','product']), title: z.string().min(1).max(200), prompt: z.string().max(8000),
+  parentId: id.optional(), adoptedReferenceId: id.optional(), referenceIds: refs, locked: z.boolean().default(false) });
+const shotSchema = z.object({ id, title: z.string().max(200), scene: z.string().max(128).default('镜头'), script: z.string().max(8000), prompt: z.string().max(10000),
+  duration: z.number().positive().max(120), camera: z.string().max(1000).default(''), narration: z.string().max(2000).default(''), subtitle: z.string().max(2000).default(''), assetIds: refs, referenceIds: refs, locked: z.boolean().default(false) });
+export const agentArtifactsSchema = z.object({ title: z.string().max(200), script: z.string().max(24000), characters: z.string().max(6000).default(''),
+  setting: z.string().max(4000).default(''), style: z.string().max(2000).default(''), assets: z.array(assetSchema).max(40).default([]), shots: z.array(shotSchema).max(24),
+  output: z.object({ width: z.number().int().min(128).max(4096).multipleOf(2), height: z.number().int().min(128).max(4096).multipleOf(2), fps: z.number().int().min(12).max(60) }).default({ width: 1280, height: 720, fps: 24 }) });
+export const agentGoalSchema = z.enum(['plan', 'images', 'video', 'film']);
+export const agentStageSchema = z.enum(['planning', 'assets', 'images', 'video', 'film']);
+const operation = { operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), revision: z.number().int().nonnegative() };
+export const projectWriteSchema = z.object({ ...operation, goal: agentGoalSchema, artifacts: agentArtifactsSchema }).strict();
+export const mediaGenerateSchema = z.object({ ...operation, kind: z.enum(['asset', 'image', 'video']), targetIds: z.array(id).min(1).max(40) }).strict();
+export const productionMergeSchema = z.object(operation).strict();
+export const stageDeliverSchema = z.object({ ...operation, stage: agentStageSchema, summary: z.string().trim().min(1).max(2000) }).strict();
+export const canvasProposeSchema = z.object({ ...operation, summary: z.string().trim().min(1).max(2000),
+  patches: z.array(z.object({ nodeId: id, changes: z.object(Object.fromEntries(
+    ['label', 'text', 'script', 'prompt', 'camera', 'transition', 'storyBeat', 'action', 'endState'].map(key => [key, z.string().max(12000).optional()])
+  )).strict().refine(value => Object.keys(value).length > 0, '请提供修改字段') }).strict()).min(1).max(48) }).strict();

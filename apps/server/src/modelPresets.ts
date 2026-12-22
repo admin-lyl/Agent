@@ -3,7 +3,7 @@ import type { TaskType } from "./modelStore";
 type Capability = { taskType: TaskType; adapterType: string; modelHint: string; modelKey?: string };
 export type ConnectionPreset = {
   id: string; name: string; providerType: string; baseUrl: string;
-  location: "cloud" | "local"; authType: "bearer" | "anthropic-api-key" | "none";
+  location: "cloud" | "local" | "self-hosted"; authType: "bearer" | "anthropic-api-key" | "none";
   capabilities: Capability[];
 };
 const chat = (modelHint: string): Capability => ({ taskType: "text", adapterType: "openai-chat", modelHint });
@@ -19,4 +19,5 @@ export const connectionPresets: ConnectionPreset[] = [
   { id: "comfyui-h3", name: "本地 H3 / ComfyUI", providerType: "comfyui", baseUrl: "http://127.0.0.1:8188", location: "local", authType: "none", capabilities: [{ taskType: "video", adapterType: "comfyui-h3-video", modelKey: "minimax-h3-local", modelHint: "MiniMax H3" }] },
   { id: "comfyui-image", name: "本地 ComfyUI 图片", providerType: "comfyui", baseUrl: "http://127.0.0.1:8188", location: "local", authType: "none", capabilities: [{ taskType: "image", adapterType: "comfyui-checkpoint-image", modelHint: "读取并选择已有的 checkpoint" }] },
   { id: "qwen-storyboard", name: "本地 Qwen 分镜服务", providerType: "qwen", baseUrl: "http://127.0.0.1:8399", location: "local", authType: "none", capabilities: [{ taskType: "text", adapterType: "local-qwen-storyboard", modelKey: "qwen-storyboard", modelHint: "Qwen 分镜服务" }] },
+  { id: "h3-public", name: "H3 公网视频", providerType: "h3-public", baseUrl: "", location: "self-hosted", authType: "bearer", capabilities: [{ taskType: "video", adapterType: "h3-public-video", modelKey: "h3-public-video", modelHint: "H3 公网视频（文字生成）" }] },
 ];

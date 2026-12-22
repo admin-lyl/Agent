@@ -39,6 +39,12 @@ describe('Toonflow canvas references', () => {
     expect(referenceError('comfyui-h3-video', 'minimax-h3-local', 'video', 3)).toContain('最多支持 2');
     expect(referenceError('siliconflow-video', 'MiniMaxAI/MiniMax-H3', 'video', 2)).toBe('');
     expect(referenceError('siliconflow-image', 'Qwen/Qwen-Image', 'image', 1)).toContain('仅支持文字');
+    expect(referenceError('siliconflow-image', 'Qwen/Qwen-Image-Edit-2509', 'image', 3)).toBe('');
+    expect(referenceError('siliconflow-image', 'Qwen/Qwen-Image-Edit-2509', 'image', 4)).toContain('最多支持 3');
+    expect(referenceError('siliconflow-image', 'Qwen/Qwen-Image-Edit-2509', 'image', 0)).toContain('至少 1 张');
+    expect(referenceError('siliconflow-image', 'Qwen/Qwen-Image-Edit', 'image', 2)).toContain('最多支持 1');
+    expect(referenceError('siliconflow-image', 'Kwai-Kolors/Kolors', 'image', 1)).toBe('');
+    expect(referenceError('siliconflow-image', 'unknown-edit', 'image', 1)).toContain('仅支持文字');
     expect(referenceError('openai-images', 'gpt-image-1', 'image', 3)).toBe('');
   });
   test('legacy attachment links render on the image reference port and retain live reuse after saving', () => {

@@ -117,52 +117,14 @@ async function requestAssistant(body: unknown) {
   });
 }
 
-describe("single-shot assistant API", () => {
-  test("returns a proposal without writing the canvas and uses the official story bible with current edits", async () => {
-    const fixture = assistantFixture();
-    const before = readFileSync(fixture.file, "utf8");
-    plannerResult = { shots: [{ script: "女孩轻轻回头", videoPrompt: "黄昏海边轻轻回头", camera: "特写", endState: "女孩目光停在朋友身上", shotId: "unknown", targetDuration: 15 }] };
+describe("retired single-shot endpoint", () => {
+  test("directs old clients to the unified assistant without invoking a planner or changing the canvas", async () => {
+    const fixture = assistantFixture(), before = readFileSync(fixture.file, "utf8");
     const response = await requestAssistant(fixture.body);
-    const payload = await response.json() as { data: { proposal: Record<string, unknown> } };
-    expect(response.status).toBe(200);
-    expect(payload.data.proposal).toMatchObject({ shotId: "shot-1", source: "qwen", script: "女孩轻轻回头" });
-    expect(payload.data.proposal).not.toHaveProperty("targetDuration");
-    expect(receivedPlanningBrief).toContain(fixture.shot.script);
-    expect(receivedPlanningBrief).toContain(fixture.storyBible.characters);
-    expect(receivedPlanningBrief).toContain(fixture.storyBible.setting);
-    expect(receivedPlanningBrief).not.toContain("旧快照人物");
-    expect(receivedPlanningBrief).not.toContain("旧快照环境");
-    expect(readFileSync(fixture.file, "utf8")).toBe(before);
-    expect(database!.query("SELECT updatedAt FROM canvases WHERE id = ?").get("canvas-1")).toEqual({ updatedAt: 1 });
-  });
-
-  test("returns an explicitly labeled rule proposal when the planner is unavailable", async () => {
-    const fixture = assistantFixture();
-    const response = await requestAssistant(fixture.body);
-    const payload = await response.json() as { data: { proposal: Record<string, unknown> } };
-    expect(response.status).toBe(200);
-    expect(payload.data.proposal).toMatchObject({ source: "rules", shotId: "shot-1" });
-    expect(payload.data.proposal.script).toBe(fixture.shot.script + "\n修改要求（待生成时执行）：动作更克制");
-  });
-
-  test("rejects unknown canvases, unknown shots, and missing projects", async () => {
-    const fixture = assistantFixture();
-    expect((await requestAssistant({ ...fixture.body, canvasId: "unknown" })).status).toBe(404);
-    const wrongShot = await requestAssistant({ ...fixture.body, shot: { ...fixture.shot, shotId: "unknown" } });
-    expect(wrongShot.status).toBe(400);
-    expect((await wrongShot.json() as { message: string }).message).toBe("选中的镜头不属于此画布");
-    database!.query("DELETE FROM projects WHERE id = ?").run("project-1");
-    const missingProject = await requestAssistant(fixture.body);
-    expect(missingProject.status).toBe(404);
-    expect((await missingProject.json() as { message: string }).message).toBe("项目不存在");
-  });
-
-  test("rejects oversized combined context before calling the planner", async () => {
-    const fixture = assistantFixture();
-    const response = await requestAssistant({ ...fixture.body, shot: { ...fixture.shot, script: "长".repeat(6000), videoPrompt: "长".repeat(6000) } });
-    expect(response.status).toBe(400);
-    expect((await response.json() as { message: string }).message).toContain("当前镜头与故事设定过长");
+    expect(response.status).toBe(410);
+    expect((await response.json() as { errorCode: string }).errorCode).toBe("ASSISTANT_UNIFIED");
     expect(receivedPlanningBrief).toBe("");
+    expect(readFileSync(fixture.file, "utf8")).toBe(before);
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createH3Client } from "./h3Client";
 import { modelRequest } from "./modelText";
+import { probeH3Public } from './h3Public';
 import { adapters, modelError, normalizeBaseUrl, providerSchema, restoreMaskedHeaders, type ModelStore, type ResolvedModel, type TaskType } from "./modelStore";
 
 export function draftConnection(store: ModelStore, body: Record<string, any>): ResolvedModel {
@@ -33,6 +34,7 @@ export type ConnectionCheck = {
 export async function probeConnection(model: ResolvedModel, timeoutMs = 10_000): Promise<ConnectionCheck> {
   const common = { checkedAt: Date.now() };
   const signal = AbortSignal.timeout(timeoutMs);
+  if (model.route.adapterType === 'h3-public-video') return probeH3Public(model, signal);
   if (model.route.adapterType === "comfyui-h3-video") {
     const health = await createH3Client({ baseUrl: model.baseUrl }).health(signal);
     return { ...health, ...common, endpoint: health.reachable ? "passed" : "failed", authentication: "not-applicable", model: health.ready ? "passed" : "failed", message: health.error || "H3 服务、工作流节点和模型已就绪" };

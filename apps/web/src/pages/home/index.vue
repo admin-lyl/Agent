@@ -62,17 +62,17 @@
           </div>
           <form v-show="creationEntry === 'conversation'" id="conversation-entry-panel" role="tabpanel" aria-labelledby="conversation-entry-tab" class="promptComposer" :class="{ draggingAttachments }" @submit.prevent="startCreating" @click="focusComposer" @dragenter="dragAttachments" @dragover="dragAttachments" @dragleave="leaveAttachments" @drop="dropAttachments">
             <div v-if="draggingAttachments" class="attachmentDropOverlay">松开添加图片或文本附件</div>
-            <creationAttachments ref="attachmentsRef" v-model="attachments" v-model:use-images="useAttachmentImages" :disabled="creating || !!imageCreation || !studioReadyState" @busy="attachmentsBusy = $event" />
+            <creationAttachments ref="attachmentsRef" v-model="attachments" v-model:use-images="useAttachmentImages" :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @busy="attachmentsBusy = $event" />
             <textarea
               ref="promptEl"
               v-model="prompt"
               :placeholder="creationCopy.placeholder"
-              :aria-label="generationType === 'image' ? '图片创作描述' : '视频创作描述'"
-              :disabled="creating || !!imageCreation"
-              :maxlength="generationType === 'image' ? 12000 : 100000"
+              :aria-label="generationType === 'agent' ? 'Agent 创作需求' : generationType === 'image' ? '图片创作描述' : '视频创作描述'"
+              :disabled="creating || !!imageCreation || !!agentCreation"
+              :maxlength="generationType === 'video' ? 100000 : 12000"
               @keydown.enter.exact.prevent="startCreating" @paste="attachmentsRef?.paste($event)" />
             <p v-if="attachmentModelError" class="attachmentModelHint" role="status">{{ attachmentModelError }}；可关闭「使用图片参考」，仅保存图片素材。</p>
-            <optimizationSettings v-if="optimizationSettingsOpen" v-model="optimizationOptions" :disabled="creating || !!imageCreation" />
+            <optimizationSettings v-if="optimizationSettingsOpen" v-model="optimizationOptions" :disabled="creating || !!imageCreation || !!agentCreation" />
             <div v-if="optimizationError" class="optimizationError" role="alert">{{ optimizationError }}</div>
             <div v-if="suggestion" class="promptSuggestion">
               <small>由 {{ suggestion.modelName }} 优化<span v-if="suggestionStale"> · 内容或设置已变化，请重新优化</span></small>
@@ -82,13 +82,13 @@
               </div>
               <p>{{ suggestion.prompt }}</p>
               <ul v-if="suggestion.optimization" class="optimizationSummary" aria-label="修改摘要"><li v-for="(item, index) in suggestion.optimization.summary" :key="index">{{ item }}</li></ul>
-              <button type="button" :disabled="suggestionStale || creating || !!imageCreation" @click="adoptSuggestion">采用并编辑</button>
+              <button type="button" :disabled="suggestionStale || creating || !!imageCreation || !!agentCreation" @click="adoptSuggestion">采用并编辑</button>
               <button type="button" @click="discardOptimization">保留原文</button>
-              <button v-if="suggestion.optimization" type="button" :disabled="creating || !!imageCreation" @click="adjustOptimizationProfile">调整分类</button>
+              <button v-if="suggestion.optimization" type="button" :disabled="creating || !!imageCreation || !!agentCreation" @click="adjustOptimizationProfile">调整分类</button>
             </div>
             <div class="promptFooter">
               <div class="promptTools">
-                <button class="attachmentButton" type="button" aria-label="添加附件" title="添加附件" :disabled="creating || !!imageCreation || !studioReadyState" @click="attachmentsRef?.open()"><IconPaperclip :size="17" /></button>
+                <button class="attachmentButton" type="button" aria-label="添加附件" title="添加附件" :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @click="attachmentsRef?.open()"><IconPaperclip :size="17" /></button>
                 <div class="workspaceControl" :class="{ selected: !!saveDirectory }">
                   <button class="workspaceChip" type="button" :title="saveDirectory || '选择工作目录'" aria-label="选择工作目录" :disabled="creating || workspaceUpdating || pickerRef?.busy" @click="openPicker('workspace')">
                     <IconFolder :size="15" aria-hidden="true" />
@@ -99,13 +99,15 @@
                   </button>
                 </div>
                 <div class="optimizationActions">
-                  <button type="button" :title="creationCopy.optimizationHint" :disabled="optimizing || creating || !!imageCreation || attachmentsBusy || !prompt.trim()" @click="optimizeDescription">{{ optimizing ? '正在优化…' : '✦ 优化描述' }}</button>
+                  <button type="button" :title="creationCopy.optimizationHint" :disabled="optimizing || creating || !!imageCreation || !!agentCreation || attachmentsBusy || !prompt.trim()" @click="optimizeDescription">{{ optimizing ? '正在优化…' : '✦ 优化描述' }}</button>
                   <button type="button" :aria-expanded="optimizationSettingsOpen" @click="optimizationSettingsOpen = !optimizationSettingsOpen">优化设置</button>
-                  <button v-if="originalPrompt" type="button" :disabled="creating || !!imageCreation" @click="restoreOriginalPrompt">还原优化前描述</button>
+                  <button v-if="originalPrompt" type="button" :disabled="creating || !!imageCreation || !!agentCreation" @click="restoreOriginalPrompt">还原优化前描述</button>
                 </div>
               </div>
               <div class="promptActions">
+                <agentSettingsControl v-if="generationType === 'agent'" v-model="agentSettings" :disabled="creating" @manage="emit('open-settings', 'text')" />
                 <el-popover
+                  v-else
                   ref="modelPopoverRef"
                   :teleported="false"
                   placement="top-start"
@@ -147,18 +149,18 @@
                     <p class="modelPanelFoot">只对这次创建生效，不会改动设置里的默认模型。</p>
                   </div>
                 </el-popover>
-                <imageSettings v-if="generationType === 'image'" v-model:model-id="imageModelId" v-model:params="imageParams" :models="imageModels" :saved-params="paramsByModel" :disabled="creating || !!imageCreation" />
+                <imageSettings v-if="generationType === 'image'" v-model:model-id="imageModelId" v-model:params="imageParams" :models="imageModels" :saved-params="paramsByModel" :disabled="creating || !!imageCreation || !!agentCreation" />
                 <el-dropdown
                   trigger="click"
                   placement="top-start"
                   :show-arrow="false"
-                  :disabled="creating || !!imageCreation"
+                  :disabled="creating || !!imageCreation || !!agentCreation"
                   popper-class="creationModeDropdown"
                   @visible-change="creationModeOpen = $event"
                   @command="selectGenerationType">
-                  <button class="creationModeButton" :class="{ 'is-open': creationModeOpen }" type="button" aria-label="创作模式" :disabled="creating || !!imageCreation">
-                    <component :is="generationType === 'image' ? IconPhoto : IconMovie" :size="16" :stroke-width="1.7" aria-hidden="true" />
-                    <span>{{ generationType === 'image' ? '图片生成' : '视频生成' }}</span>
+                  <button class="creationModeButton" :class="{ 'is-open': creationModeOpen }" type="button" aria-label="创作模式" :disabled="creating || !!imageCreation || !!agentCreation">
+                    <component :is="generationType === 'agent' ? IconWand : generationType === 'image' ? IconPhoto : IconMovie" :size="16" :stroke-width="1.7" aria-hidden="true" />
+                    <span>{{ modeLabel }}</span>
                     <IconChevronDown class="creationModeChevron" :size="12" aria-hidden="true" />
                   </button>
                   <template #dropdown>
@@ -172,17 +174,18 @@
                         <IconPhoto :size="18" :stroke-width="1.7" aria-hidden="true" /><span>图片生成</span>
                         <IconCheck v-if="generationType === 'image'" class="creationModeCheck" :size="15" aria-hidden="true" />
                       </el-dropdown-item>
+                      <el-dropdown-item command="agent" class="creationModeOption" :class="{selected:generationType==='agent'}" role="menuitemradio" :aria-checked="generationType==='agent'"><IconWand :size="18" /><span>Agent 模式</span><IconCheck v-if="generationType==='agent'" class="creationModeCheck" :size="15" /></el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
                 <button class="createButton promptSubmit" type="submit" :disabled="creating || workspaceUpdating || !workspace || pickerRef?.busy || (!!saveDirectory && attachmentsBusy)">
-                  <span>{{ !saveDirectory ? '选择工作目录' : creating ? "正在创建…" : imageCreation ? '重试打开创作' : generationType === 'image' ? '生成图片' : '规划视频' }}</span><span class="keyHint" aria-hidden="true">↵</span>
+                  <span>{{ !saveDirectory ? '选择工作目录' : creating ? "正在创建…" : imageCreation || agentCreation ? '重试打开创作' : generationType === 'agent' ? '开始创作' : generationType === 'image' ? '生成图片' : '规划视频' }}</span><span class="keyHint" aria-hidden="true">↵</span>
                 </button>
               </div>
             </div>
             <p class="promptMeta">
               <span>{{ saveDirectory ? 'Enter 开始' : 'Enter 选择工作目录' }} · Shift + Enter 换行</span>
-              <span>{{ generationType === 'image' ? '生成后直接进入画布，可选图、下载或继续创作' : '先确认分镜脚本，再生成视频或进入画布精修' }}</span>
+              <span>{{ generationType === 'agent' ? '进入画布后，Agent 将根据需求和附件规划并推进制作' : generationType === 'image' ? '生成后直接进入画布，可选图、下载或继续创作' : '先确认分镜脚本，再生成视频或进入画布精修' }}</span>
             </p>
           </form>
           <p v-if="errorMessage" class="errorMessage" role="alert">{{ errorMessage }}</p>
@@ -234,6 +237,7 @@
 
       <assetsPage v-else-if="section === 'assets'" @changed="assetCount = $event" />
 
+
       <footer v-if="section !== 'assets'" class="homeFooter"><span>XIAOF STUDIO</span><span>创作由你掌控 · 流程在画布中展开</span></footer>
     </main>
 
@@ -260,6 +264,10 @@ import { IconCheck, IconChevronDown, IconDevices, IconDots, IconFolder, IconLayo
 import workspacePicker from "../workspace/workspacePicker.vue";
 import newProjectDialog from "../workspace/newProjectDialog.vue";
 import assetsPage from "../assets/index.vue";
+import { IconWand } from '@tabler/icons-vue';
+import agentSettingsControl from '../canvas/agent/agentSettings.vue';
+import { agentRequest } from '../canvas/agent/agentApi';
+import { defaultAgentSettings, type AgentCreationInput } from '../../../../../shared/agentProject';
 import projectMediaCard from "./projectMediaCard.vue";
 import { listAssets } from "../../lib/assetApi";
 import { uiStorage, type StudioDraft } from "../../lib/uiStorage";
@@ -379,14 +387,14 @@ onBeforeUnmount(() => {
 });
 const attachmentModelError = computed(() => {
   const count = useAttachmentImages.value ? attachments.value.filter(file => file.kind === 'image').length : 0;
-  if (!count) return '';
+  if (!count || generationType.value === 'agent') return '';
   if (generationType.value === 'video') return textModelSupportsImages(selectedScriptModel.value) ? '' : '当前文字模型不支持识图，请选择支持识图的模型';
   const model = imageModels.value.find(item => item.id === imageModelId.value);
   const route = model?.routes.find(item => item.enabled && item.taskType === 'image');
   return model && route ? referenceError(route.adapterType, model.modelKey, 'image', count) : '请选择支持参考图的生图模型';
 });
 const textChoice = ref("");
-const generationType = ref<'video' | 'image'>('video');
+const generationType = ref<'video' | 'image' | 'agent'>('video');
 const creationEntry = ref<'conversation' | 'canvas'>('conversation');
 const entryReady = ref(false);
 const canvasCreation = ref<CanvasCreationInput | null>(null);
@@ -416,7 +424,7 @@ const creationCopy = computed(() => creationEntry.value === 'canvas' ? {
   headline: '从画布开始创作',
   description: '自由组织文字、图片和视频，让想法在画布中展开。',
   placeholder: '', optimizationHint: '',
-} : generationType.value === 'image' ? {
+} : generationType.value === 'agent' ? { headline: '让想法在画布中成形', description: '说出目标，添加资料，让 Agent 组织素材、分镜并推进制作。', placeholder: '描述你想完成的作品，也可以上传剧本、图片或 JSON……', optimizationHint: '补充作品目标、叙事和限制条件，保留原始需求。' } : generationType.value === 'image' ? {
   headline: '让灵感看得见',
   description: '描述主体、场景与风格，创作你想要的画面。',
   placeholder: '描述你想要的主体、环境和风格……',
@@ -427,9 +435,12 @@ const creationCopy = computed(() => creationEntry.value === 'canvas' ? {
   placeholder: '描述你想拍的场景、动作和镜头……',
   optimizationHint: '根据你的想法，补充动作、镜头与画面细节。',
 });
+const agentSettings = ref(defaultAgentSettings());
+const agentCreation = ref<AgentCreationInput | null>(null);
+const modeLabel = computed(() => ({video:'视频生成', image:'图片生成', agent:'Agent 模式'})[generationType.value]);
 const creationModeOpen = ref(false);
-function selectGenerationType(mode: 'video' | 'image') {
-  if (creating.value || imageCreation.value) return;
+function selectGenerationType(mode: 'video' | 'image' | 'agent') {
+  if (creating.value || imageCreation.value || agentCreation.value) return;
   if (generationType.value !== mode) discardOptimization();
   generationType.value = mode;
 }
@@ -454,16 +465,16 @@ const optimizationContext = () => JSON.stringify({ prompt: prompt.value, model: 
 const suggestionStale = computed(() => !!suggestion.value && suggestion.value.context !== optimizationContext());
 function persistStudio() {
   return uiStorage.set('h3-studio-draft-v1', { version: 1, draftId: studioDraftId, prompt: prompt.value, generationType: generationType.value, textChoice: textChoice.value,
-    attachments: attachments.value, useAttachmentImages: useAttachmentImages.value,
+    attachments: attachments.value, useAttachmentImages: useAttachmentImages.value, agentSettings: agentSettings.value, agentCreation: agentCreation.value,
     imageModelId: imageModelId.value, params: imageParams.value, paramsByModel: paramsByModel.value, originalPrompt: originalPrompt.value, suggestion: suggestion.value, creation: imageCreation.value, optimizationOptions: optimizationOptions.value });
 }
-watch([prompt, attachments, useAttachmentImages, generationType, textChoice, imageModelId, imageParams, originalPrompt, suggestion, imageCreation, optimizationOptions], () => {
+watch([prompt, attachments, useAttachmentImages, generationType, textChoice, imageModelId, imageParams, originalPrompt, suggestion, imageCreation, optimizationOptions, agentSettings, agentCreation], () => {
   if (imageModelId.value) paramsByModel.value[imageModelId.value] = { ...imageParams.value };
   if (studioReady) void persistStudio().catch(error => { errorMessage.value = error.message; });
 }, { deep: true });
 async function optimizeDescription() {
-  if (optimizing.value || creating.value || imageCreation.value || attachmentsBusy.value || !prompt.value.trim()) return;
-  const model = textModels.value.find(m => m.id === textChoice.value);
+  if (optimizing.value || creating.value || imageCreation.value || agentCreation.value || attachmentsBusy.value || !prompt.value.trim()) return;
+  const model = generationType.value === 'agent' ? textModels.value.find(m => m.id === agentSettings.value.text) || textModels.value.find(m => m.routes.some(r => r.enabled && ['openai-chat','anthropic-messages'].includes(r.adapterType))) : textModels.value.find(m => m.id === textChoice.value);
   if (useAttachmentImages.value && attachments.value.some(file => file.kind === 'image') && !textModelSupportsImages(model)) return void ElMessage.warning('当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
   if (!model || !model.routes.some(r => r.enabled && r.taskType === 'text' && ['openai-chat', 'anthropic-messages'].includes(r.adapterType))) {
     ElMessage.warning('请在下方选择支持文本优化的大模型，本地规则与专用分镜服务不能优化描述'); return;
@@ -472,7 +483,7 @@ async function optimizeDescription() {
   optimizing.value = true; optimizationError.value = ''; suggestion.value = null;
   try {
     const input = { attachmentIds: attachments.value.map(file => file.id), useAttachmentImages: useAttachmentImages.value, prompt: prompt.value.trim(), textModelId: model.id, options: { ...optimizationOptions.value, subjects: [...optimizationOptions.value.subjects] } };
-    const result = generationType.value === 'video'
+    const result = generationType.value !== 'image'
       ? await optimizeVideoDescription(input)
       : await optimizeImageDescription({ ...input, ratio: imageParams.value.ratio, background: imageParams.value.background });
     if (id === optimizationId) suggestion.value = { ...result, context };
@@ -485,7 +496,7 @@ async function optimizeDescription() {
   finally { if (id === optimizationId) optimizing.value = false; }
 }
 function adoptSuggestion() {
-  if (!suggestion.value || suggestionStale.value || creating.value || imageCreation.value) return;
+  if (!suggestion.value || suggestionStale.value || creating.value || imageCreation.value || agentCreation.value) return;
   originalPrompt.value = prompt.value; prompt.value = suggestion.value.prompt; discardOptimization();
 }
 function discardOptimization() {
@@ -550,6 +561,7 @@ onMounted(async () => {
       imageModelId.value = draft.imageModelId; imageParams.value = draft.params; originalPrompt.value = draft.originalPrompt; suggestion.value = draft.suggestion; imageCreation.value = draft.creation;
       paramsByModel.value = draft.paramsByModel || {};
       optimizationOptions.value = normalizeOptimizationOptions(draft.optimizationOptions);
+      agentSettings.value = { ...defaultAgentSettings(), ...draft.agentSettings }; agentCreation.value = draft.agentCreation || null;
       attachments.value = draft.attachments || []; useAttachmentImages.value = draft.useAttachmentImages !== false;
     }
     await loadTextModels(); studioReady = true; studioReadyState.value = true;
@@ -577,6 +589,7 @@ function openProject(project: Project) {
 }
 
 function openMedia(project: Project) {
+  if (project.agent) { emit('open', project); return; }
   if (project.media?.isFinal) emit("open-player", project);
   else openProductionCanvas(project, project.media?.canvasId || project.production?.canvasId);
 }
@@ -734,6 +747,23 @@ async function startCanvasCreation() {
   } finally { creating.value = false; }
 }
 
+async function startAgentCreation() {
+  if (!prompt.value.trim() && !attachments.value.length && !agentCreation.value) return void ElMessage.warning('请描述需求或添加附件');
+  creating.value = true; errorMessage.value = '';
+  try {
+    await attachmentsRef.value?.flush();
+    if (!agentCreation.value) agentCreation.value = { requestId: crypto.randomUUID(), name: prompt.value.trim().slice(0,30) || '附件创作', prompt: prompt.value.trim(), directory: saveDirectory.value, attachmentIds: attachments.value.map(file=>file.id), settings: { ...agentSettings.value, useImages: useAttachmentImages.value } };
+    await persistStudio();
+    const detail = await agentRequest<ProjectDetail & {firstCanvas: ProjectCanvas}>('/api/agent-projects', agentCreation.value);
+    const opened = await new Promise<boolean>(resolve=>emit('open-created-canvas',detail,detail.firstCanvas.id,resolve));
+    if (!opened) { errorMessage.value='工程已创建，可重试打开同一画布'; return; }
+    agentCreation.value=null; prompt.value=''; attachments.value=[]; originalPrompt.value=''; discardOptimization(); await persistStudio();
+  } catch (error) {
+    const status=(error as any).status; if(status && status>=400 && status<500)agentCreation.value=null;
+    errorMessage.value=(error as Error).message; await persistStudio();
+  } finally { creating.value=false; }
+}
+
 async function startCreating() {
   if (creationEntry.value !== 'conversation') return;
   if (creating.value || workspaceUpdating.value || !workspace.value) return;
@@ -743,6 +773,7 @@ async function startCreating() {
   }
   const description = prompt.value.trim();
   if (attachmentsBusy.value) return void ElMessage.warning('请等待附件添加完成，失败的附件可重试或移除');
+  if (generationType.value === 'agent') { await startAgentCreation(); return; }
   if (attachmentModelError.value) return void ElMessage.warning(attachmentModelError.value);
   if (attachments.value.length && !description) return void ElMessage.warning('请补充一句创作要求，例如：根据附件制作一个广告视频');
   if (generationType.value === 'image') {
@@ -792,7 +823,7 @@ async function completeVideoCreation(description: string, ids: string[]) {
   prompt.value = ''; attachments.value = []; originalPrompt.value = ''; discardOptimization();
   await persistStudio();
 }
-defineExpose({ flushAttachments: () => attachmentsRef.value?.flush(), completeVideoCreation });
+defineExpose({ flushAttachments: async () => { await attachmentsRef.value?.flush(); }, completeVideoCreation });
 
 async function rename(project: Project) {
   const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {

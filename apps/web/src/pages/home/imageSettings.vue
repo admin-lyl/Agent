@@ -2,7 +2,7 @@
   <el-popover v-model:visible="panelOpen" placement="bottom-end" :width="336" trigger="click" popper-class="imageSettingsPopover" :disabled="disabled">
     <template #reference>
       <button class="imageSummary nodrag" type="button" :disabled="disabled" aria-label="图片参数" @pointerdown.stop>
-        <IconPhoto :size="14" />{{ params.ratio }} · {{ capability.resolutions.length === 1 ? size?.replace('x', '×') || '选择尺寸' : resolution?.label || '选择尺寸' }} · {{ params.count }}张
+        <IconPhoto :size="14" />{{ capability.sizeFromReference ? '比例与尺寸跟随参考图' : `${params.ratio} · ${capability.resolutions.length === 1 ? size?.replace('x', '×') || '选择尺寸' : resolution?.label || '选择尺寸'}` }} · {{ params.count }}张
         <small v-if="params.background === 'transparent'">透明</small><IconChevronDown :size="12" />
       </button>
     </template>
@@ -19,8 +19,8 @@
         <div v-if="capability.resolutions.length > 1" class="choices" role="group" aria-label="分辨率"><button v-for="item in capability.resolutions" :key="item.id" type="button" :class="{ chosen: params.resolution === item.id }" :aria-pressed="params.resolution === item.id" @click="update({ resolution: item.id })">{{ item.label }}</button></div>
         <strong>比例</strong>
         <div v-if="ratios.length > 1" class="ratios" role="group" aria-label="图片比例"><button v-for="ratio in ratios" :key="ratio" type="button" :class="{ chosen: params.ratio === ratio }" :aria-pressed="params.ratio === ratio" @click="update({ ratio })"><i :style="ratioStyle(ratio)" />{{ ratio }}</button></div>
-        <span v-else class="fixedValue">{{ ratios[0] }}</span>
-        <small class="dimensions">实际尺寸 {{ size?.replace('x', ' × ') || '请选择有效的比例与分辨率' }}</small>
+        <span v-else class="fixedValue">{{ capability.sizeFromReference ? '跟随参考图' : ratios[0] }}</span>
+        <small class="dimensions">{{ capability.sizeFromReference ? '输出尺寸由参考图和模型决定' : `实际尺寸 ${size?.replace('x', ' × ') || '请选择有效的比例与分辨率'}` }}</small>
         <template v-if="capability.backgrounds.length > 1">
           <strong>背景</strong>
           <div class="choices" role="group" aria-label="图片背景"><button v-for="background in capability.backgrounds" :key="background" type="button" :class="{ chosen: params.background === background }" :aria-pressed="params.background === background" @click="update({ background })">{{ background === 'transparent' ? '透明背景' : '自动' }}</button></div>

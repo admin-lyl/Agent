@@ -23,7 +23,7 @@
         :title="`${data.label}（双击重命名）`"
         @dblclick.stop="startEdit">{{ data.label }}</span>
       <span v-if="detail" class="titleDetail" dir="ltr">{{ detail }}</span>
-      <div class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
+      <div v-if="!data.agentManaged" class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
         <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本" @click.stop="actions?.duplicateNode(id)" />
         <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)" />
         <el-button text :icon="IconDots" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event)" />
@@ -139,6 +139,7 @@ function openMenu(event: MouseEvent) {
 }
 
 function startEdit() {
+  if(props.data.agentManaged)return;
   labelDraft.value = props.data.label;
   editing.value = true;
   requestAnimationFrame(() => labelInput.value?.select());

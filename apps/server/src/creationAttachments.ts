@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { attachmentFileError, attachmentLimits, type CreationAttachment } from '../../../shared/creationAttachments';
+import { attachmentFileError, attachmentLimits, isTextAttachment, type CreationAttachment } from '../../../shared/creationAttachments';
 import { modelError } from './modelStore';
 import { isWithin } from './assets';
 
@@ -56,8 +56,8 @@ export function createAttachmentStore(db: Database, dataDirectory: string) {
     if (!name || name.length > 255) throw modelError('ATTACHMENT_NAME', '附件名称无效或过长');
     const error = attachmentFileError(name, content.length);
     if (error) throw modelError('ATTACHMENT_INVALID', error);
-    const kind = /\.(txt|md)$/i.test(name) ? 'text' : 'image';
-    const mimeType = kind === 'text' ? 'text/plain' : imageMime(content);
+    const kind = isTextAttachment(name) ? 'text' : 'image';
+    const mimeType = kind === 'text' ? (/\.json$/i.test(name) ? 'application/json' : 'text/plain') : imageMime(content);
     if (kind === 'text') decodeText(content);
     const id = createHash('sha256').update(name).update('\0').update(content).digest('hex');
     const meta: CreationAttachment = { id, name, kind, mimeType, size: content.length };
@@ -110,7 +110,7 @@ export function installCreationAttachments(app: Express, store: CreationAttachme
   app.get('/api/creation-attachments/:id', (req, res) => res.json({ code: 200, data: store.metadata(req.params.id), message: '成功' }));
   app.get('/api/creation-attachments/:id/content', (req, res) => {
     const file = store.load([req.params.id])[0]!;
-    res.set({ 'Content-Type': file.kind === 'text' ? 'text/plain; charset=utf-8' : file.mimeType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=31536000, immutable' });
+    res.set({ 'Content-Type': file.kind === 'text' ? `${file.mimeType}; charset=utf-8` : file.mimeType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=31536000, immutable' });
     res.send(file.kind === 'text' ? file.text : file.content);
   });
 }

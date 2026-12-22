@@ -4,6 +4,7 @@ import { adapters, modelError, type ModelStore } from "./modelStore";
 import { modelRequest } from "./modelText";
 import { draftConnection, probeConnection } from "./modelConnections";
 import { installModelSetup } from "./modelSetup";
+import { h3PublicModelKey } from './h3Public';
 export function installModelSettings(app: Express, store: ModelStore, tracked: <P extends Record<string, string>>(handler: RequestHandler<P>) => RequestHandler<P> = handler => handler) {
   const send=(res:any,data:unknown,message="成功")=>res.json({code:200,data,message});
   const kind=(value:unknown)=>value?z.enum(["text","image","video"]).parse(value):undefined;
@@ -14,6 +15,10 @@ export function installModelSettings(app: Express, store: ModelStore, tracked: <
   installModelSetup(app, store, tracked);
   app.post("/api/settings/providers/catalog",tracked(async(req,res,next)=>{try{
     const model=await draft(req.body);
+    if(model.route.adapterType==='h3-public-video') {
+      await probeConnection(model);
+      return send(res,[{modelKey:h3PublicModelKey,displayName:'H3 公网视频（文字生成）'}]);
+    }
     if(model.route.adapterType.startsWith("comfyui")){
       const data=await modelRequest(model,"object_info");const values=data.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0]||[];
       return send(res,values.map((id:string)=>({modelKey:id,displayName:id})));

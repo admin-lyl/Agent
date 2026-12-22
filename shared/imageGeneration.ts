@@ -1,9 +1,12 @@
+import { siliconFlowImageProfile } from './siliconflowImages';
+
 /** Shared by the parameter picker and server request validation. */
 export type ImageParams = { ratio: string; resolution: string; count: number; background: string };
 export type ImageCapability = {
   resolutions: Array<{ id: string; label: string; sizes: Record<string, string> }>;
   counts: number[];
   backgrounds: string[];
+  sizeFromReference?: boolean;
 };
 export type ImageModel = { modelKey: string; routes: Array<{ taskType: string; adapterType: string; enabled: boolean; params: Record<string, unknown> }> };
 const standard: Record<string, string> = { "1:1": "1024x1024", "16:9": "1024x576", "9:16": "576x1024", "4:3": "1024x768", "3:4": "768x1024", "3:2": "1152x768", "2:3": "768x1152", "21:9": "1344x576" };
@@ -17,6 +20,9 @@ export function imageCapability(model?: ImageModel): ImageCapability {
   let resolutions: ImageCapability["resolutions"];
   let counts = [1];
   let backgrounds = ["auto"];
+  if (route.adapterType === 'siliconflow-image' && siliconFlowImageProfile(model!.modelKey).sizeFromReference) {
+    return { resolutions: [{ id: 'standard', label: '跟随参考图', sizes: { source: '' } }], counts, backgrounds, sizeFromReference: true };
+  }
   if (route.adapterType === "comfyui-checkpoint-image") {
     counts = [1, 2, 4];
     resolutions = [{ id: "standard", label: "标准", sizes: standard }, ...[1.5, 2].map(scale => ({
@@ -29,6 +35,8 @@ export function imageCapability(model?: ImageModel): ImageCapability {
   } else if (route.adapterType === "siliconflow-image" && /^Qwen\/Qwen-Image$/i.test(model!.modelKey)) {
     resolutions = [{ id: "standard", label: "模型推荐", sizes: qwenSizes }];
     counts = [1, 2, 4];
+  } else if (route.adapterType === 'siliconflow-image' && /^Kwai-Kolors\/Kolors$/i.test(model!.modelKey)) {
+    resolutions = [{ id: 'standard', label: '模型推荐', sizes: { '1:1': '1024x1024', '3:4': '960x1280', '1:2': '720x1440', '9:16': '720x1280' } }];
   } else if (route.adapterType === "openai-images" && /^gpt-image/i.test(model!.modelKey)) {
     resolutions = [{ id: "standard", label: "模型推荐", sizes: { "1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536" } }];
     counts = [1, 2, 4];
@@ -52,7 +60,7 @@ export function normalizeImageParams(capability: ImageCapability, params: ImageP
   const resolution = capability.resolutions.find(r => r.id === params.resolution) || capability.resolutions[0];
   return {
     resolution: resolution?.id || defaults.resolution,
-    ratio: resolution?.sizes[params.ratio] ? params.ratio : Object.keys(resolution?.sizes || {})[0] || defaults.ratio,
+    ratio: resolution && Object.hasOwn(resolution.sizes, params.ratio) ? params.ratio : Object.keys(resolution?.sizes || {})[0] || defaults.ratio,
     count: capability.counts.includes(params.count) ? params.count : defaults.count,
     background: capability.backgrounds.includes(params.background) ? params.background : defaults.background,
   };
@@ -60,7 +68,7 @@ export function normalizeImageParams(capability: ImageCapability, params: ImageP
 export function imageParamsError(capability: ImageCapability, params: ImageParams): string {
   const resolution = capability.resolutions.find(r => r.id === params.resolution);
   if (!resolution) return "所选模型不支持当前分辨率，请重新选择";
-  if (!resolution.sizes[params.ratio]) return "所选模型不支持当前比例与分辨率组合";
+  if (!Object.hasOwn(resolution.sizes, params.ratio)) return "所选模型不支持当前比例与分辨率组合";
   if (!capability.counts.includes(params.count)) return "所选模型不支持当前生成数量";
   if (!capability.backgrounds.includes(params.background)) return "所选模型不支持当前背景设置";
   return "";

@@ -97,6 +97,16 @@ try {
   // Verify the paperclip delegates to the native file input without opening an app modal.
   await evaluate("window.fileClicks=0;document.querySelector('.attachmentInput').addEventListener('click',e=>{e.preventDefault();window.fileClicks++},{once:true});document.querySelector('.attachmentButton').click()");
   assert.equal(await evaluate('window.fileClicks'), 1);
+  const jsonPath = join(directory, '角色设定.JSON'), jsonText = '{\n  "角色": "红衣女孩",\n  "场景": "雨夜车站"\n}';
+  writeFileSync(jsonPath, jsonText);
+  assert((await evaluate("document.querySelector('.promptComposer input[type=file]').accept")).includes('.json'));
+  await pickFiles([jsonPath]); await count(1);
+  await evaluate("document.querySelector('button[aria-label=\"预览 角色设定.JSON\"]').click()");
+  await until(`document.querySelector('.attachmentText')?.textContent===${JSON.stringify(jsonText)}`, 'JSON text preview');
+  await evaluate("document.querySelector('.el-dialog__headerbtn').click()");
+  await reload(); await count(1);
+  await removeAll();
+  passed.push('JSON file picker, original structured text preview and draft restoration');
   await pickFiles([pngPath, textPath]); await count(2);
   await pickFiles([pngPath]); await count(2);
   await evaluate("document.querySelector('button[aria-label=\"预览 创作要求.md\"]').click()");

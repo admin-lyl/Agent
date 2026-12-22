@@ -20,25 +20,88 @@ export function fixturePng(index: number) {
   const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
+// A deterministic native-tool client for integration tests. Receipts come from real
+// host tool results and persisted context, so resumed attempts skip completed work.
+function agentActionCalls(body:any,input:any,proposal:any,round:number){
+  if(!proposal?.artifacts)return [];
+  const receipts=new Map<string,any>((input.run?.operations||[]).filter((op:any)=>op.status==='done').map((op:any)=>[op.id,op.result]));
+  const calls=new Map<string,any>();
+  for(const message of body.messages){
+    for(const call of message.tool_calls||[])calls.set(call.id,JSON.parse(call.function.arguments));
+    if(Array.isArray(message.content))for(const block of message.content)if(block.type==='tool_use')calls.set(block.id,block.input);
+    const replies=message.role==='tool'?[{id:message.tool_call_id,text:message.content}]:Array.isArray(message.content)?message.content.filter((b:any)=>b.type==='tool_result').map((b:any)=>({id:b.tool_use_id,text:b.content})):[];
+    for(const reply of replies){const parsed=JSON.parse(reply.text);if(parsed.ok&&calls.get(reply.id)?.operationId)receipts.set(calls.get(reply.id).operationId,parsed.result);}
+  }
+  const writeId='write-'+input.revision;
+  const call=(name:string,args:any)=>[{id:'action-'+round,name,input:args}];
+  if(!input.run?.planned&&!receipts.has(writeId))return [
+    {id:'media-'+round,name:'skills_read',input:{name:'workflow',path:'references/media.md'}},
+    ...call('project_update',{operationId:writeId,revision:input.revision,goal:proposal.goal,artifacts:proposal.artifacts})];
+  if(input.run?.planned&&round===2)return [{id:'media-'+round,name:'skills_read',input:{name:'workflow',path:'references/media.md'}}];
+  const revision=receipts.get(writeId)?.revision??input.revision;
+  const artifacts=input.run?.planned?input.artifacts:proposal.artifacts,goal=input.run?.planned?input.run.goal:proposal.goal;
+  const scope=input.scopeShotId,shots=artifacts.shots.filter((s:any)=>!scope||s.id===scope).map((s:any)=>s.id);
+  const steps=[{stage:'planning'},...(artifacts.assets.length?[{stage:'assets',kind:'asset',ids:artifacts.assets.map((a:any)=>a.id)}]:[]),{stage:'images',kind:'image',ids:shots},{stage:'video',kind:'video',ids:shots},{stage:'film',merge:true}];
+  const end=({plan:'planning',images:'images',video:'video',film:'film'} as any)[goal];
+  for(const step of steps){
+    const delivered=(input.run?.checkpoints||[]).some((c:any)=>c.stage===step.stage&&c.revision===revision&&['confirmed','delivered'].includes(c.status));
+    const op=step.stage+'-'+revision;
+    if(!delivered&&!receipts.has('deliver-'+op)){
+      if('kind' in step&&!receipts.has('generate-'+op))return call('media_generate',{operationId:'generate-'+op,revision,kind:step.kind,targetIds:step.ids});
+      if('merge' in step&&!receipts.has('merge-'+op))return call('production_merge',{operationId:'merge-'+op,revision});
+      return call('stage_deliver',{operationId:'deliver-'+op,revision,stage:step.stage,summary:proposal.reply});
+    }
+    if(step.stage===end)break;
+  }
+  return [];
+}
 export async function imageCreationFixture(directory: string, webDirectory?: string) {
+  const originalFetch = globalThis.fetch;
+  const fixtureVideoUrl = `https://fixture-${crypto.randomUUID()}.invalid/output.mp4`;
   const textRequests: any[] = [], imageRequests: any[] = [], workflows = new Map<string, { prompt: any; readyAt: number }>();
   const videoRequests: any[] = [];
-  const controls = { textDelay: 0, imageDelay: 0, badText: false, badRewrite: false, failImage: false, videoStatus: 'InProgress',
+  const controls = { textDelay: 0, imageDelay: 0, badText: false, badRewrite: false, failImage: false, videoStatus: 'InProgress', videoBytes: null as Buffer | null,
+    agentPlan: null as null | ((input: any) => Record<string, unknown> | null),
+    agentTurn: null as null | ((body: any, input: any) => Record<string, unknown> | null),
     analysis: null as Record<string, unknown> | null, rewrite: null as Record<string, unknown> | null,
     imageCountField: 'batch_size' as 'batch_size' | 'n', imageReturnLimit: 0, failImageAt: 0,
     imageResponseShape: 'default' as 'default' | 'mirrored' | 'empty-data' | 'truncated-data' | 'invalid' };
+  globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === fixtureVideoUrl && controls.videoBytes) return Promise.resolve(new Response(controls.videoBytes, { headers: { 'content-type': 'video/mp4' } }));
+    return originalFetch(input, init);
+  }) as typeof fetch;
   const mock = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/video/submit') {
       videoRequests.push(await request.json());
       return Response.json({ requestId: `fixture-video-${videoRequests.length}` });
     }
-    if (url.pathname === '/video/status') return Response.json({ status: controls.videoStatus, reason: controls.videoStatus === 'Failed' ? 'fixture video failure' : undefined });
+    if (url.pathname === '/video/status') return Response.json({ status: controls.videoStatus, results: controls.videoBytes ? { videos: [{url: fixtureVideoUrl}] } : undefined, reason: controls.videoStatus === 'Failed' ? 'fixture video failure' : undefined });
     if (url.pathname === '/chat/completions' || url.pathname === '/messages') {
       const body = await request.json() as any; textRequests.push(body);
       const system = body.system || body.messages?.[0]?.content || '';
-      const userContent = body.messages.at(-1).content;
+      const userContent = body.messages.find((message: any) => message.role === 'user').content;
       const input = JSON.parse(typeof userContent === 'string' ? userContent : userContent.find((part: any) => part.type === 'text').text);
+      if (body.tools?.length) {
+        const override = controls.agentTurn?.(body, input);
+        if (override) { await Bun.sleep(controls.textDelay); return Response.json(override); }
+        const round = body.messages.filter((message: any) => message.role === 'assistant').length;
+        const calls = round === 0 ? [
+          { id: 'list-0', name: 'skills_list', input: {} }, { id: 'workflow-0', name: 'skills_read', input: { name: 'workflow' } },
+        ] : round === 1 ? [
+          { id: 'planning-1', name: 'skills_read', input: { name: 'workflow', path: 'references/planning.md' } },
+          { id: 'continuity-1', name: 'skills_read', input: { name: 'workflow', path: 'references/continuity.md' } },
+          { id: 'project-1', name: 'project_read', input: {} },
+        ] : !controls.badText&&!controls.badRewrite ? agentActionCalls(body,input,controls.agentPlan?.(input)||controls.rewrite,round) : [];
+        if (calls.length) {
+          await Bun.sleep(controls.textDelay);
+          return Response.json(url.pathname === '/messages'
+            ? { stop_reason: 'tool_use', content: calls.map(call => ({ type: 'tool_use', ...call })) }
+            : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null,
+              tool_calls: calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) } })) } }] });
+        }
+      }
       const analysis = system.includes('本次任务是识别创作意图');
       const video = system.includes('本次任务是优化视频创作描述');
       const prompt = String(input.prompt);
@@ -51,7 +114,7 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
         purpose: /广告/.test(prompt) ? 'advertising' : 'general',
         subjects: /茶饮/.test(prompt) ? ['product', 'landscape'] : ['other'],
         style: /动漫/.test(prompt) ? 'anime' : 'preserve', constraints: [], missingDetails: [], completeness: 'brief', conflicts: [],
-      } : controls.rewrite || {
+      } : controls.agentPlan?.(input) || controls.rewrite || {
         prompt: prompt.slice(0, 1000) + (video ? '：主体动作连贯，镜头低机位平稳跟随。' : '，主体位置清晰，光线柔和，细节自然。'),
         summary: [video ? '补充动作与镜头衔接，保留原有要求。' : '补充主体位置和光线，保留原有要求。'], conflicts: [],
       };
@@ -99,8 +162,9 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
     ['cloud-video', '云端视频模型', 'MiniMaxAI/MiniMax-H3', 'video', 'siliconflow-video'],
   ]) store.addModel('fixture-provider', { displayName: name, modelKey: key, enabled: true, routes: [{ taskType, adapterType, enabled: true, params: {} }] }, id);
   store.saveDefaults({ text: 'text-a', image: 'checkpoint', video: '', textMode: 'model' });
-  return { runtime, mock, controls, textRequests, imageRequests, videoRequests, store, async close() {
-    for (let i = 0; i < 200 && runtime.app.locals.hasActiveTasks?.(); i++) await Bun.sleep(20);
-    await runtime.close(); mock.stop(true);
+  const fixture = { runtime, mock, controls, textRequests, imageRequests, videoRequests, store, async close() {
+    for (let i = 0; i < 200 && fixture.runtime.app.locals.hasActiveTasks?.(); i++) await Bun.sleep(20);
+    await fixture.runtime.close(); mock.stop(true); globalThis.fetch = originalFetch;
   } };
+  return fixture;
 }

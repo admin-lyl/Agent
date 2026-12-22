@@ -29,7 +29,7 @@ export type ModelDefaults = { text: string; image: string; video: string; textMo
 export type ModelConnectionCheck = { endpoint?: string; authentication?: string; model?: string; message?: string; ready?: boolean; reachable?: boolean; checkedAt?: number };
 export type ConnectionPreset = {
   id: string; name: string; providerType: string; baseUrl: string;
-  location: "cloud" | "local"; authType: "none" | "bearer" | "anthropic-api-key";
+  location: "cloud" | "local" | "self-hosted"; authType: "none" | "bearer" | "anthropic-api-key";
   capabilities: Array<{ taskType: ModelTaskType; adapterType: string; modelHint: string; modelKey?: string }>;
 };
 export type LocalServiceCheck = ModelConnectionCheck & { presetId: string; baseUrl: string };
@@ -44,6 +44,7 @@ export type WorkspaceListing = {
 };
 
 export type Project = {
+  agent?: boolean;
   id: string;
   name: string;
   directory: string;
@@ -77,6 +78,7 @@ export type ProductionSummary = {
 export type ProductionState = ProductionSummary & {
   projectId: string;
   title: string;
+  canvasScope?: { shotIds: string[]; mergeNodeId: string };
   shots: Array<{
     id: string;
     number: number;

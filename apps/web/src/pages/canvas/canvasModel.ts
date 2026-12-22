@@ -140,6 +140,7 @@ export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[
   const scriptsByShot = new Map<string, CanvasNode[]>();
   const videosByShot = new Map<string, CanvasNode[]>();
   for (const node of nodes) {
+    if (node.data.agentManaged) continue;
     const shotId = node.data.shotId;
     if (!shotId?.trim() || (node.type !== "storyboardShot" && node.type !== "videoGeneration")) continue;
     const groupedNodes = node.type === "storyboardShot" ? scriptsByShot : videosByShot;
@@ -151,6 +152,12 @@ export function normalizeStoryboardEdges(nodes: CanvasNode[], edges: CanvasEdge[
   for (const edge of edges) {
     const source = nodesById.get(edge.source);
     const target = nodesById.get(edge.target);
+    // Agent connections are the canonical executable graph, including film inputs.
+    // Ordinary storyboard migration must not remove or recategorize those edges.
+    if (edge.data?.agentManaged || source?.data.agentManaged && target?.data.agentManaged) {
+      normalized.push(edge);
+      continue;
+    }
     // Earlier attachment projects saved image inputs under the video port name.
     // Repair the visual handle while retaining the original source and edge ID.
     if (target?.type === 'imageGeneration' && edge.targetHandle === 'image' && ['image', 'imageGeneration'].includes(source?.type || '')) {

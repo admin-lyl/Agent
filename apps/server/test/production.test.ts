@@ -115,6 +115,60 @@ afterEach(() => {
 });
 
 describe("project production", () => {
+  test("assistant production only selects and synchronizes its own shots and merge node on a mixed canvas", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-assistant-production-scope-"));
+    temporaryDirectories.push(directory);
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    const project = { id: "project", name: "Mixed canvas", directory };
+    const clip = (name: string) => `/api/model/output?filename=${name}.mp4&subfolder=H3-Video&type=output`;
+    const manualNodes = [
+      { id: "manual-video", type: "videoGeneration", position: { x: 100, y: 200 }, data: {
+        shotId: "manual-shot", status: "done", videoPrompt: "manual prompt", url: clip("manual"),
+        productionManaged: false, tailFrameCandidateUrl: "/manual-tail.png", params: { duration: 5 },
+      } },
+      { id: "manual-merge", type: "videoMerge", data: { label: "Manual cut", status: "done", url: clip("manual-cut"), shotOrder: ["manual-shot"] } },
+      { id: "note", type: "text", data: { text: "Keep this note" } },
+    ];
+    const document = {
+      nodes: [...manualNodes,
+        { id: "assistant-video-1", type: "videoGeneration", data: { agentManaged: true, shotId: "assistant-1", shotNumber: 1, status: "done", videoPrompt: "first", url: clip("first"), params: { duration: 5 } } },
+        { id: "assistant-video-2", type: "videoGeneration", data: { agentManaged: true, shotId: "assistant-2", shotNumber: 2, status: "done", videoPrompt: "second", url: clip("second"), params: { duration: 5 } } },
+        { id: "assistant-merge", type: "videoMerge", data: { agentManaged: true, label: "Assistant cut", agentOutput: { width: 1280, height: 720, fps: 24 } } },
+      ],
+      edges: [{ id: "manual-link", source: "manual-video", target: "manual-merge" }],
+      meta: { agentProject: { projectId: project.id }, storyboard: { title: "Manual storyboard", shots: [{ id: "manual-shot", videoPrompt: "manual" }] } },
+    };
+    writeFileSync(canvas.file, JSON.stringify(document));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    const scope = { shotIds: ["assistant-2", "assistant-1"], mergeNodeId: "assistant-merge", output: { width: 720, height: 1280, fps: 30 } };
+    const state = manager.create(project, canvas, undefined, scope);
+    expect(state.shots.map(shot => shot.id)).toEqual(scope.shotIds);
+    expect(state.shots.every(shot => shot.status === "done")).toBe(true);
+    expect(state.agentOutput).toEqual(scope.output);
+    expect(manager.read(project)?.canvasScope).toEqual({ shotIds: scope.shotIds, mergeNodeId: scope.mergeNodeId });
+    let saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.slice(0, manualNodes.length)).toEqual(manualNodes);
+    expect(saved.edges).toEqual(document.edges);
+    expect(saved.meta).toEqual(document.meta);
+    expect(saved.nodes.find((node: any) => node.id === scope.mergeNodeId).data.shotOrder).toEqual(scope.shotIds);
+
+    state.status = "done";
+    state.merge = { status: "done", output: clip("assistant-cut") };
+    manager.syncCanvas(canvas, state);
+    saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.slice(0, manualNodes.length)).toEqual(manualNodes);
+    expect(saved.nodes.find((node: any) => node.id === scope.mergeNodeId).data.url).toBe(clip("assistant-cut"));
+    expect(() => manager.create(project, canvas, undefined, { ...scope, shotIds: ["assistant-1", "missing"] })).toThrow("助手合成目标");
+    expect(() => manager.create(project, canvas, undefined, { ...scope, shotIds: ["assistant-1", "assistant-1"] })).toThrow("助手合成目标");
+    expect(JSON.parse(readFileSync(canvas.file, "utf8"))).toEqual(saved);
+    const managedNodes = saved.nodes.slice(manualNodes.length);
+    const ordinary = manager.create(project, canvas);
+    expect(ordinary.shots.map(shot => shot.id)).toEqual(["manual-shot"]);
+    expect(ordinary.canvasScope).toEqual({ shotIds: ["manual-shot"], mergeNodeId: "manual-merge" });
+    expect(ordinary.agentOutput).toBeUndefined();
+    expect(JSON.parse(readFileSync(canvas.file, "utf8")).nodes.slice(manualNodes.length)).toEqual(managedNodes);
+  });
+
   test("builds an ordered queue from the edited canvas, reuses completed shots, and syncs node status", () => {
     const directory = mkdtempSync(join(tmpdir(), "h3-production-"));
     temporaryDirectories.push(directory);

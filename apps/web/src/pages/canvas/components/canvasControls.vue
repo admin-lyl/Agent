@@ -9,9 +9,10 @@
     node-color="var(--el-fill-color-dark)"
     mask-color="var(--el-mask-color-extra-light)"
     @click="onMiniMapClick" />
-  <Panel class="canvasControlsPanel" position="bottom-left">
+  <Panel class="canvasViewControlsPanel" position="bottom-left" role="toolbar" aria-label="画布视图工具">
     <el-card class="canvasControlsCard" shadow="never" :body-style="{ padding: '2px 4px' }">
       <div class="canvasControls">
+        <slot name="library" />
         <el-tooltip content="整理画布" placement="top" :show-arrow="false" :hide-after="0">
           <el-button class="toolButton" text aria-label="整理画布" @click="emit('arrange')">
             <IconSitemap :size="18" />
@@ -55,7 +56,15 @@
             <el-button text @click="flow.fitView({ padding: 0.18, duration: 250 })">适合屏幕</el-button>
           </div>
         </el-popover>
-        <span class="toolDivider" aria-hidden="true" />
+      </div>
+    </el-card>
+  </Panel>
+  <Panel class="canvasControlsPanel" position="bottom-center" role="toolbar" aria-label="画布工具栏">
+    <el-card class="canvasControlsCard" shadow="never" :body-style="{ padding: '3px 4px' }">
+      <div class="canvasControls">
+        <el-tooltip content="添加节点" placement="top" :show-arrow="false" :hide-after="0">
+          <el-button class="toolButton addButton" text aria-label="添加节点" @click="emit('add', $event)"><IconPlus :size="22" /></el-button>
+        </el-tooltip>
         <el-tooltip content="移动工具（按住 Ctrl + 左键临时平移）" placement="top" :show-arrow="false" :hide-after="0">
           <el-button class="toolButton" text :type="tool === 'move' ? 'primary' : 'default'" :aria-pressed="tool === 'move'" aria-label="移动工具" @click="tool = 'move'">
             <IconPointer :size="18" />
@@ -82,8 +91,11 @@
             <IconUpload :size="18" />
           </el-button>
         </el-tooltip>
+        <span v-if="$slots.actions" class="toolDivider" aria-hidden="true" />
+        <slot name="actions" />
       </div>
     </el-card>
+    <slot name="assistant" />
   </Panel>
 </template>
 
@@ -99,6 +111,7 @@ import {
   IconMagnet,
   IconMarquee,
   IconPointer,
+  IconPlus,
   IconSearch,
   IconSitemap,
   IconUpload,
@@ -106,7 +119,7 @@ import {
 
 export type CanvasPointerTool = "move" | "hand" | "select";
 
-const emit = defineEmits<{ arrange: []; search: []; upload: [] }>();
+const emit = defineEmits<{ arrange: []; search: []; upload: []; add: [event: MouseEvent] }>();
 const tool = defineModel<CanvasPointerTool>("tool", { required: true });
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
@@ -126,36 +139,60 @@ function onMiniMapClick({ position }: { position: { x: number; y: number } }) {
 
 <style scoped>
 .canvasControlsPanel {
-  margin: 0 0 12px 12px;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 108px);
+  margin: 0 0 12px;
 }
+.canvasViewControlsPanel { max-width: calc(100% - 24px); margin: 0 0 14px 14px; }
 
 .canvasMiniMap.vue-flow__minimap {
   bottom: 56px;
   margin-left: 12px;
   border: 1px solid var(--el-border-color);
-  border-radius: var(--el-border-radius-base);
+  border-radius: 12px;
   background: var(--el-bg-color-overlay);
 }
 
 .canvasControlsCard {
-  height: 34px;
-  border-radius: var(--el-border-radius-base);
-  background: var(--el-bg-color-overlay);
+  width: max-content;
+  max-width: 100%;
+  min-height: 34px;
+  border: 1px solid #3b3e42;
+  border-radius: 12px;
+  background: #1b1d1f;
+  box-shadow: 0 3px 14px #0003;
+}
+
+.canvasControlsCard :deep(.el-card__body) {
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .canvasControls {
   display: flex;
+  width: max-content;
   align-items: center;
   gap: 2px;
 }
 
-.toolButton {
+.toolButton,
+.canvasControls :deep(.toolButton) {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
   margin: 0;
   padding: 0;
   color: var(--el-text-color-regular);
+  border-radius: 8px;
+}
+
+.canvasControls :deep(.toolButton[aria-pressed="true"]) { color: var(--canvas-accent, #389cff); background: #389cff12; }
+.canvasControls .addButton { color: #242a32; background: #e4eaf2; }
+.canvasControls .addButton:hover { color: #161a20; background: #fff; }
+
+.canvasControls :deep(.toolButton .el-icon) {
+  font-size: 18px;
 }
 
 .toolButton.zoomButton {
@@ -169,6 +206,7 @@ function onMiniMapClick({ position }: { position: { x: number; y: number } }) {
 .toolDivider {
   width: 1px;
   height: 16px;
+  flex-shrink: 0;
   margin: 0 3px;
   background: var(--el-border-color-lighter);
 }
@@ -183,13 +221,19 @@ function onMiniMapClick({ position }: { position: { x: number; y: number } }) {
   width: 100%;
 }
 
+@media (max-width: 960px) {
+  .canvasViewControlsPanel { bottom: 52px; }
+  .canvasMiniMap.vue-flow__minimap { bottom: 108px; }
+}
+
 @media (any-pointer: coarse) {
-  .toolButton {
+  .toolButton,
+  .canvasControls :deep(.toolButton) {
     width: 36px;
     height: 36px;
   }
   .canvasControlsCard {
-    height: 42px;
+    min-height: 42px;
   }
 }
 </style>

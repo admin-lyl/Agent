@@ -16,6 +16,7 @@ let store: ReturnType<typeof createModelStore>;
 let submitted = 0;
 let videoPolled = 0;
 let lastVideoBody: Record<string, unknown> | undefined;
+let lastImageBody: Record<string, any> | undefined;
 let lastWorkflow: Record<string, any> | undefined;
 let editImages: Uint8Array[] = [];
 let editMask: Buffer | undefined;
@@ -27,6 +28,7 @@ beforeEach(() => {
   submitted = 0;
   videoPolled = 0;
   lastVideoBody = undefined;
+  lastImageBody = undefined;
   lastWorkflow = undefined; editImages = []; editMask = undefined;
   videoStatusResult = undefined;
   videoStatusHttp = 200;
@@ -59,6 +61,7 @@ beforeEach(() => {
     if (request.method === "POST" && url.pathname === "/images/generations") {
       submitted++;
       const body = await request.json() as { prompt?: string };
+      lastImageBody = body;
       if (body.prompt === "octet-stream png") return Response.json({ data: [{ url: "https://images.example/generated.png" }] });
       return Response.json({ data: [{ b64_json: Buffer.from([137,80,78,71,13,10,26,10,1,2,3]).toString("base64") }] });
     }
@@ -153,6 +156,30 @@ describe("unified media jobs", () => {
     expect(lastWorkflow?.['5'].inputs.latent_image).toEqual(['11', 0]);
     expect(lastWorkflow?.['5'].inputs.denoise).toBe(0.65);
     expect(lastWorkflow?.['11'].inputs.amount).toBe(2);
+  });
+  test.each(['Qwen/Qwen-Image-Edit', 'Qwen/Qwen-Image-Edit-2509', 'Kwai-Kolors/Kolors'])('transports %s references as ordered JSON images without OpenAI edit fields', async modelKey => {
+    store.addModel('test-image-provider', { displayName: modelKey, modelKey, enabled: true, routes: [{ taskType: 'image', adapterType: 'siliconflow-image', params: {}, enabled: true }] }, 'silicon-edit');
+    const contents = modelKey.endsWith('2509') ? [firstFramePng, Buffer.concat([firstFramePng, Buffer.from('second')]), Buffer.concat([firstFramePng, Buffer.from('third')])] : [firstFramePng];
+    const images = contents.map((_, i) => ({ url: `/reference-${i}.png` }));
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readReference: async (_project, reference) => ({ name: 'reference.jpg', content: contents[images.findIndex(image => image.url === reference.url)]! }), writeAsset: (project, canvas, node, name, content) => writeProjectAsset(project.directory, canvas, node, name, content) });
+    const input = { clientRequestId: 'silicon-image-edit', taskType: 'image', modelId: 'silicon-edit', projectId: 'project', canvasId: 'canvas', nodeId: 'edit', prompt: '保留商品细节', params: {}, images };
+    const job = await media.submit(input);
+    expect(job.status).toBe('succeeded'); expect(job.imageRequest.endpoint).toBe('images/generations');
+    expect(lastImageBody?.images).toEqual(contents.map(content => ({ url: `data:image/png;base64,${content.toString('base64')}` })));
+    expect(lastImageBody?.image_size).toBe(modelKey.includes('Edit') ? undefined : '1024x1024');
+    expect(lastImageBody?.['image[]']).toBeUndefined(); expect(editImages).toHaveLength(0);
+    const saved = store.findJob(job.jobId)!;
+    expect(saved.inputSnapshot.images).toEqual(images);
+    expect(JSON.stringify(saved)).not.toContain('data:image/png;base64,');
+    expect((await media.submit(input)).jobId).toBe(job.jobId); expect(submitted).toBe(1);
+  });
+  test('SiliconFlow rejects missing or excessive edit references before spending', async () => {
+    store.addModel('test-image-provider', { displayName: 'Edit', modelKey: 'Qwen/Qwen-Image-Edit-2509', enabled: true, routes: [{ taskType: 'image', adapterType: 'siliconflow-image', params: {}, enabled: true }] }, 'silicon-edit');
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }), readReference: async () => { throw Error('must not read'); }, writeAsset: async () => 'unused' });
+    const input = { clientRequestId: 'invalid-silicon-edit', taskType: 'image', modelId: 'silicon-edit', projectId: 'project', canvasId: 'canvas', nodeId: 'edit', prompt: '测试', params: {} };
+    await expect(media.submit(input)).rejects.toThrow('至少 1 张');
+    await expect(media.submit({ ...input, images: Array.from({ length: 4 }, (_, i) => ({ url: `/${i}.png` })) })).rejects.toThrow('最多支持 3');
+    expect(submitted).toBe(0);
   });
   test("records a cloud failure with bounded redacted diagnostics and never resubmits it while polling", async () => {
     store.saveProvider({ ...store.provider("test-image-provider"), models: undefined, credentialAction: "replace", credential: "private-provider-key", headers: { "x-secret": "private-header-value" } }, "test-image-provider");

@@ -1,3 +1,5 @@
+import { siliconFlowImageProfile } from './siliconflowImages';
+
 /** Canvas connections describe live inputs. Jobs store an immutable copy at submission. */
 export type InputNode = { id: string; type?: string; data?: object };
 export type InputEdge = { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null; data?: { kind?: string } };
@@ -52,11 +54,13 @@ export function generationInputs(nodes: InputNode[], edges: InputEdge[], targetI
 
 export function referenceLimit(adapter: string, modelKey: string, task: 'image' | 'video') {
   if (task === 'video') return ['siliconflow-video', 'comfyui-h3-video'].includes(adapter) ? 2 : 0;
+  if (adapter === 'siliconflow-image') return siliconFlowImageProfile(modelKey).referenceLimit;
   return adapter === 'openai-images' && /^gpt-image/i.test(modelKey) ? 16 : adapter === 'comfyui-checkpoint-image' ? 1 : 0;
 }
 
 export function referenceError(adapter: string, modelKey: string, task: 'image' | 'video', count: number) {
   const limit = referenceLimit(adapter, modelKey, task);
+  if (task === 'image' && adapter === 'siliconflow-image' && siliconFlowImageProfile(modelKey).requiresReference && !count) return '当前图片编辑模型需要至少 1 张参考图；纯文字生成请选择 Qwen/Qwen-Image';
   if (count > limit) return limit ? `当前模型最多支持 ${limit} 张${task === 'video' ? '首尾帧' : '参考图'}，已连接 ${count} 张，请调整引用或更换模型` : '当前模型仅支持文字生成，无法使用参考图，请更换支持图片输入的模型';
   return '';
 }

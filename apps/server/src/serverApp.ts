@@ -14,6 +14,7 @@ import {
   writeAssetFile,
 } from "./assets";
 import { readProjectAsset, removeCanvasAssets, writeProjectAsset } from "./projectAssets";
+import { installProjectFiles } from './projectFiles';
 import { createH3Client, type VideoJobState } from "./h3Client";
 import { createProductionManager } from "./production";
 import { createModelStore, modelError } from "./modelStore";
@@ -33,9 +34,9 @@ import { attachmentIdsSchema, createAttachmentStore, installCreationAttachments 
 import { textModelSupportsImages } from '../../../shared/creationAttachments';
 import { installDirectoryPicker } from "./directoryPicker";
 import { createActivity } from "./activity";
+import { createAgentProjectManager, installAgentProjects } from './agentProject';
 import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
 import { composeVideoPrompt } from "./videoPrompt";
-import { assistantRequestSchema, assistantShotSchema, modelShotProposal, shotPlanningPrompt } from "./agentProposal";
 import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "./storyboardBrief";
 export { composeVideoPrompt } from "./videoPrompt";
 import {
@@ -533,6 +534,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const canvases = listCanvasRows.all(project.id);
     return {
       ...project,
+      agent: agentProjects.isAgent(project.id),
       exists: directoryExists(project.directory),
       canvasCount: canvases.length,
       production: production.summary(project),
@@ -663,7 +665,23 @@ export function createApp(database: Database, options: { dataDirectory: string; 
         || state.status === 'paused' && !taskControls?.isClosed(`production:${id}:${state.createdAt}`));
     },
     touch: (projectId, canvasId) => { touchProject.run(Date.now(), projectId); touchCanvas.run(Date.now(), canvasId); } });
-  const hasBackgroundWork = () => production.hasPendingWork() || modelMedia.hasPendingWork() || modelStore.hasActiveTasks()
+  const agentProjects = createAgentProjectManager({ db: database, store: modelStore, attachments: creationAttachments, media: modelMedia, production,
+    project: id => findProject.get(id) ?? null, canvas: id => findCanvas.get(id) ?? null,
+    readReference: (id, reference) => resolveVideoReference(reference, id),
+    touch: id => { touchProject.run(Date.now(), id); },
+    create: (name, directory) => {
+      const parent = normalizedProjectDirectory(directory);
+      if (!directoryExists(parent)) throw modelError('DIRECTORY_MISSING', '请先选择有效的工作目录');
+      if (parent === parse(parent).root) throw modelError('INVALID_DIRECTORY', '请选择磁盘中的文件夹作为保存位置');
+      try { accessSync(parent, constants.R_OK | constants.W_OK); } catch { throw modelError('DIRECTORY_NOT_WRITABLE', '工作目录不可写'); }
+      const target = uniqueProjectDirectory(parent, name); mkdirSync(target, { recursive: true });
+      const now = Date.now(), meta = { id: randomUUID(), name, createdAt: now };
+      writeProjectMeta(target, meta); insertProject.run(meta.id, name, target, now, now, 'created', now);
+      const project = findProject.get(meta.id)!;
+      return { project, canvas: createCanvasRecord(project, 'Agent 制作画布') };
+    },
+  });
+  const hasBackgroundWork = () => agentProjects.hasPendingWork() || production.hasPendingWork() || modelMedia.hasPendingWork() || modelStore.hasActiveTasks()
     || listProjects.all().some(project => production.isActive(project.id));
   const localModels = createLocalModelManager(modelStore, options.dataDirectory, hasBackgroundWork, options.localModels);
   app.locals.hasActiveTasks = () => activity.isActive() || hasBackgroundWork();
@@ -691,6 +709,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   installUiState(app, database);
   installCreationAttachments(app, creationAttachments);
   app.use(express.json({ limit: "64mb" }));
+  installAgentProjects(app, agentProjects, tracked);
   app.post("/api/projects/:id/video-frames", (req, res) => {
     const input = z.object({ sourceUrl: z.string().min(1).max(4096), retry: z.boolean().default(false) }).parse(req.body);
     res.json({ code: 200, data: videoFrames.ensure(req.params.id, input.sourceUrl, input.retry), message: "成功" });
@@ -823,6 +842,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
         const canvases = listCanvasRows.all(project.id);
         return {
           ...project,
+          agent: agentProjects.isAgent(project.id),
           exists: directoryExists(project.directory),
           canvasCount: canvases.length,
           production: production.summary(project),
@@ -1241,14 +1261,14 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
     if (!existsSync(canvas.file)) return res.status(404).json({ code: 404, data: null, message: "画布文件不存在" });
-    res.json({ code: 200, data: taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, JSON.parse(readFileSync(canvas.file, "utf8")))), message: "成功" });
+    res.json({ code: 200, data: agentProjects.mergeCanvas(canvas.projectId, canvas.id, taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, JSON.parse(readFileSync(canvas.file, "utf8")))) as any), message: "成功" });
   });
 
   app.put("/api/canvases/:id", (req, res) => {
     const document = canvasSchema.parse(req.body);
     const canvas = findCanvas.get(req.params.id);
     if (!canvas) return res.status(404).json({ code: 404, data: null, message: "画布不存在" });
-    writeCanvasDocument(canvas.file, taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, document)));
+    writeCanvasDocument(canvas.file, agentProjects.mergeCanvas(canvas.projectId, canvas.id, taskControls!.mergeCanvas(canvas.projectId, canvas.id, videoReworks!.mergeVersions(canvas.projectId, canvas.id, document)) as any, true));
     const project = findProject.get(canvas.projectId);
     const state = project ? production.read(project) : null;
     // 运行中的任务以制作状态为准；任务结束后则保留用户刚保存的选片和时间线，
@@ -1275,6 +1295,9 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     if (project && listCanvasRows.all(project.id).length <= 1) {
       return res.status(409).json({ message: "项目至少需要保留一张画布" });
     }
+    if (project && agentProjects.isAgent(project.id) && agentProjects.read(project.id, canvas.id).canvasPublished) {
+      return res.status(409).json({ message: "这是 Agent 工程的主画布，请保留；如需移除整个工程，请在项目列表操作" });
+    }
     const state = project ? production.read(project) : null;
     if (project && state?.canvasId === canvas.id && production.isActive(project.id)) {
       return res.status(409).json({ message: "此画布正在制作，请等待制作结束后再删除" });
@@ -1283,6 +1306,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
       return res.status(409).json({ errorCode: "CANVAS_TASKS_ACTIVE", message: "此画布仍有生成或结果保存任务，请先停止或明确停止跟踪后再删除" });
     }
     try {
+      agentProjects.prepareCanvasDeletion(canvas.projectId,canvas.id);
       deleteCanvasRow.run(canvas.id);
       if (existsSync(canvas.file)) rmSync(canvas.file, { force: true });
       // 画布删除后，只属于它的节点素材也一起清理（素材库里的文件不受影响）。
@@ -1387,6 +1411,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   }));
 
   // ---------- 项目内素材（插入画布时复制，项目文件夹自包含） ----------
+  installProjectFiles(app, database, id => findProject.get(id), tracked);
   app.get("/api/projects/:id/assets", tracked(async (req, res, next) => {
     try {
       const project = requireProject(req.params.id);
@@ -1748,31 +1773,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     }
   }));
 
-  app.post("/api/agent/chat", tracked(async (req, res, next) => {
-    try {
-      const { message, canvasId, shot: snapshot } = assistantRequestSchema.parse(req.body);
-      const canvas = findCanvas.get(canvasId);
-      if (!canvas) return res.status(404).json({ message: "画布不存在" });
-      const project = requireProject(canvas.projectId);
-      if (!project) return res.status(404).json({ message: "项目不存在" });
-      if (production.isActive(project.id)) return res.status(409).json({ message: "请等待当前制作结束后再生成修改建议" });
-      const document = JSON.parse(readFileSync(canvas.file, "utf8")) as {
-        nodes?: Array<{ type?: string; data?: Record<string, unknown> }>;
-        meta?: { storyboard?: { storyBible?: unknown; ratio?: string; style?: string } };
-      };
-      if (!document.nodes?.some((node) => node.type === "videoGeneration" && node.data?.shotId === snapshot.shotId)) {
-        return res.status(400).json({ message: "选中的镜头不属于此画布" });
-      }
-      // 正文使用用户当前未保存的编辑，人物与环境约束使用正式故事设定。
-      const storyboard = document.meta?.storyboard;
-      const shot = assistantShotSchema.parse({ ...snapshot, storyBible: storyboard?.storyBible ?? snapshot.storyBible });
-      const prompt = shotPlanningPrompt(shot, message);
-      const result = await requestH3Storyboard({ prompt, shots: 1, duration: Math.max(5, Math.min(15, Math.ceil(shot.targetDuration || 5))),
-        style: storyboard?.style }, 60_000);
-      const proposal = modelShotProposal(shot, result, message);
-      res.json({ code: 200, data: { proposal }, message: "建议已生成，确认后才会修改画布" });
-    } catch (error) { next(error); }
-  }));
+  app.post('/api/agent/chat', (_req,res) => res.status(410).json({errorCode:'ASSISTANT_UNIFIED',message:'单镜助手已并入创作助手，请使用项目助手的消息与提案接口。'}));
 
   app.get("/api/model/health", tracked(async (_req, res, next) => {
     try {

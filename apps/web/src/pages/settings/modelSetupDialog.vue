@@ -33,17 +33,18 @@
         <div class="setupFields">
           <label>用途<el-select v-model="taskType" aria-label="模型用途" :disabled="busy || lockTaskType" @change="changeTask"><el-option v-for="item in tasks" :key="item.value" :label="item.label" :value="item.value" /></el-select></label>
           <label v-if="mode === 'api'">供应商 / 接口<el-select v-model="presetId" aria-label="供应商" :disabled="busy" @change="applyPreset"><el-option v-for="item in apiPresets" :key="item.id" :label="item.name" :value="item.id" /></el-select></label>
-          <label class="full">服务地址<el-input v-model="baseUrl" aria-label="服务地址" :disabled="busy" :placeholder="mode === 'local' ? 'http://127.0.0.1:8188' : 'https://服务地址/v1'" /></label>
+          <label class="full">服务地址<el-input v-model="baseUrl" aria-label="服务地址" :disabled="busy" :placeholder="presetId === 'h3-public' ? 'http://服务器:端口/h3' : mode === 'local' ? 'http://127.0.0.1:8188' : 'https://服务地址/v1'" /></label>
           <template v-if="mode === 'api'">
             <label class="full">API Key<el-input v-model="credential" aria-label="API Key" :disabled="busy || noAuth" type="password" show-password autocomplete="new-password" placeholder="输入你自己的 API Key" /></label>
             <el-checkbox v-if="presetId === 'openai-compatible'" v-model="noAuth" class="full" :disabled="busy">此服务无需 API Key（例如本机 Ollama）</el-checkbox>
           </template>
           <label v-if="mode === 'local'" class="full">访问密钥（可选）<el-input v-model="credential" type="password" show-password autocomplete="new-password" :disabled="busy" placeholder="服务启用访问保护时填写" aria-label="本地访问密钥" /></label>
-          <label class="full">{{ presetId === 'comfyui-image' ? 'Checkpoint 模型' : '模型 ID' }}
+          <label class="full">{{ presetId === 'h3-public' ? '视频服务' : presetId === 'comfyui-image' ? 'Checkpoint 模型' : '模型 ID' }}
             <div class="setupModelRow"><el-select v-model="modelKey" filterable allow-create default-first-option :disabled="busy || !!capability?.modelKey" :placeholder="capability?.modelHint || '输入模型 ID，或从服务读取'" aria-label="模型 ID"><el-option v-for="item in catalogItems" :key="item.modelKey" :label="item.displayName" :value="item.modelKey" /><el-option v-if="capability?.modelKey" :label="capability.modelHint" :value="capability.modelKey" /></el-select><el-button v-if="!capability?.modelKey" :disabled="busy" :loading="catalogLoading" @click="catalog">读取模型</el-button></div>
           </label>
         </div>
-        <p class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在运行 XiaoF Video 的电脑上。' : '支持修改地址和端口。127.0.0.1 指运行 XiaoF Video 的电脑；使用远程网页时，请填写该电脑能访问的模型服务地址。模型文件需要通过对应的运行环境启动后才能连接。' }}</p>
+        <p v-if="presetId === 'h3-public'" class="setupHint">地址保留服务前缀（例如 /h3），不加 /v1 或 /api/generate。API Key 只填密钥，不加 Bearer。模型由服务端选择，无需填写模型 ID。当前支持文字生成 3～15 秒视频，暂不支持首尾帧；默认 24 fps、0.4 百万像素、无音轨。密钥仅加密保存在本机。</p>
+        <p v-else class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在运行 XiaoF Video 的电脑上。' : '支持修改地址和端口。127.0.0.1 指运行 XiaoF Video 的电脑；使用远程网页时，请填写该电脑能访问的模型服务地址。模型文件需要通过对应的运行环境启动后才能连接。' }}</p>
         <el-button v-if="mode === 'local' && taskType === 'video'" text :disabled="busy" @click="enterManaged">查看电脑配置和推荐安装方案</el-button>
         <el-checkbox v-model="setDefault" :disabled="busy">设为默认{{ taskLabel }}模型{{ defaults[taskType] ? '（替换当前默认选择）' : '' }}</el-checkbox>
         <el-alert v-if="check" :title="check.message || '检测完成'" :type="check.endpoint === 'failed' || check.ready === false ? 'warning' : 'success'" show-icon :closable="false" />
@@ -78,7 +79,7 @@ const presets = ref<ConnectionPreset[]>([]);
 const presetId = ref("");
 const preset = computed(() => presets.value.find(item => item.id === presetId.value));
 const capability = computed(() => preset.value?.capabilities.find(item => item.taskType === taskType.value));
-const apiPresets = computed(() => presets.value.filter(item => item.location === "cloud" && item.capabilities.some(cap => cap.taskType === taskType.value)));
+const apiPresets = computed(() => presets.value.filter(item => item.location !== "local" && item.capabilities.some(cap => cap.taskType === taskType.value)));
 const localPresets = computed(() => presets.value.filter(item => item.location === "local" && item.capabilities.some(cap => cap.taskType === taskType.value)));
 const defaults = ref<ModelDefaults>({ text: "", image: "", video: "", textMode: "rules" });
 const baseUrl = ref("");

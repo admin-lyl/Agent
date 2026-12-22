@@ -13,6 +13,7 @@ import { readProjectAsset } from "./projectAssets";
 import { generationInputs, type InputEdge, type ImageReference } from "../../../shared/canvasInputs";
 
 export type ProductionShot = {
+  subtitle?: string;
   id: string;
   nodeId?: string;
   modelId?: string;
@@ -69,6 +70,8 @@ export type VideoVersion = {
 };
 
 export type ProductionState = {
+  agentOutput?: { width: number; height: number; fps: number };
+  canvasScope?: { shotIds: string[]; mergeNodeId: string };
   stopDetached?: boolean;
   projectId: string;
   canvasId: string;
@@ -105,7 +108,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolveDe
 const productionFile = (project: ProjectRef) => join(project.directory, "production.json");
 const finalOutputFile = (project: ProjectRef) => join(project.directory, "production", "final.mp4");
 const productionPosterFile = (project: ProjectRef) => join(project.directory, "production", "poster.png");
-type OutputMetadata = { sourceMtime: number; width: number; height: number; duration: number };
+type OutputMetadata = { sourceMtime: number; width: number; height: number; duration: number; hasAudio?: boolean };
 const outputMetadataFile = (project: ProjectRef) => join(project.directory, "production", "media.json");
 
 function greatestCommonDivisor(left: number, right: number): number {
@@ -115,8 +118,8 @@ function greatestCommonDivisor(left: number, right: number): number {
 async function probeOutput(source: string): Promise<Omit<OutputMetadata, "sourceMtime">> {
   const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
   const command = useWsl ? "wsl.exe" : process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? join(dirname(process.env.FFMPEG_PATH), process.platform === "win32" ? "ffprobe.exe" : "ffprobe") : "ffprobe");
-  const probeArgs = ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", useWsl ? wslPath(source) : source];
-  const args = useWsl ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--", "ffprobe", ...probeArgs] : probeArgs;
+  const probeArgs = ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", useWsl ? wslPath(source) : source];
+  const args = useWsl ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--exec", "ffprobe", ...probeArgs] : probeArgs;
   const raw = await new Promise<string>((resolveProbe, rejectProbe) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
     let output = "";
@@ -125,9 +128,10 @@ async function probeOutput(source: string): Promise<Omit<OutputMetadata, "source
     child.once("close", code => code === 0 ? resolveProbe(output) : rejectProbe(new Error("读取成片信息失败")));
   });
   const data = JSON.parse(raw);
-  const width = Number(data.streams?.[0]?.width), height = Number(data.streams?.[0]?.height), duration = Number(data.format?.duration);
+  const video = data.streams?.find((stream: any) => stream.codec_type === 'video');
+  const width = Number(video?.width), height = Number(video?.height), duration = Number(data.format?.duration);
   if (!(width > 0 && height > 0 && duration > 0)) throw new Error("成片信息不完整");
-  return { width, height, duration };
+  return { width, height, duration, hasAudio: data.streams?.some((stream: any) => stream.codec_type === 'audio') || false };
 }
 function tailFrameFile(project: ProjectRef, shotId: string) {
   const safeId = /^[a-zA-Z0-9_-]{1,128}$/.test(shotId)
@@ -161,7 +165,7 @@ async function executeFfmpeg(ffmpegArgs: string[], operation: string, signal?: A
   const useWsl = process.platform === "win32" && !direct;
   const command = useWsl ? "wsl.exe" : direct || "ffmpeg";
   const args = useWsl
-    ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--", "ffmpeg", ...ffmpegArgs]
+    ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--exec", "ffmpeg", ...ffmpegArgs]
     : ffmpegArgs;
   await new Promise<void>((resolveRun, rejectRun) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
@@ -196,12 +200,29 @@ async function runFfmpeg(listFile: string, target: string, signal?: AbortSignal)
   await executeFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", useWsl ? wslPath(listFile) : listFile, "-c", "copy", "-movflags", "+faststart", useWsl ? wslPath(target) : target], "合并", signal);
 }
 
-async function trimShot(source: string, target: string, duration: number, signal?: AbortSignal) {
+async function trimShot(source: string, target: string, duration: number, signal?: AbortSignal, output?: ProductionState['agentOutput'], subtitle?: string) {
   const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
+  let filters: string[] = [], audioSource = '0:a?';
+  if(output){
+    const info = await probeOutput(source);
+    if(info.duration + 0.1 < duration) throw new Error(`镜头实际时长 ${info.duration.toFixed(2)} 秒，短于需要的 ${duration} 秒，请重新生成或缩短保留时长`);
+    filters = [`scale=${output.width}:${output.height}:force_original_aspect_ratio=decrease`, `pad=${output.width}:${output.height}:(ow-iw)/2:(oh-ih)/2`, 'setsar=1', `fps=${output.fps}`];
+    if(subtitle?.trim()){
+      const file = target + '.ass';
+      const text = subtitle.replace(/\\/g,'\\\\').replace(/[{}]/g,'').replace(/\r?\n/g,'\\N');
+      const fontSize = Math.round(output.height * 0.033);
+      await writeFile(file, `[Script Info]\nScriptType: v4.00+\nPlayResX: ${output.width}\nPlayResY: ${output.height}\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Noto Sans CJK SC,${fontSize},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,30,30,${Math.round(output.height*0.07)},1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:10:00.00,Default,,0,0,0,,${text}\n`, 'utf8');
+      const path = (useWsl ? wslPath(file) : file.replaceAll('\\','/')).replaceAll(':','\\:').replaceAll("'","'\\''");
+      filters.push(`subtitles=filename='${path}'`);
+    }
+    audioSource = info.hasAudio ? '0:a:0' : '1:a:0';
+  }
   const ffmpegArgs = [
     "-y", "-i", useWsl ? wslPath(source) : source,
+    ...(output ? ['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'] : []),
     "-t", String(Math.max(0.1, duration)),
-    "-map", "0:v:0", "-map", "0:a?",
+    "-map", "0:v:0", "-map", audioSource,
+    ...(filters.length ? ['-vf',filters.join(','),'-pix_fmt','yuv420p','-ac','2'] : []),
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
     "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
     useWsl ? wslPath(target) : target,
@@ -345,7 +366,7 @@ export function createProductionManager(options: {
   function syncCanvas(canvas: CanvasRef, state: ProductionState) {
     const document = safeReadJson<CanvasDocument>(canvas.file);
     if (!document?.nodes) return;
-    const videoNodes = document.nodes.filter((node) => node.type === "videoGeneration" && typeof node.data?.shotId === "string");
+    const videoNodes = document.nodes.filter((node) => node.type === "videoGeneration" && typeof node.data?.shotId === "string" && (!state.canvasScope || state.canvasScope.shotIds.includes(node.data.shotId)));
     for (const node of videoNodes) {
       const data = node.data ?? {};
       data.tailFrameCandidateUrl = undefined;
@@ -375,7 +396,7 @@ export function createProductionManager(options: {
         data.tailFrameError = shot.tailFrameError;
         data.message = shot.error || (shot.status === "done" ? "后台生成完成" : shot.status === "running" ? "后台正在生成此镜头…" : "等待前序镜头完成");
       }
-      if (node.type === "videoMerge") {
+      if (node.type === "videoMerge" && (!state.canvasScope || node.id === state.canvasScope.mergeNodeId)) {
         data.label = state.shots.length === 1 ? "成片输出" : "合并成片";
         data.totalShots = state.shots.length;
         data.shotOrder = state.shots.map((shot) => shot.id);
@@ -460,14 +481,15 @@ export function createProductionManager(options: {
     return state && overview ? { ...state, ...overview } : state;
   }
 
-  function create(project: ProjectRef, canvas: CanvasRef, regenerateShotId?: string) {
+  function create(project: ProjectRef, canvas: CanvasRef, regenerateShotId?: string, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number}}) {
     const document = safeReadJson<CanvasDocument>(canvas.file);
-    const storyboard = document?.meta?.storyboard as StoryboardMetadata | undefined;
+    const hasManagedNodes = document?.nodes?.some(node => node.data?.agentManaged);
+    const storyboard = assistant ? undefined : document?.meta?.storyboard as StoryboardMetadata | undefined;
     const canvasShots = (document?.nodes ?? [])
-      .filter((node) => node.type === "videoGeneration" && node.data && typeof node.data.shotId === "string")
+      .filter((node) => node.type === "videoGeneration" && node.data && typeof node.data.shotId === "string" && (assistant ? assistant.shotIds.includes(node.data.shotId) : !node.data.agentManaged))
       .map((node, index) => ({ data: { ...node.data!, generationNodeId: node.id } as Record<string, unknown>, index }));
-    const mergeOrder = (document?.nodes ?? [])
-      .find((node) => node.type === "videoMerge")?.data?.shotOrder;
+    const ordinaryMerge = document?.nodes?.find(node => node.type === "videoMerge" && !node.data?.agentManaged);
+    const mergeOrder = assistant?.shotIds || ordinaryMerge?.data?.shotOrder;
     const orderRank = new Map(
       (Array.isArray(mergeOrder) ? mergeOrder : [])
         .filter((id): id is string => typeof id === "string" && !!id.trim())
@@ -486,6 +508,7 @@ export function createProductionManager(options: {
       return Number(left.data.shotNumber || 0) - Number(right.data.shotNumber || 0) || left.index - right.index;
     });
     const orderedCanvasShots = canvasShots.map(({ data }) => data);
+    if(assistant&&(!assistant.shotIds.length||assistant.shotIds.length!==orderedCanvasShots.length||new Set(assistant.shotIds).size!==assistant.shotIds.length))throw new Error('助手合成目标与画布镜头不一致');
     const canvasByShotId = new Map<string, Record<string, unknown>>();
     for (const shot of orderedCanvasShots) {
       const shotId = String(shot.shotId || "").trim();
@@ -614,6 +637,7 @@ export function createProductionManager(options: {
         lastFrame,
         basePrompt: prompt,
         title: String(shot.label || shot.title || `镜头 ${index + 1}`),
+        subtitle: typeof shot.subtitle === 'string' ? shot.subtitle : undefined,
         input: {
           prompt: submittedPrompt,
           ratio: String(params.ratio || storyboard?.ratio || "16:9"),
@@ -648,7 +672,10 @@ export function createProductionManager(options: {
       return shot.status === "done" && (shot.targetDuration || 0) > completedClipDuration(shot);
     })) throw Object.assign(new Error("成片保留时长超过所选历史版本的生成时长，请缩短时长或选择更长的版本"), { status: 400 });
     const state: ProductionState = {
+      ...(!assistant && !hasManagedNodes && document?.meta?.agentProject ? {agentOutput: (() => { const value = (document.nodes?.find(node=>node.type==='videoMerge')?.data?.agentOutput || {}) as Record<string,number>; if(![value.width,value.height].every(n=>Number.isInteger(n)&&n!>=128&&n!<=4096&&n!%2===0)||!Number.isInteger(value.fps)||value.fps!<12||value.fps!>60)throw new Error('Agent 输出规格无效');return {width:value.width!,height:value.height!,fps:value.fps!};})()} : {}),
       projectId: project.id, canvasId: canvas.id, title: storyboard?.title || project.name,
+      ...(hasManagedNodes && !assistant ? { canvasScope: { shotIds: shots.map(shot => shot.id), mergeNodeId: ordinaryMerge?.id || '' } } : {}),
+      ...(assistant?{canvasScope:{shotIds:[...assistant.shotIds],mergeNodeId:assistant.mergeNodeId},agentOutput:assistant.output}:{}),
       status: "queued", progress: Math.round(shots.filter((shot) => shot.status === "done").length / shots.length * 85), stage: `准备生成 ${shots.length} 个镜头`, shots,
       ...(regenerateShotId ? { regenerateShotId } : {}),
       merge: { status: "pending" }, createdAt: Math.max(Date.now(), (read(project)?.updatedAt || 0) + 1), updatedAt: Math.max(Date.now(), (read(project)?.updatedAt || 0) + 1),
@@ -856,7 +883,7 @@ export function createProductionManager(options: {
       const target = join(shotDirectory, `${String(shot.number).padStart(3, "0")}.mp4`);
       const source = join(shotDirectory, "source-" + String(shot.number).padStart(3, "0") + ".mp4");
       await copyShotSource(client, project, shot, source, runtime.controller.signal);
-      await trimShot(source, target, shot.targetDuration || shot.input.duration || 5, runtime.controller.signal);
+      await trimShot(source, target, shot.targetDuration || shot.input.duration || 5, runtime.controller.signal, state.agentOutput, shot.subtitle);
       inputs.push(target);
       state.progress = Math.min(94, 86 + Math.round((shot.number / state.shots.length) * 8));
       state.stage = `正在准备合并素材 ${shot.number}/${state.shots.length}`;
@@ -887,10 +914,10 @@ export function createProductionManager(options: {
     const targetDuration = shot.targetDuration || shot.input.duration || 5;
     const staged = join(project.directory, "production", "final.partial.mp4");
     await rm(staged, { force: true });
-    if (targetDuration < completedClipDuration(shot)) {
+    if (state.agentOutput || targetDuration < completedClipDuration(shot)) {
       const source = join(project.directory, "production", "single-source.mp4");
       await copyShotSource(client, project, shot, source, runtime.controller.signal);
-      await trimShot(source, staged, targetDuration, runtime.controller.signal);
+      await trimShot(source, staged, targetDuration, runtime.controller.signal, state.agentOutput, shot.subtitle);
     } else {
       await copyShotSource(client, project, shot, staged, runtime.controller.signal);
     }
@@ -998,12 +1025,12 @@ export function createProductionManager(options: {
     return state;
   }
 
-  function remix(project: ProjectRef, canvas: CanvasRef) {
+  function remix(project: ProjectRef, canvas: CanvasRef, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number}}) {
     const existing = read(project);
     if (existing && ["queued", "generating", "checking", "merging", "stopping"].includes(existing.status)) {
       throw Object.assign(new Error("当前制作任务尚未结束，暂时不能重新合并"), { status: 409 });
     }
-    const state = create(project, canvas);
+    const state = create(project, canvas, undefined, assistant);
     state.status = "queued";
     state.stage = "正在按当前选片与时间线重新输出";
     save(project, state);

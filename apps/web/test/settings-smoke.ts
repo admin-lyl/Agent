@@ -27,6 +27,11 @@ const qwenSecret = "isolated-qwen-ui-key";
 const mock = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
   if (request.method !== "GET") { generated++; return Response.json({ error: "Unexpected generation" }, { status: 400 }); }
+  if (path.startsWith('/h3-public/')) {
+    if (path.endsWith('/health')) return Response.json({ ok: true, service: 'H3 LongVideo Plus' });
+    if (request.headers.get('authorization') !== 'Bearer isolated-h3-ui-key') return Response.json({ error: 'Invalid key' }, { status: 401 });
+    if (path.endsWith('/api/defaults')) return Response.json({ settings: { quantization: 'fp8', fps: 24 } });
+  }
   if (path.startsWith('/protected-qwen/') && request.headers.get('authorization') !== `Bearer ${qwenSecret}`) return Response.json({ error: 'Access key required' }, { status: 401 });
   if (offlineOllama && path.includes('/ollama/')) return Response.json({ error: { message: 'Fixture service offline' } }, { status: 503 });
   if (path.endsWith("/models")) return Response.json({ data: modelIds.map(id => ({ id })) });
@@ -43,6 +48,8 @@ async function createRuntime(desktop = false) {
   let origin = "", token = "";
   const result = await startServer({ dataDirectory, webDirectory: resolve(root, "apps/web/dist"),
     configure(app) {
+      // Exercise the browser fallback without opening a real Windows folder dialog in a headless test.
+      app.post('/api/workspace/directory-picker', (_req, res) => res.json({ available: false }));
       if (desktop) {
         token = installDesktopGuard(app, () => origin);
         app.post("/api/desktop/choose-directory", (_req, res) => { nativeSelections++; res.json({ path: directory }); });
@@ -362,6 +369,28 @@ try {
   await openSettings();
   await until("document.querySelector('.settingsSection').textContent.includes('Ollama')", "Saved providers did not survive refresh");
   passed.push("Providers and defaults survive a browser refresh");
+
+  await selectCategory('媒体模型');
+  const videoDefaultBeforeH3 = (await api('/api/settings/model-defaults')).video;
+  await click('配置 API');
+  await until("!!document.querySelector('.modelSetupDialog input[aria-label=\"供应商\"]')", 'API providers did not load');
+  await evaluate("document.querySelector('.modelSetupDialog input[aria-label=\"供应商\"]').closest('.el-select__wrapper').click()");
+  const h3Option = "[...document.querySelectorAll('.el-select-dropdown__item')].find(item => item.getClientRects().length && item.textContent.trim() === 'H3 公网视频')";
+  await until(`!!(${h3Option})`, 'H3 public provider is missing');
+  await evaluate(`(${h3Option}).click()`);
+  await until("document.querySelector('.setupModelRow .el-select__wrapper')?.classList.contains('is-disabled')", 'H3 should not require a model ID');
+  assert(await evaluate("document.querySelector('.modelSetupDialog').textContent.includes('暂不支持首尾帧')"));
+  assert(!await evaluate("[...document.querySelectorAll('.modelSetupDialog button')].some(item => item.textContent.trim() === '读取模型')"));
+  await fill('.modelSetupDialog input[aria-label="API Key"]', 'isolated-h3-ui-key');
+  await click('检测连接', '.modelSetupDialog');
+  await until("document.querySelector('.modelSetupDialog .el-alert--success')?.textContent.includes('H3 公网服务与认证已连接')", 'H3 protected connection probe failed');
+  await screenshot('web-h3-public-setup');
+  await saveAndReturn('媒体模型', 'H3 公网视频');
+  const h3Provider = (await api('/api/settings/providers')).find((item: { providerType: string }) => item.providerType === 'h3-public');
+  assert.equal(h3Provider.location, 'self-hosted');
+  assert.equal(h3Provider.models[0].routes[0].adapterType, 'h3-public-video');
+  assert.equal((await api('/api/settings/model-defaults')).video, videoDefaultBeforeH3);
+  passed.push('H3 public video uses a fixed service, authenticated probe and saved adapter without changing the existing default or generating');
 
   const desktop = await createRuntime(true); desktopRuntime = desktop.result;
   await navigate(`${desktopRuntime.url}/desktop-session?token=${encodeURIComponent(desktop.token)}`);

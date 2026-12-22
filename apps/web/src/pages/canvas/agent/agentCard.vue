@@ -1,0 +1,60 @@
+<template>
+  <nodeSkeleton :id="id" :data="data" :selected="selected" :node-type="nodeType" :detail="detail">
+    <div class="agentCard nodrag nopan nowheel" @pointerdown.stop @wheel.stop>
+      <template v-if="kind==='reference' || kind==='brief'">
+        <el-image v-if="nodeType==='image' && data.url" :src="data.url" fit="contain" :preview-src-list="[data.url]" preview-teleported />
+        <pre v-else>{{ data.text }}</pre><small>{{ data.readStatus || '项目创作资料' }}</small><button v-if="kind==='reference'" :disabled="running||busy" title="从工程移除资料及引用，保留文件和历史" @click="remove('reference')"><IconTrash :size="14" />移除资料</button>
+      </template>
+      <template v-else-if="kind==='shot'">
+        <textarea v-model="script" aria-label="Agent 镜头脚本" :disabled="running || busy || !!shot?.locked" @blur="updateShot({script})" />
+        <div class="shotFields"><label>时长<input :value="shot?.duration" type="number" min="0.1" max="15" step="0.1" aria-label="Agent 镜头时长" :disabled="running||busy||!!shot?.locked" @change="updateShot({duration:Number(($event.target as HTMLInputElement).value)})" />秒</label><button title="锁定镜头" :disabled="running||busy" @click="updateShot({locked:!shot?.locked})"><IconLock v-if="shot?.locked" :size="14" /><IconLockOpen v-else :size="14" /></button><button title="向前移动镜头" :disabled="running||busy" @click="move(-1)"><IconArrowUp :size="14" /></button><button title="向后移动镜头" :disabled="running||busy" @click="move(1)"><IconArrowDown :size="14" /></button></div>
+        <details><summary>描述、字幕与引用</summary><label>生成描述<textarea :value="shot?.prompt" :disabled="running||busy||!!shot?.locked" @change="updateShot({prompt:($event.target as HTMLTextAreaElement).value})" /></label><label>字幕<input :value="shot?.subtitle" :disabled="running||busy||!!shot?.locked" @change="updateShot({subtitle:($event.target as HTMLInputElement).value})" /></label>
+          <label v-for="asset in state?.artifacts.assets" :key="asset.id" class="check"><input type="checkbox" :checked="shot?.assetIds.includes(asset.id)" :disabled="running||busy||!!shot?.locked" @change="toggleAsset(asset.id)" />{{ asset.title }}</label>
+          <label v-for="ref in state?.references.filter(r=>r.kind==='image'&&!r.removedAt&&(!r.jobId||shot?.referenceIds.includes(r.id)))" :key="ref.id" class="check"><input type="checkbox" :checked="shot?.referenceIds.includes(ref.id)" :disabled="running||busy||!!shot?.locked" @change="toggleReference(ref.id)" />{{ ref.name }}</label>
+        </details>
+        <button v-if="selected" :disabled="busy||!!shot?.locked" @click="ctx.openShot?.(targetId)"><IconArrowUp :size="16" />在创作助手中精修</button>
+        <button :disabled="running||busy||!!shot?.locked" title="移除镜头及对应的分镜图、视频节点，保留生成文件与历史" @click="remove('shot')"><IconTrash :size="14" />移除镜头</button>
+      </template>
+      <template v-else>
+        <video v-if="data.url && (kind==='video'||kind==='film')" :src="data.url" controls preload="metadata" />
+        <el-image v-else-if="data.url" :src="data.url" fit="contain" :preview-src-list="[data.url]" preview-teleported />
+        <div v-else class="waiting"><IconMovie v-if="kind==='video'||kind==='film'" :size="26" /><IconPhoto v-else :size="26" /><span>{{ detail }}</span></div>
+        <p v-if="data.message" class="taskError">{{ data.message }}</p>
+        <p v-if="data.needsUpdate" class="taskError">引用或设定已修改，继续制作时更新；当前版本仍保留。</p>
+        <small v-if="data.modelName">{{ data.modelName }}</small>
+        <template v-if="kind==='asset'"><label class="assetDescription">资产设定<textarea :value="asset?.prompt" :disabled="running||busy||!!asset?.locked" @change="updateAsset({prompt:($event.target as HTMLTextAreaElement).value,referenceIds:[...new Set([...(asset?.referenceIds||[]),...(asset?.adoptedReferenceId?[asset.adoptedReferenceId]:[])])],adoptedReferenceId:undefined})" /></label><button :disabled="running||busy" @click="updateAsset({locked:!asset?.locked})"><IconLock v-if="asset?.locked" :size="14" /><IconLockOpen v-else :size="14" />{{ asset?.locked?'已锁定':'锁定资产' }}</button>
+          <label>采用参考<select :value="asset?.adoptedReferenceId || ''" :disabled="running||busy||!!asset?.locked" @change="updateAsset({adoptedReferenceId:($event.target as HTMLSelectElement).value||undefined})"><option value="">使用生成结果</option><option v-for="ref in state?.references.filter(r=>r.kind==='image'&&!r.removedAt)" :key="ref.id" :value="ref.id">{{ ref.name }}</option></select></label>
+          <button :disabled="running||busy||!!asset?.locked" title="从工程移除资产及引用，保留生成文件与历史" @click="remove('asset')"><IconTrash :size="14" />移除资产</button>
+        </template>
+        <div class="cardActions"><select v-if="versions.length" :value="data.selectedTaskId" :disabled="running||busy" aria-label="Agent 采用版本" @change="choose(($event.target as HTMLSelectElement).value)"><option v-for="(version,i) in versions" :key="version.id" :value="version.id">版本 {{ i+1 }}{{ version.id===data.selectedTaskId?' · 当前采用':'' }}</option></select><button v-if="kind!=='film'" :disabled="running||busy||!!asset?.locked||!!shot?.locked" @click="regenerate"><IconRefresh :size="14" />{{ data.url?'重新生成':'生成' }}</button><a v-if="data.url" :href="data.url" target="_blank" rel="noopener" download>下载</a><button v-if="kind==='film' && state?.artifacts.shots.length" :disabled="running||busy" @click="ctx.command('film',{requestId:crypto.randomUUID()})">合成草稿</button></div>
+      </template>
+    </div>
+  </nodeSkeleton>
+</template>
+<script setup lang="ts">
+import { computed, inject, ref, watch } from 'vue';
+import { IconArrowUp,IconArrowDown,IconLock,IconLockOpen,IconRefresh,IconPhoto,IconMovie,IconTrash } from '@tabler/icons-vue';
+import nodeSkeleton from '../nodeSkeleton.vue';
+import type { H3NodeData, NodeType } from '../nodeSpecs';
+import { agentRunning, type AgentAsset, type AgentShot } from '../../../../../../shared/agentProject';
+import { agentContextKey } from './agentContext';
+const props=defineProps<{id:string;data:H3NodeData;selected?:boolean;nodeType:NodeType}>();
+const ctx=inject(agentContextKey)!,{state,busy}=ctx,kind=computed(()=>props.data.agentKind),targetId=computed(()=>String(props.data.targetId||''));
+const shot=computed(()=>state.value?.artifacts.shots.find(s=>s.id===targetId.value)),asset=computed(()=>state.value?.artifacts.assets.find(s=>s.id===targetId.value));
+const running=computed(()=>agentRunning(state.value)),script=ref('');
+watch(()=>shot.value?.script,value=>{script.value=value||'';},{immediate:true});
+const versions=computed(()=>props.data.versions as {id:string;url:string}[]||[]);
+const detail=computed(()=>props.data.readStatus||({waiting:'等待上游资料',pending:'等待生成',submitting:'正在提交',queued:'队列中',running:'正在生成',succeeded:'已完成',adopted:'采用已有参考',failed:'生成失败',submission_unknown:'提交结果待核对',cancelled:'已取消',detached:'已停止跟踪'}[String(props.data.taskStatus)] || (kind.value==='shot'?`${shot.value?.duration||0} 秒`:'制作节点')));
+async function updateShot(patch:Partial<AgentShot>){if(!state.value||!shot.value||running.value||busy.value)return;const next={...shot.value,...patch};if(JSON.stringify(next)===JSON.stringify(shot.value))return;await ctx.command('update',{artifacts:{...state.value.artifacts,shots:state.value.artifacts.shots.map(s=>s.id===targetId.value?next:s)}});}
+async function updateAsset(patch:Partial<AgentAsset>){if(!state.value||!asset.value)return;await ctx.command('update',{artifacts:{...state.value.artifacts,assets:state.value.artifacts.assets.map(a=>a.id===targetId.value?{...a,...patch}:a)}});}
+function toggleAsset(id:string){if(shot.value)void updateShot({assetIds:shot.value.assetIds.includes(id)?shot.value.assetIds.filter(v=>v!==id):[...shot.value.assetIds,id]});}
+function toggleReference(id:string){if(shot.value)void updateShot({referenceIds:shot.value.referenceIds.includes(id)?shot.value.referenceIds.filter(v=>v!==id):[...shot.value.referenceIds,id]});}
+async function move(delta:number){if(!state.value)return;const shots=[...state.value.artifacts.shots],at=shots.findIndex(s=>s.id===targetId.value);if(at+delta<0||at+delta>=shots.length)return;[shots[at],shots[at+delta]]=[shots[at+delta]!,shots[at]!];await ctx.command('update',{artifacts:{...state.value.artifacts,shots}});}
+function choose(taskId:string){void ctx.command('update',{selection:{kind:kind.value,targetId:targetId.value,taskId}});}
+function regenerate(){void ctx.command('regenerate',{requestId:crypto.randomUUID(),kind:kind.value,targetId:targetId.value});}
+function remove(kind:'shot'|'asset'|'reference'){void ctx.command('remove',{targets:[{kind,id:targetId.value}]});}
+const crypto = window.crypto;
+</script>
+<style scoped>
+.agentCard{display:grid;gap:10px;padding:13px;color:#c4cfc1;font-size:12px}.agentCard video,.agentCard :deep(.el-image){width:100%;height:180px;border-radius:7px;background:#171c18;object-fit:contain}.agentCard pre{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:inherit;line-height:1.7;margin:0}.agentCard small{color:#889880;font-size:10px}.agentCard textarea{box-sizing:border-box;width:100%;min-height:84px;resize:vertical;line-height:1.65}.agentCard textarea,.agentCard input,.agentCard select{border:1px solid #3d463a;border-radius:6px;background:#20261f;color:#dbe5d5;padding:6px;font:inherit}.agentCard button{border:0;background:#303b29;color:#bdda9d;border-radius:5px;padding:5px 7px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}.agentCard button:disabled{opacity:.45;cursor:default}.shotFields,.cardActions{display:flex;align-items:center;gap:7px}.shotFields input{width:46px}.shotFields label{margin-right:auto;display:flex;align-items:center;gap:4px}.agentCard summary{cursor:pointer;color:#8da47c}.agentCard details label{display:flex;gap:5px;margin-top:9px;align-items:center}.agentCard details label:not(.check){flex-direction:column;align-items:stretch}.shotComposer{display:flex;gap:6px}.shotComposer input{min-width:0;flex:1}.waiting{display:grid;place-items:center;gap:12px;height:170px;background:#20251e;border:1px dashed #414c39;border-radius:8px;color:#849778}.taskError{color:#dca795;line-height:1.6;margin:0}.cardActions{flex-wrap:wrap}.cardActions select{max-width:150px}.cardActions a{color:#c3d7ad;margin-left:auto}.assetDescription{display:grid;gap:5px}.agentCard>label>select{max-width:100%;margin-top:5px}
+</style>

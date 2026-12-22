@@ -5,7 +5,7 @@ import { applyShotProposal, selectShotVideoVersion } from "../src/pages/canvas/s
 import { timelineShots, updateTimelineShot } from "../src/pages/canvas/timeline";
 import type { ProductionState } from "../src/pages/workspace/workspaceApi";
 
-type Node = { type?: string; data: H3NodeData };
+type Node = { id?: string; type?: string; data: H3NodeData };
 const version = (id: string, duration = 5): VideoVersion => ({
   id, url: `/output/${id}.mp4`, createdAt: Number(id.replace(/\D/g, "")) || 1,
   prompt: id, model: "minimax-h3-local", params: { duration }, source: "production",
@@ -20,6 +20,29 @@ const videoNode = (shotId: string, data: Partial<H3NodeData> = {}): Node => ({
 });
 
 describe("canvas production synchronization", () => {
+  test("scoped assistant progress preserves unrelated manual videos and merge results", () => {
+    const manual = videoNode("manual", { status: "done", url: "/manual.mp4", productionManaged: false, tailFrameCandidateUrl: "/manual-tail.png" });
+    const manualMerge: Node = { id: "manual-merge", type: "videoMerge", data: { label: "Manual cut", status: "done", url: "/manual-cut.mp4" } };
+    const unnumbered: Node = { id: "manual-free-video", type: "videoGeneration", data: { label: "Free video", status: "idle" } };
+    const originals = structuredClone([manual, manualMerge, unnumbered]);
+    const managed = videoNode("assistant", { status: "idle" });
+    const merge: Node = { id: "assistant-merge", type: "videoMerge", data: { label: "Assistant cut" } };
+    const nodes = [manual, manualMerge, unnumbered, managed, merge];
+    const running = { ...state("generating", [{ id: "assistant", number: 1, title: "Assistant", status: "running" }]),
+      canvasScope: { shotIds: ["assistant"], mergeNodeId: merge.id! } };
+    const updatedAt = syncProductionNodes(nodes, running, 0);
+    expect(nodes.slice(0, originals.length)).toEqual(originals);
+    expect(managed.data.productionManaged).toBe(true);
+    expect(managed.data.status).toBe("running");
+    const completed = { ...running, status: "done" as const, updatedAt: updatedAt + 1,
+      shots: [{ ...running.shots[0]!, status: "done" as const, url: "/assistant.mp4" }],
+      merge: { status: "done" as const, output: "/assistant-cut.mp4" } };
+    syncProductionNodes(nodes, completed, updatedAt);
+    expect(nodes.slice(0, originals.length)).toEqual(originals);
+    expect(managed.data).toMatchObject({ status: "done", productionManaged: false, url: "/assistant.mp4" });
+    expect(merge.data).toMatchObject({ status: "done", url: "/assistant-cut.mp4" });
+  });
+
   test("preserves a local terminal selection but accepts the server selection after a managed run", () => {
     const v1 = version("v1");
     const v2 = version("v2");

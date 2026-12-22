@@ -67,7 +67,7 @@
         </div>
         <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" video :disabled="running" />
         <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
-        <div v-else class="frameReference emptyReference">从图片拉线到左侧输入，自动使用当前图片；支持首尾帧的模型可连接两张图并调整顺序。</div>
+        <div v-else class="frameReference emptyReference">{{ isH3Public ? 'H3 公网接口当前支持文字生成视频，暂不支持首尾帧图片。' : '从图片拉线到左侧输入，自动使用当前图片；支持首尾帧的模型可连接两张图并调整顺序。' }}</div>
         <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
         <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">将使用上述首帧生成视频，画面比例跟随首帧图片，输出尺寸由分辨率决定。</div>
         <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
@@ -81,9 +81,9 @@
         </div>
       <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
-          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例" :disabled="followsFirstFrame" :title="followsFirstFrame ? '视频比例跟随首帧图片' : ''"><el-option label="16:9" value="16:9" /><el-option label="9:16" value="9:16" /><el-option label="1:1" value="1:1" /></el-select>
+          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例" :disabled="followsFirstFrame" :title="followsFirstFrame ? '视频比例跟随首帧图片' : ''"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
           <el-select v-if="isSiliconFlow" v-model="resolution" size="small" class="paramSelect" aria-label="视频分辨率"><el-option label="480p" value="480p" /><el-option label="768p" value="768p" /></el-select>
-          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow ? 15 : 120" :step="isSiliconFlow ? 1 : 0.1" />
+          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isH3Public ? 3 : isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow || isH3Public ? 15 : 120" :step="isSiliconFlow || isH3Public ? 1 : 0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
         <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
@@ -259,13 +259,15 @@ const model = computed({
   set: (value: string) => { props.data.modelId = value; props.data.model = value; },
 });
 const isSiliconFlow = computed(() => videoModels.value.find(item => item.id === model.value)?.routes.some(route => route.taskType === "video" && route.adapterType === "siliconflow-video") ?? false);
+const isH3Public = computed(() => adapter.value === 'h3-public-video');
+const videoRatios = computed(() => isH3Public.value ? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] : ['16:9', '9:16', '1:1']);
 const followsFirstFrame = computed(() => isSiliconFlow.value && !!firstFrame.value);
 const resolution = computed({
   get: () => String(props.data.params?.resolution || "768p"),
   set: (value: string) => setParam("resolution", value),
 });
 const ratio = computed({
-  get: () => ["16:9", "9:16", "1:1"].includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
+  get: () => videoRatios.value.includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
   set: (value: string) => setParam("ratio", value),
 });
 const duration = computed({

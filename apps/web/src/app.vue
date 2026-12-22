@@ -31,6 +31,7 @@
       :project-name="project.name"
       :initial-prompt="initialPrompt"
       :initial-storyboard="initialStoryboard"
+      :initial-focus-node-id="canvasFocus?.canvasId === canvas.id ? canvasFocus.nodeId : undefined"
       :back-label="returnToPlayer ? '返回成片' : '创作台'"
       @back="backFromCanvas"
       @open-canvas="openCanvas"
@@ -49,6 +50,7 @@ import storyboardPage from "./pages/storyboard/index.vue";
 import type { StoryboardPlan } from "./pages/storyboard/storyboardApi";
 import canvasPage from "./pages/canvas/index.vue";
 import { loadCanvas } from './pages/canvas/canvasApi';
+import { agentRequest } from './pages/canvas/agent/agentApi';
 import productionPlayer from "./pages/player/index.vue";
 import settingsDialog from "./pages/settings/settingsDialog.vue";
 import modelSetupDialog from "./pages/settings/modelSetupDialog.vue";
@@ -77,6 +79,7 @@ const playerTime = ref(0);
 const returnToPlayer = ref(false);
 const project = ref<Pick<Project, "id" | "name"> | null>(null);
 const canvas = ref<ProjectCanvas | null>(null);
+const canvasFocus = ref<{ canvasId: string; nodeId: string }>();
 const initialPrompt = ref("");
 const initialStoryboard = ref<StoryboardPlan>();
 const draftPrompt = ref("");
@@ -165,6 +168,7 @@ function openSettings(category: SettingsCategory) {
 
 function syncUrl(projectId?: string, canvasId?: string) {
   const url = new URL(window.location.href);
+  url.searchParams.delete('drama'); url.searchParams.delete('section');
   if (projectId) url.searchParams.set("project", projectId);
   else url.searchParams.delete("project");
   if (canvasId) url.searchParams.set("canvas", canvasId);
@@ -191,6 +195,11 @@ async function createFromPrompt(payload: { name: string; prompt: string; textMod
 }
 
 async function resolveProjectCanvas(detail: ProjectDetail, requestedId?: string): Promise<ProjectCanvas> {
+  if (!requestedId && detail.agent) {
+    const state = await agentRequest(`/api/projects/${encodeURIComponent(detail.id)}/agent`);
+    const primary = detail.canvases.find(item => item.id === state.canvasId);
+    if (primary) return primary;
+  }
   const requested = requestedId ? detail.canvases.find((item) => item.id === requestedId) : undefined;
   if (requestedId && !requested) {
     if (!detail.canvases.length) throw new Error("作品的来源画布已不存在，项目中没有其他可用画布");
@@ -336,8 +345,9 @@ async function openProject(target: Pick<Project, "id" | "name">) {
   }
 }
 
-function openCanvas(target: ProjectCanvas) {
+function openCanvas(target: ProjectCanvas & { focusNodeId?: string }) {
   if (!project.value) return;
+  canvasFocus.value = target.focusNodeId ? { canvasId: target.id, nodeId: target.focusNodeId } : undefined;
   canvas.value = target;
   initialPrompt.value = "";
   initialStoryboard.value = undefined;
@@ -355,6 +365,7 @@ async function goHome() {
   returnToPlayer.value = false;
   project.value = null;
   canvas.value = null;
+  canvasFocus.value = undefined;
   initialPrompt.value = "";
   initialStoryboard.value = undefined;
   draftPrompt.value = "";
@@ -365,7 +376,8 @@ async function goHome() {
 async function restoreSession() {
   await uiStorage.initialize();
   const params = new URLSearchParams(window.location.search);
-  const projectId = params.get("project");
+
+  const projectId = params.get("project") || params.get("drama");
   const canvasId = params.get("canvas");
   if (!projectId) {
     try {

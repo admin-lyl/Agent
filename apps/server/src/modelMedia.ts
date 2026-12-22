@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createH3Client, type ComfyFile } from "./h3Client";
 import { modelError, type ModelStore, type ResolvedModel } from "./modelStore";
-import { modelRequest, redact } from "./modelText";
+import { connectionHeaders, modelRequest, redact } from "./modelText";
+import { h3PublicMessage, h3PublicParams, h3PublicPayload, h3PublicVideoUrl, h3PollIntervalMs, h3PollTimeoutMs, submitH3Public } from './h3Public';
 import type { GenerationFailureDetails } from "../../../shared/generationTasks";
 import { imageCapability, defaultImageParams, imageParamsError, imageSize } from "../../../shared/imageGeneration";
 import { imageResultInfo, type ImageRequestInfo } from "../../../shared/imageResults";
@@ -45,14 +46,14 @@ const dimensions: Record<string, [number, number]> = {
 };
 
 // Encode the locked project asset only for transport; persist its local reference.
-function siliconFlowReference(content: Buffer) {
+function siliconFlowReference(content: Buffer, label = '云端首帧') {
   if (!content.length || content.length > 20 * 1024 * 1024) {
-    throw modelError("REFERENCE_SIZE_INVALID", "云端首帧图片为空或超过应用的 20 MB 传输上限，请压缩图片后重新锁定首帧", 413);
+    throw modelError("REFERENCE_SIZE_INVALID", `${label}图片为空或超过应用的 20 MB 传输上限，请压缩图片后重试`, 413);
   }
   const mime = content.length >= 24 && content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png"
     : content.length >= 4 && content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff ? "image/jpeg"
     : content.length >= 12 && content.toString("ascii", 0, 4) === "RIFF" && content.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : undefined;
-  if (!mime) throw modelError("REFERENCE_FORMAT_UNSUPPORTED", "云端首帧需要 PNG、JPEG 或 WebP 图片，请转换格式后重新锁定首帧", 415);
+  if (!mime) throw modelError("REFERENCE_FORMAT_UNSUPPORTED", `${label}需要 PNG、JPEG 或 WebP 图片，请转换格式后重试`, 415);
   return { url: `data:${mime};base64,${content.toString("base64")}`, role: "first_frame" };
 }
 
@@ -73,13 +74,19 @@ export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): M
     const selected = { ...defaultImageParams(capability), ...params };
     const error = imageParamsError(capability, selected);
     if (error) throw modelError("PARAMETER_UNSUPPORTED", error);
-    const size = imageSize(capability, selected);
-    const [width, height] = size.split("x").map(Number);
-    if ((params.size !== undefined && params.size !== size) || (params.width !== undefined && params.width !== width) || (params.height !== undefined && params.height !== height)) throw modelError("PARAMETER_UNSUPPORTED", "图片尺寸与所选比例、分辨率不一致");
-    Object.assign(params, selected, { size, width, height });
+    if (capability.sizeFromReference) {
+      Object.assign(params, selected, { ratioSource: 'reference' });
+      delete params.size; delete params.width; delete params.height;
+    } else {
+      const size = imageSize(capability, selected);
+      const [width, height] = size.split("x").map(Number);
+      if ((params.size !== undefined && params.size !== size) || (params.width !== undefined && params.width !== width) || (params.height !== undefined && params.height !== height)) throw modelError("PARAMETER_UNSUPPORTED", "图片尺寸与所选比例、分辨率不一致");
+      Object.assign(params, selected, { size, width, height });
+    }
     if (model.route.adapterType === "comfyui-checkpoint-image" && params.seed === undefined) params.seed = Math.floor(Math.random() * 0xffffffff);
   }
   if (input.taskType === "video") {
+    if (model.route.adapterType === 'h3-public-video') return { ...input, params: h3PublicParams(input.params, config) };
     const requested = Number(params.duration || config.duration || 5);
     if (!Number.isFinite(requested) || requested <= 0 || requested > 120) throw modelError("PARAMETER_UNSUPPORTED", "视频时长必须在 0 至 120 秒范围内");
     const durations = (Array.isArray(config.durations) ? config.durations.map(Number) : model.route.adapterType === "comfyui-h3-video" ? [5, 10, 15] : []).filter(Number.isFinite).sort((a,b) => a-b);
@@ -273,6 +280,14 @@ export function createModelMedia(options: MediaOptions) {
     return bytes.length > 12 && bytes.subarray(4, 8).toString("latin1") === "ftyp";
   }
 
+  async function materializeH3Public(job: StoredJob, model: ResolvedModel) {
+    const url = h3PublicVideoUrl(model.baseUrl, job.h3VideoUrl);
+    const response = await fetch(url, { headers: connectionHeaders(model), redirect: 'error', signal: AbortSignal.timeout(300_000) });
+    const output = await responseBytes(response);
+    if (!looksLikeVideo(output.contentType, output.bytes)) throw modelError('OUTPUT_TYPE_INVALID', 'H3 公网服务的下载结果不是视频', 502);
+    return [await persistBytes(job, output.bytes, output.contentType.startsWith('video/') ? output.contentType : 'video/mp4')];
+  }
+
   async function materializeImageResult(job: StoredJob, result: Record<string, any>, offset = 0) {
     const rows = imageResultRows(result);
     if (!rows.length) throw modelError("OUTPUT_MISSING", "图片服务未返回生成结果", 502);
@@ -382,6 +397,13 @@ export function createModelMedia(options: MediaOptions) {
       if (input.taskType === 'video' && resolved.images.length > 2) throw modelError('REFERENCE_UNSUPPORTED', '视频首尾帧最多使用两张图片，请调整引用');
     }
     const effectiveInput = prepareMediaInput(input, model);
+    if (model.route.adapterType === 'h3-public-video') {
+      const busy = options.store.db.query(`SELECT count(*) AS count FROM model_jobs
+        WHERE status NOT IN ('succeeded','failed','cancelled','detached')
+        AND json_extract(data,'$.routeSnapshot.adapterType')='h3-public-video'
+        AND json_extract(data,'$.routeSnapshot.baseUrl')=?`).get(model.baseUrl) as { count: number };
+      if (busy.count >= 3) throw modelError('RATE_LIMITED', '此 H3 公网服务已有 3 个未结束任务，请等待完成或核对远端任务后停止跟踪', 429);
+    }
     const occupied = options.store.db.query("SELECT id,data FROM model_jobs WHERE nodeId=? AND status NOT IN ('succeeded','failed','cancelled','detached')").all(input.nodeId) as { id: string; data: string }[];
     if (occupied.some(row => { const data = JSON.parse(row.data); return data.projectId === input.projectId && data.canvasId === input.canvasId; })) throw modelError("NODE_BUSY", "此节点已有未完成任务，请先查询或停止跟踪原任务", 409);
     const requestFingerprint = fingerprint(requestInput, model);
@@ -402,7 +424,10 @@ export function createModelMedia(options: MediaOptions) {
           ...(input.images ? { images: await Promise.all(input.images.map(snapshot)) } : {}), ...(input.mask ? { mask: await snapshot(input.mask) } : {}) };
         job = update(job.id, 'submitting', { inputSnapshot: input });
       }
-      if (model.route.adapterType === "comfyui-h3-video") {
+      if (model.route.adapterType === 'h3-public-video') {
+        const remoteJobId = await submitH3Public(model, h3PublicPayload(input.prompt, effectiveInput.params, job.id));
+        job = update(job.id, 'queued', { remoteJobId, h3DeadlineAt: Date.now() + h3PollTimeoutMs, h3NextPollAt: Date.now() + h3PollIntervalMs });
+      } else if (model.route.adapterType === "comfyui-h3-video") {
         const client = createH3Client({ baseUrl: model.baseUrl });
         let firstFrame: ComfyFile | undefined;
         if (input.firstFrame) {
@@ -428,14 +453,20 @@ export function createModelMedia(options: MediaOptions) {
       } else if (model.route.adapterType === "openai-images" || model.route.adapterType === "siliconflow-image") {
         const params = effectiveInput.params;
         let body: any = model.route.adapterType === "siliconflow-image"
-          ? { model: model.model.modelKey, prompt: input.prompt, image_size: params.size, num_inference_steps: Number(params.steps || model.route.params.steps || 20), guidance_scale: Number(params.guidanceScale || model.route.params.guidanceScale || 7.5), ...(params.seed !== undefined ? { seed: Number(params.seed) } : {}) }
+          ? { model: model.model.modelKey, prompt: input.prompt, ...(params.size ? { image_size: params.size } : {}), num_inference_steps: Number(params.steps || model.route.params.steps || 20), ...(params.seed !== undefined ? { seed: Number(params.seed) } : {}) }
           : { model: model.model.modelKey, prompt: input.prompt, n: params.count, size: params.size, ...(/^gpt-image/i.test(model.model.modelKey) ? { background: params.background, output_format: "png" } : { response_format: "b64_json" }) };
+        if (model.route.adapterType === 'siliconflow-image' && input.images?.length) {
+          body.images = await Promise.all(input.images.map(async reference => {
+            const file = await options.readReference(project.id, reference);
+            return { url: siliconFlowReference(file.content, '云端参考图').url };
+          }));
+        }
         const parameterKeys = new Set(["model", "n", "batch_size", "size", "image_size", "num_inference_steps", "guidance_scale", "seed", "background", "output_format", "response_format"]);
         const imageRequest: ImageRequestInfo = {
-          adapterType: model.route.adapterType, endpoint: input.images?.length ? 'images/edits' : "images/generations", submittedAt: Date.now(),
+          adapterType: model.route.adapterType, endpoint: model.route.adapterType === 'openai-images' && input.images?.length ? 'images/edits' : "images/generations", submittedAt: Date.now(),
           parameters: Object.fromEntries(Object.entries(body).filter((entry): entry is [string, string | number] => parameterKeys.has(entry[0]) && (typeof entry[1] === "string" || typeof entry[1] === "number"))),
         };
-        if (input.images?.length) {
+        if (model.route.adapterType === 'openai-images' && input.images?.length) {
           const form = new FormData();
           for (const [key, value] of Object.entries(body)) form.append(key, String(value));
           for (const reference of input.images) {
@@ -498,6 +529,34 @@ export function createModelMedia(options: MediaOptions) {
     const task = (async () => {
       const model = resolveForJob(job);
       try {
+        if (model.route.adapterType === 'h3-public-video') {
+          if (job.h3VideoUrl) {
+            if (Number(job.h3NextPollAt || 0) > Date.now()) return;
+            job = update(id, 'materializing', { h3NextPollAt: Date.now() + h3PollIntervalMs });
+            job = update(id, 'succeeded', { assets: await materializeH3Public(job, model) });
+            return;
+          }
+          if (Date.now() >= Number(job.h3DeadlineAt || job.createdAt + h3PollTimeoutMs)) {
+            job = update(id, 'failed', { errorCode: 'H3_POLL_TIMEOUT', error: 'H3 任务查询已超过两小时，已停止轮询；远端可能仍在生成，请凭任务编号查询，避免重复提交' });
+            return;
+          }
+          if (Number(job.h3NextPollAt || 0) > Date.now()) return;
+          job = update(id, job.status, { h3NextPollAt: Date.now() + h3PollIntervalMs });
+          const result = await modelRequest(model, `api/jobs/${encodeURIComponent(job.remoteJobId)}`);
+          const status = String(result?.status || '').toLowerCase();
+          if (['error', 'missing'].includes(status) || result?.ok === false) {
+            job = update(id, 'failed', { errorCode: status === 'missing' ? 'REMOTE_JOB_MISSING' : 'PROVIDER_FAILED',
+              error: h3PublicMessage(model, result, status === 'missing' ? 'H3 远端任务不存在' : 'H3 视频生成失败') });
+          } else if (status === 'complete') {
+            const video = Array.isArray(result.videos) ? result.videos[0] : undefined;
+            const url = h3PublicVideoUrl(model.baseUrl, video?.download_url || video?.url);
+            job = update(id, 'materializing', { h3VideoUrl: url.href, error: undefined, errorCode: undefined });
+            job = update(id, 'succeeded', { assets: await materializeH3Public(job, model) });
+          } else if (['created', 'queued', 'running'].includes(status)) {
+            job = update(id, status === 'running' ? 'running' : 'queued', { error: undefined, errorCode: undefined });
+          } else throw modelError('STATUS_INVALID', 'H3 公网服务返回了无法识别的任务状态', 502);
+          return;
+        }
         if (job.remoteImageResult) {
           const assets = await materializeImageResult(job, job.remoteImageResult);
           job = finishImage(job, assets, imageResultRows(job.remoteImageResult).length);
@@ -556,7 +615,9 @@ export function createModelMedia(options: MediaOptions) {
           } else job = update(id, "running", { error: result.reason ? String(result.reason) : undefined });
         }
       } catch (error) {
-        job = update(id, job.status === "materializing" || job.remoteFiles?.length ? "output_pending" : "checking", { errorCode: (error as any)?.errorCode || "STATUS_CHECK_FAILED", error: error instanceof Error ? error.message : String(error) });
+        const h3Failed = model.route.adapterType === 'h3-public-video' && !job.h3VideoUrl
+          && ((error as any)?.status === 404 || ['OUTPUT_MISSING', 'UNSAFE_OUTPUT_URL', 'STATUS_INVALID', 'AUTH_FAILED'].includes((error as any)?.errorCode));
+        job = update(id, h3Failed ? 'failed' : job.status === "materializing" || job.remoteFiles?.length || job.h3VideoUrl ? "output_pending" : "checking", { errorCode: (error as any)?.errorCode || "STATUS_CHECK_FAILED", error: redact(error instanceof Error ? error.message : String(error), [model.credential, ...Object.values(model.headers)]) });
       }
     })().finally(() => active.delete(id));
     active.set(id, task);
@@ -576,7 +637,7 @@ export function createModelMedia(options: MediaOptions) {
     if (control.detach) return publicJob(update(id, "detached", { error: "已明确停止跟踪；远端任务可能仍会执行或计费" }));
     if (control.allowDetach === false && (job.status === "submission_unknown" || job.status === "submitting")) throw modelError("CANCEL_UNCONFIRMED", "提交结果尚未确认，无法保证取消；可明确选择停止跟踪", 409);
     if (job.status === "submission_unknown" || job.status === "submitting") return publicJob(update(id, "detached", { error: "提交结果尚未确认，已停止跟踪；远端任务可能仍会执行或计费" }));
-    if (!options.findProject(job.projectId) && (job.remoteFiles?.length || job.remoteImageResult)) {
+    if (!options.findProject(job.projectId) && (job.remoteFiles?.length || job.remoteImageResult || job.h3VideoUrl)) {
       throw modelError("OUTPUT_PROJECT_MISSING", "服务已生成结果，但原项目已移除，无法保存；请重新打开原项目，或明确停止跟踪并关闭", 409);
     }
     const model = resolveForJob(job);
