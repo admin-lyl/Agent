@@ -76,10 +76,13 @@ export type ProductionSummary = {
   error?: string;
 };
 export type ProductionState = ProductionSummary & {
+  agentOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
   projectId: string;
   title: string;
   canvasScope?: { shotIds: string[]; mergeNodeId: string };
   shots: Array<{
+    metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
+    firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
     id: string;
     number: number;
     title: string;
@@ -88,6 +91,8 @@ export type ProductionState = ProductionSummary & {
     status: "pending" | "running" | "done" | "failed";
     url?: string;
     versions?: Array<{
+      metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
+      firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
       id: string;
       url: string;
       promptId?: string;

@@ -64,6 +64,7 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
     agentPlan: null as null | ((input: any) => Record<string, unknown> | null),
     agentTurn: null as null | ((body: any, input: any) => Record<string, unknown> | null),
     analysis: null as Record<string, unknown> | null, rewrite: null as Record<string, unknown> | null,
+    optimizationRewrite: null as null | ((input: any, system: string) => Record<string, unknown> | null),
     imageCountField: 'batch_size' as 'batch_size' | 'n', imageReturnLimit: 0, failImageAt: 0,
     imageResponseShape: 'default' as 'default' | 'mirrored' | 'empty-data' | 'truncated-data' | 'invalid' };
   globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -114,7 +115,7 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
         purpose: /广告/.test(prompt) ? 'advertising' : 'general',
         subjects: /茶饮/.test(prompt) ? ['product', 'landscape'] : ['other'],
         style: /动漫/.test(prompt) ? 'anime' : 'preserve', constraints: [], missingDetails: [], completeness: 'brief', conflicts: [],
-      } : controls.agentPlan?.(input) || controls.rewrite || {
+      } : controls.optimizationRewrite?.(input, system) || controls.agentPlan?.(input) || controls.rewrite || {
         prompt: prompt.slice(0, 1000) + (video ? '：主体动作连贯，镜头低机位平稳跟随。' : '，主体位置清晰，光线柔和，细节自然。'),
         summary: [video ? '补充动作与镜头衔接，保留原有要求。' : '补充主体位置和光线，保留原有要求。'], conflicts: [],
       };

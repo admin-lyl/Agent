@@ -11,8 +11,16 @@ import { writeCanvasDocument } from "./workspace";
 import type { createModelMedia } from "./modelMedia";
 import { readProjectAsset } from "./projectAssets";
 import { generationInputs, type InputEdge, type ImageReference } from "../../../shared/canvasInputs";
+import { framingFilters, probeMedia } from './mediaMetadata';
+import { defaultVideoOutput, ratioMismatch, type FirstFrameInfo, type MediaMetadata, type VideoFraming, type VideoFit } from '../../../shared/videoPresentation';
+import { reviewDurations, type DurationReview } from '../../../shared/videoDuration';
+import type { DurationSettings } from '../../../shared/durationPlanning';
 
 export type ProductionShot = {
+  locked?: boolean;
+  framing?: VideoFraming;
+  metadata?: MediaMetadata;
+  firstFrameInfo?: FirstFrameInfo;
   subtitle?: string;
   id: string;
   nodeId?: string;
@@ -55,6 +63,8 @@ export type ProductionShot = {
 };
 
 export type VideoVersion = {
+  metadata?: MediaMetadata;
+  firstFrameInfo?: FirstFrameInfo;
   reviewRework?: import("../../../shared/videoRework").ReviewReworkOrigin;
   id: string;
   url: string;
@@ -70,6 +80,9 @@ export type VideoVersion = {
 };
 
 export type ProductionState = {
+  durationSettings?: DurationSettings;
+  durationReview?: DurationReview;
+  videoFit?: VideoFit;
   agentOutput?: { width: number; height: number; fps: number };
   canvasScope?: { shotIds: string[]; mergeNodeId: string };
   stopDetached?: boolean;
@@ -118,7 +131,7 @@ function greatestCommonDivisor(left: number, right: number): number {
 async function probeOutput(source: string): Promise<Omit<OutputMetadata, "sourceMtime">> {
   const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
   const command = useWsl ? "wsl.exe" : process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? join(dirname(process.env.FFMPEG_PATH), process.platform === "win32" ? "ffprobe.exe" : "ffprobe") : "ffprobe");
-  const probeArgs = ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", useWsl ? wslPath(source) : source];
+  const probeArgs = ["-v", "error", "-show_entries", "stream=codec_type,width,height,duration:format=duration", "-of", "json", useWsl ? wslPath(source) : source];
   const args = useWsl ? [...(process.env.H3_WSL_DISTRO ? ["-d", process.env.H3_WSL_DISTRO] : []), "-u", process.env.H3_WSL_USER || "h3", "--exec", "ffprobe", ...probeArgs] : probeArgs;
   const raw = await new Promise<string>((resolveProbe, rejectProbe) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
@@ -129,7 +142,7 @@ async function probeOutput(source: string): Promise<Omit<OutputMetadata, "source
   });
   const data = JSON.parse(raw);
   const video = data.streams?.find((stream: any) => stream.codec_type === 'video');
-  const width = Number(video?.width), height = Number(video?.height), duration = Number(data.format?.duration);
+  const width = Number(video?.width), height = Number(video?.height), duration = Number(video?.duration || data.format?.duration);
   if (!(width > 0 && height > 0 && duration > 0)) throw new Error("成片信息不完整");
   return { width, height, duration, hasAudio: data.streams?.some((stream: any) => stream.codec_type === 'audio') || false };
 }
@@ -200,13 +213,15 @@ async function runFfmpeg(listFile: string, target: string, signal?: AbortSignal)
   await executeFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", useWsl ? wslPath(listFile) : listFile, "-c", "copy", "-movflags", "+faststart", useWsl ? wslPath(target) : target], "合并", signal);
 }
 
-async function trimShot(source: string, target: string, duration: number, signal?: AbortSignal, output?: ProductionState['agentOutput'], subtitle?: string) {
+async function trimShot(source: string, target: string, duration: number, signal?: AbortSignal, output?: ProductionState['agentOutput'], subtitle?: string, framing?: VideoFraming) {
   const useWsl = process.platform === "win32" && !process.env.FFMPEG_PATH;
   let filters: string[] = [], audioSource = '0:a?';
   if(output){
     const info = await probeOutput(source);
-    if(info.duration + 0.1 < duration) throw new Error(`镜头实际时长 ${info.duration.toFixed(2)} 秒，短于需要的 ${duration} 秒，请重新生成或缩短保留时长`);
-    filters = [`scale=${output.width}:${output.height}:force_original_aspect_ratio=decrease`, `pad=${output.width}:${output.height}:(ow-iw)/2:(oh-ih)/2`, 'setsar=1', `fps=${output.fps}`];
+    // Providers can return a few frames less than requested. Fill only a bounded
+    // rounding gap; larger shortfalls still need an explicit timeline edit.
+    if(info.duration + 0.25 < duration) throw new Error(`镜头实际时长 ${info.duration.toFixed(2)} 秒，短于需要的 ${duration} 秒；可缩短本镜、调整相邻镜头或重新生成，已完成视频会保留`);
+    filters = [...framingFilters(output.width, output.height, framing), `fps=${output.fps}`, 'tpad=stop_mode=clone:stop_duration=0.25'];
     if(subtitle?.trim()){
       const file = target + '.ass';
       const text = subtitle.replace(/\\/g,'\\\\').replace(/[{}]/g,'').replace(/\r?\n/g,'\\N');
@@ -222,7 +237,7 @@ async function trimShot(source: string, target: string, duration: number, signal
     ...(output ? ['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'] : []),
     "-t", String(Math.max(0.1, duration)),
     "-map", "0:v:0", "-map", audioSource,
-    ...(filters.length ? ['-vf',filters.join(','),'-pix_fmt','yuv420p','-ac','2'] : []),
+    ...(filters.length ? ['-vf',filters.join(','),'-af','apad=pad_dur=0.25','-pix_fmt','yuv420p','-ac','2'] : []),
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
     "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
     useWsl ? wslPath(target) : target,
@@ -276,6 +291,8 @@ function videoVersionsFrom(value: unknown): VideoVersion[] {
       ...(typeof record.effectivePrompt === "string" ? { effectivePrompt: record.effectivePrompt } : {}),
       model: String(record.model || "minimax-h3-local"),
       params: record.params && typeof record.params === "object" ? record.params as Record<string, string | number> : {},
+      ...(record.metadata ? { metadata: record.metadata as MediaMetadata } : {}),
+      ...(record.firstFrameInfo ? { firstFrameInfo: record.firstFrameInfo as FirstFrameInfo } : {}),
       ...(typeof record.referenceImageUrl === "string" ? { referenceImageUrl: record.referenceImageUrl } : {}),
       ...(typeof record.lastFrameImageUrl === "string" ? { lastFrameImageUrl: record.lastFrameImageUrl } : {}),
       source: record.source === "single" ? "single" : "production",
@@ -292,6 +309,7 @@ function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["so
     id, url: shot.url, promptId: shot.promptId, createdAt: Date.now(),
     prompt: shot.basePrompt ?? shot.input.prompt, effectivePrompt: shot.input.prompt, model: shot.modelId || "minimax-h3-local",
     params: { ratio: shot.input.ratio || "16:9", duration: shot.input.duration || 5, fps: shot.input.fps || 24 },
+    metadata: shot.metadata, firstFrameInfo: shot.firstFrameInfo,
     ...(shot.referenceImageUrl ? { referenceImageUrl: shot.referenceImageUrl } : {}),
     ...(shot.lastFrame ? { lastFrameImageUrl: shot.lastFrame.url } : {}),
     source,
@@ -302,7 +320,7 @@ function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["so
 
 function completedClipDuration(shot: ProductionShot) {
   const selected = shot.versions?.find((version) => version.id === shot.selectedVersionId);
-  const duration = Number(selected?.params.duration);
+  const duration = Number(selected?.metadata?.status === 'ready' ? selected.metadata.duration : shot.metadata?.status === 'ready' ? shot.metadata.duration : selected?.params.duration);
   return shot.status === "done" && Number.isFinite(duration) && duration > 0 ? duration : shot.input.duration || 5;
 }
 
@@ -388,6 +406,9 @@ export function createProductionManager(options: {
         if (shot.jobId) data.jobId = shot.jobId;
         if (shot.modelId) data.modelId = shot.modelId;
         data.url = shot.url;
+        data.mediaMetadata = shot.metadata;
+        data.firstFrameInfo = shot.firstFrameInfo;
+        data.deliveryOutput = state.agentOutput;
         data.videoVersions = shot.versions ?? [];
         data.selectedVideoVersionId = shot.selectedVersionId;
         data.tailFrameUrl = shot.tailFrameUrl;
@@ -397,6 +418,7 @@ export function createProductionManager(options: {
         data.message = shot.error || (shot.status === "done" ? "后台生成完成" : shot.status === "running" ? "后台正在生成此镜头…" : "等待前序镜头完成");
       }
       if (node.type === "videoMerge" && (!state.canvasScope || node.id === state.canvasScope.mergeNodeId)) {
+        data.deliveryOutput = state.agentOutput;
         data.label = state.shots.length === 1 ? "成片输出" : "合并成片";
         data.totalShots = state.shots.length;
         data.shotOrder = state.shots.map((shot) => shot.id);
@@ -481,7 +503,7 @@ export function createProductionManager(options: {
     return state && overview ? { ...state, ...overview } : state;
   }
 
-  function create(project: ProjectRef, canvas: CanvasRef, regenerateShotId?: string, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number}}) {
+  function create(project: ProjectRef, canvas: CanvasRef, regenerateShotId?: string, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number};fit?:VideoFit;durationSettings?:DurationSettings}) {
     const document = safeReadJson<CanvasDocument>(canvas.file);
     const hasManagedNodes = document?.nodes?.some(node => node.data?.agentManaged);
     const storyboard = assistant ? undefined : document?.meta?.storyboard as StoryboardMetadata | undefined;
@@ -524,6 +546,7 @@ export function createProductionManager(options: {
       "referenceSourceType", "referenceImageSourceNodeId", "referenceImageSourceShotId", "referenceImageSourceUrl",
       "referenceImageSourceName", "referenceImageLockedAt", "visualContinuity",
       "referenceLockPending",
+      "videoFit", "cropX", "cropY",
       "tailFrameUrl", "tailFrameCreatedAt", "tailFrameSourceUrl", "tailFrameError",
     ] as const;
     const sourceShots = formalShots.length
@@ -626,6 +649,10 @@ export function createProductionManager(options: {
         throw Object.assign(new Error("镜头 " + (index + 1) + " 的成片时长无效"), { status: 400 });
       }
       return {
+        framing: { fitMode: shot.videoFit === 'contain' ? 'contain' as const : shot.videoFit === 'cover' ? 'cover' as const : assistant?.fit,
+          cropX: Number(shot.cropX ?? 0.5), cropY: Number(shot.cropY ?? 0.5) },
+        metadata: selectedVersion?.metadata || shot.mediaMetadata as MediaMetadata | undefined, firstFrameInfo: selectedVersion?.firstFrameInfo,
+        locked: shot.locked === true,
         id: String(shot.shotId || shot.id || `shot-${index + 1}`),
         nodeId: String(shot.generationNodeId || ""),
         modelId: selectedModel?.id || requestedModelId,
@@ -668,11 +695,34 @@ export function createProductionManager(options: {
     if (validatedShots.some((shot) => shot.status !== "done" && (shot.targetDuration || 0) > (shot.input.duration || 5))) {
       throw Object.assign(new Error("部分镜头的成片时长超过模型生成时长，请提高生成档位或缩短成片时长"), { status: 400 });
     }
-    if (validatedShots.some((shot) => {
-      return shot.status === "done" && (shot.targetDuration || 0) > completedClipDuration(shot);
-    })) throw Object.assign(new Error("成片保留时长超过所选历史版本的生成时长，请缩短时长或选择更长的版本"), { status: 400 });
+    // With normalized output, real sources are checked together before any trimming.
+    // Legacy exports retain their existing early check.
+    if (!assistant && !ordinaryMerge?.data?.videoFit && !ordinaryMerge?.data?.timelineTargetDuration && validatedShots.some(shot =>
+      shot.status === 'done' && !!shot.selectedVersionId && (shot.targetDuration || 0) > completedClipDuration(shot))) {
+      throw Object.assign(new Error('成片保留时长超过所选历史版本的生成时长，请缩短时长或选择更长的版本'), { status: 400 });
+    }
+    const durationSettings = assistant?.durationSettings || (ordinaryMerge?.data?.timelineTargetDuration ? {
+      targetDuration: Number(ordinaryMerge.data.timelineTargetDuration),
+      durationMode: ordinaryMerge.data.timelineDurationMode === 'strict' ? 'strict' as const : 'approximate' as const,
+      durationMin: Number(ordinaryMerge.data.timelineDurationMin || 0), durationMax: Number(ordinaryMerge.data.timelineDurationMax || 0),
+    } : undefined);
+    if (durationSettings && (!Number.isFinite(durationSettings.targetDuration) || durationSettings.targetDuration < 0 || durationSettings.targetDuration > 600
+      || ![durationSettings.durationMin || 0, durationSettings.durationMax || 0].every(value => Number.isFinite(value) && value >= 0 && value <= 600)
+      || (!!durationSettings.durationMin || !!durationSettings.durationMax) && !(durationSettings.durationMin! > 0 && durationSettings.durationMin! <= durationSettings.targetDuration && durationSettings.targetDuration <= durationSettings.durationMax!))) {
+      throw Object.assign(new Error('时长范围需同时填写上下限，并包含目标时长'), { status: 400 });
+    }
     const state: ProductionState = {
-      ...(!assistant && !hasManagedNodes && document?.meta?.agentProject ? {agentOutput: (() => { const value = (document.nodes?.find(node=>node.type==='videoMerge')?.data?.agentOutput || {}) as Record<string,number>; if(![value.width,value.height].every(n=>Number.isInteger(n)&&n!>=128&&n!<=4096&&n!%2===0)||!Number.isInteger(value.fps)||value.fps!<12||value.fps!>60)throw new Error('Agent 输出规格无效');return {width:value.width!,height:value.height!,fps:value.fps!};})()} : {}),
+      ...(durationSettings ? { durationSettings } : {}),
+      videoFit: assistant?.fit || (ordinaryMerge?.data?.videoFit === 'cover' ? 'cover' : 'contain'),
+      ...(!assistant && (ordinaryMerge?.data?.videoFit || durationSettings) ? { agentOutput: defaultVideoOutput(ordinaryMerge?.data?.outputRatio || storyboard?.ratio || shots[0]?.input.ratio) } : {}),
+      ...(!assistant && !hasManagedNodes && document?.meta?.agentProject && ordinaryMerge?.data?.agentOutput ? { agentOutput: (() => {
+        const value = ordinaryMerge.data.agentOutput as Record<string, number>;
+        if (![value.width, value.height].every(n => Number.isInteger(n) && n! >= 128 && n! <= 4096 && n! % 2 === 0)
+          || !Number.isInteger(value.fps) || value.fps! < 12 || value.fps! > 60) throw new Error('Agent 输出规格无效');
+        return ordinaryMerge.data.outputRatio && ratioMismatch(value.width!, value.height!, ordinaryMerge.data.outputRatio)
+          ? defaultVideoOutput(ordinaryMerge.data.outputRatio)
+          : { width: value.width!, height: value.height!, fps: value.fps! };
+      })() } : {}),
       projectId: project.id, canvasId: canvas.id, title: storyboard?.title || project.name,
       ...(hasManagedNodes && !assistant ? { canvasScope: { shotIds: shots.map(shot => shot.id), mergeNodeId: ordinaryMerge?.id || '' } } : {}),
       ...(assistant?{canvasScope:{shotIds:[...assistant.shotIds],mergeNodeId:assistant.mergeNodeId},agentOutput:assistant.output}:{}),
@@ -689,6 +739,7 @@ export function createProductionManager(options: {
       clientRequestId: shot.clientRequestId ||= `production-${createHash("sha256").update(`${project.id}:${state.createdAt}:${shot.id}`).digest("hex")}`,
       taskType: "video", modelId: shot.modelId, projectId: project.id, canvasId: state.canvasId, nodeId: shot.nodeId || shot.id,
       prompt: shot.input.prompt, params: { ratio: shot.input.ratio, duration: shot.input.duration, fps: shot.input.fps, seed: shot.input.seed },
+      ...(shot.referenceImageUrl && shot.framing?.fitMode ? { firstFrameFraming: { ...shot.framing, fitMode: shot.framing.fitMode } } : {}),
       freezeReferences: true, lastFrame: shot.lastFrame,
       ...(shot.referenceImageUrl ? { firstFrame: { url: shot.referenceImageUrl, name: shot.referenceImageName } } : {}),
     }).catch(error => {
@@ -723,6 +774,8 @@ export function createProductionManager(options: {
     }
     if (job.status !== "succeeded" || !job.assets[0]?.url) throw new Error(job.error || `镜头 ${shot.number} 生成失败`);
     shot.url = job.assets[0].url;
+    shot.metadata = job.assets[0].metadata;
+    shot.firstFrameInfo = job.firstFrameInfo;
     if (job.inputReferences?.firstFrame) { shot.referenceImageUrl = job.inputReferences.firstFrame.url; shot.referenceImageName = job.inputReferences.firstFrame.name; }
     if (job.inputReferences?.lastFrame) shot.lastFrame = job.inputReferences.lastFrame;
     shot.file = undefined;
@@ -867,6 +920,36 @@ export function createProductionManager(options: {
     await pipeline(Readable.fromWeb(response.body as never), createWriteStream(target), { signal });
   }
 
+  async function prepareDurationReview(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>, runtime: Runtime) {
+    const directory = join(project.directory, 'production', 'shots');
+    await mkdir(directory, { recursive: true });
+    const actual: Array<{ id: string; title: string; target: number; actual: number; locked?: boolean }> = [];
+    for (const shot of state.shots) {
+      assertNotStopping(state, runtime.controller.signal);
+      const source = join(directory, 'source-' + String(shot.number).padStart(3, '0') + '.mp4');
+      state.stage = `合成前检查原片时长 ${shot.number}/${state.shots.length}`;
+      save(project, state);
+      await copyShotSource(client, project, shot, source, runtime.controller.signal);
+      const info = await probeOutput(source);
+      shot.metadata = await probeMedia(source).catch(() => ({ status: 'ready', width: info.width, height: info.height, duration: info.duration } as MediaMetadata));
+      const version = shot.versions?.find(v => v.url === shot.url);
+      if (version) version.metadata = shot.metadata;
+      actual.push({ id: shot.id, title: shot.title, target: shot.targetDuration || shot.input.duration || 5, actual: info.duration, locked: shot.locked });
+      save(project, state);
+    }
+    const review = reviewDurations(actual, state.agentOutput?.fps || 24, state.durationSettings);
+    state.durationReview = review;
+    if (review.error) {
+      const short = review.shots.filter(item => item.status === 'short').map(item => `${item.title}：原片 ${item.actual!.toFixed(2)} 秒 / 保留 ${item.duration.toFixed(2)} 秒`).join('；');
+      state.stage = `${short || review.error}；${review.error}`;
+      save(project, state);
+      throw new Error(state.stage);
+    }
+    state.stage = review.shots.some(item => item.status === 'pad') ? '原片有轻微不足，合成时有界补帧；成功素材已保留' : '原片时长检查通过，正在输出';
+    save(project, state);
+    return review;
+  }
+
   async function mergeShots(project: ProjectRef, state: ProductionState, client: ReturnType<typeof createH3Client>, runtime: Runtime) {
     await mkdir(join(project.directory, "production"), { recursive: true });
     state.status = "merging";
@@ -877,13 +960,15 @@ export function createProductionManager(options: {
     const directory = join(project.directory, "production");
     const shotDirectory = join(directory, "shots");
     await mkdir(shotDirectory, { recursive: true });
+    const review = state.agentOutput || state.durationSettings ? await prepareDurationReview(project, state, client, runtime) : undefined;
     const inputs: string[] = [];
     for (const shot of state.shots) {
       assertNotStopping(state, runtime.controller.signal);
       const target = join(shotDirectory, `${String(shot.number).padStart(3, "0")}.mp4`);
       const source = join(shotDirectory, "source-" + String(shot.number).padStart(3, "0") + ".mp4");
-      await copyShotSource(client, project, shot, source, runtime.controller.signal);
-      await trimShot(source, target, shot.targetDuration || shot.input.duration || 5, runtime.controller.signal, state.agentOutput, shot.subtitle);
+      if (!review) await copyShotSource(client, project, shot, source, runtime.controller.signal);
+      const planned = review?.shots.find(item => item.id === shot.id);
+      await trimShot(source, target, planned?.duration || shot.targetDuration || shot.input.duration || 5, runtime.controller.signal, state.agentOutput, shot.subtitle, { ...shot.framing, fitMode: shot.framing?.fitMode || state.videoFit });
       inputs.push(target);
       state.progress = Math.min(94, 86 + Math.round((shot.number / state.shots.length) * 8));
       state.stage = `正在准备合并素材 ${shot.number}/${state.shots.length}`;
@@ -895,6 +980,11 @@ export function createProductionManager(options: {
     const staged = join(directory, "final.partial.mp4");
     await rm(staged, { force: true });
     await runFfmpeg(listFile, staged, runtime.controller.signal);
+    if (review?.strictFrames !== undefined) {
+      const metadata = await probeOutput(staged);
+      const expected = review.strictFrames / review.fps;
+      if (Math.abs(metadata.duration - expected) > 1 / review.fps + 0.015) throw new Error(`严格时长验收失败：实际 ${metadata.duration.toFixed(3)} 秒，目标 ${expected.toFixed(3)} 秒`);
+    }
     assertNotStopping(state, runtime.controller.signal);
     renameSync(staged, finalOutputFile(project));
     state.status = "done";
@@ -911,15 +1001,22 @@ export function createProductionManager(options: {
     state.stage = "镜头已完成，正在输出成片";
     state.progress = 94;
     save(project, state);
-    const targetDuration = shot.targetDuration || shot.input.duration || 5;
+    const review = state.agentOutput || state.durationSettings ? await prepareDurationReview(project, state, client, runtime) : undefined;
+    const targetDuration = review?.shots[0]!.duration || shot.targetDuration || shot.input.duration || 5;
     const staged = join(project.directory, "production", "final.partial.mp4");
     await rm(staged, { force: true });
     if (state.agentOutput || targetDuration < completedClipDuration(shot)) {
-      const source = join(project.directory, "production", "single-source.mp4");
-      await copyShotSource(client, project, shot, source, runtime.controller.signal);
-      await trimShot(source, staged, targetDuration, runtime.controller.signal, state.agentOutput, shot.subtitle);
+      const source = review ? join(project.directory, 'production', 'shots', 'source-' + String(shot.number).padStart(3, '0') + '.mp4') : join(project.directory, 'production', 'single-source.mp4');
+      if (!review) await copyShotSource(client, project, shot, source, runtime.controller.signal);
+      await trimShot(source, staged, targetDuration, runtime.controller.signal, state.agentOutput, shot.subtitle, { ...shot.framing, fitMode: shot.framing?.fitMode || state.videoFit });
     } else {
-      await copyShotSource(client, project, shot, staged, runtime.controller.signal);
+      if (review) await copyFile(join(project.directory, 'production', 'shots', 'source-' + String(shot.number).padStart(3, '0') + '.mp4'), staged);
+      else await copyShotSource(client, project, shot, staged, runtime.controller.signal);
+    }
+    if (review?.strictFrames !== undefined) {
+      const metadata = await probeOutput(staged);
+      const expected = review.strictFrames / review.fps;
+      if (Math.abs(metadata.duration - expected) > 1 / review.fps + 0.015) throw new Error(`严格时长验收失败：实际 ${metadata.duration.toFixed(3)} 秒，目标 ${expected.toFixed(3)} 秒`);
     }
     assertNotStopping(state, runtime.controller.signal);
     renameSync(staged, finalOutputFile(project));
@@ -1025,7 +1122,7 @@ export function createProductionManager(options: {
     return state;
   }
 
-  function remix(project: ProjectRef, canvas: CanvasRef, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number}}) {
+  function remix(project: ProjectRef, canvas: CanvasRef, assistant?: {shotIds:string[];mergeNodeId:string;output:{width:number;height:number;fps:number};fit?:VideoFit;durationSettings?:DurationSettings}) {
     const existing = read(project);
     if (existing && ["queued", "generating", "checking", "merging", "stopping"].includes(existing.status)) {
       throw Object.assign(new Error("当前制作任务尚未结束，暂时不能重新合并"), { status: 409 });

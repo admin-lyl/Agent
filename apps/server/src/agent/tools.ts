@@ -62,7 +62,9 @@ export function createAgentToolRegistry(definitions: RegisteredTool[]) {
         if (error instanceof z.ZodError) {
           const fields=error.issues.slice(0,5).map(issue=>{
             const path=issue.path.map(String).join('.')||'根对象';
-            return path+'：'+issue.message;
+            if(issue.code==='unrecognized_keys')return path+'：未定义字段 '+issue.keys.filter(key=>/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key)).slice(0,5).join('、');
+            if(issue.code==='invalid_type')return path+'：类型错误，需要 '+issue.expected;
+            return path+'：'+issue.code;
           });
           throw modelError(code,'工具参数无效：'+name+'；'+fields.join('；'));
         }

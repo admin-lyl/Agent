@@ -158,9 +158,9 @@ function onMiniMapClick({ position }: { position: { x: number; y: number } }) {
   width: max-content;
   max-width: 100%;
   min-height: 34px;
-  border: 1px solid #3b3e42;
+  border: 1px solid var(--h3-border);
   border-radius: 12px;
-  background: #1b1d1f;
+  background: var(--h3-surface);
   box-shadow: 0 3px 14px #0003;
 }
 
@@ -187,9 +187,9 @@ function onMiniMapClick({ position }: { position: { x: number; y: number } }) {
   border-radius: 8px;
 }
 
-.canvasControls :deep(.toolButton[aria-pressed="true"]) { color: var(--canvas-accent, #389cff); background: #389cff12; }
-.canvasControls .addButton { color: #242a32; background: #e4eaf2; }
-.canvasControls .addButton:hover { color: #161a20; background: #fff; }
+.canvasControls :deep(.toolButton[aria-pressed="true"]) { color: var(--canvas-accent, var(--h3-accent)); background: color-mix(in srgb, var(--h3-accent) 7%, transparent); }
+.canvasControls .addButton { color: var(--h3-accent-ink); background: var(--h3-accent); }
+.canvasControls .addButton:hover { color: var(--h3-accent-ink); background: var(--h3-accent-hover); }
 
 .canvasControls :deep(.toolButton .el-icon) {
   font-size: 18px;

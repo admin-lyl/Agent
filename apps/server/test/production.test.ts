@@ -169,6 +169,42 @@ describe("project production", () => {
     expect(JSON.parse(readFileSync(canvas.file, "utf8")).nodes.slice(manualNodes.length)).toEqual(managedNodes);
   });
 
+  test("ordinary canvas keeps its selected portrait delivery ratio and framing on the production state", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-production-format-"));
+    temporaryDirectories.push(directory);
+    const project = { id: "format-project", name: "Portrait", directory };
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    writeFileSync(canvas.file, JSON.stringify({ nodes: [
+      { id: "shot", type: "videoGeneration", data: { shotId: "shot-1", videoPrompt: "sample", targetDuration: 5,
+        params: { ratio: "16:9", duration: 5 }, videoFit: "contain", cropX: 0.2, cropY: 0.7 } },
+      { id: "merge", type: "videoMerge", data: { outputRatio: "9:16", videoFit: "cover" } },
+    ], edges: [] }));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    const state = manager.create(project, canvas);
+    expect(state.agentOutput).toEqual({ width: 720, height: 1280, fps: 24 });
+    expect(state.shots[0]?.framing).toEqual({ fitMode: "contain", cropX: 0.2, cropY: 0.7 });
+    const saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.find((node: any) => node.id === "merge").data.deliveryOutput).toEqual(state.agentOutput);
+  });
+
+  test("an existing agent canvas uses its saved output size and respects an edited delivery ratio", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-agent-format-"));
+    temporaryDirectories.push(directory);
+    const project = { id: "agent-format-project", name: "Agent", directory };
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    const document = { nodes: [
+      { id: "shot", type: "videoGeneration", data: { shotId: "shot-1", videoPrompt: "sample", targetDuration: 5,
+        params: { ratio: "9:16", duration: 5 }, videoFit: "cover" } },
+      { id: "merge", type: "videoMerge", data: { agentOutput: { width: 768, height: 1366, fps: 24 } } },
+    ], meta: { agentProject: true }, edges: [] };
+    writeFileSync(canvas.file, JSON.stringify(document));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    expect(manager.create(project, canvas).agentOutput).toEqual({ width: 768, height: 1366, fps: 24 });
+    document.nodes[1]!.data.outputRatio = "16:9";
+    writeFileSync(canvas.file, JSON.stringify(document));
+    expect(manager.create(project, canvas).agentOutput).toEqual({ width: 1280, height: 720, fps: 24 });
+  });
+
   test("builds an ordered queue from the edited canvas, reuses completed shots, and syncs node status", () => {
     const directory = mkdtempSync(join(tmpdir(), "h3-production-"));
     temporaryDirectories.push(directory);

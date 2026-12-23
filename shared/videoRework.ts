@@ -2,6 +2,8 @@ import type { VideoReview } from "./videoReview";
 
 export type ReviewReworkOrigin = { requestId: string; frameSetId: string; reviewRevision: number; sourceUrl: string; sourceVersionId?: string };
 export type ReviewReworkVersion = {
+  metadata?: import('./videoPresentation').MediaMetadata;
+  firstFrameInfo?: import('./videoPresentation').FirstFrameInfo;
   id: string; url: string; promptId?: string; createdAt: number; prompt: string; effectivePrompt: string;
   model: string; params: Record<string, string | number>; referenceImageUrl?: string;
   lastFrameImageUrl?: string; source: "single";

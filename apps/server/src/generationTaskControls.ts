@@ -88,6 +88,7 @@ export function createGenerationTaskControls(options: {
       const url = job.status === 'succeeded' ? job.assets?.find((asset: any) => asset.kind === 'video')?.url : undefined;
       return { id: job.id, previousJobId: job.previousTaskJobId, nodeId: job.nodeId!, status: job.status, clientRequestId: job.clientRequestId, error: job.error,
         version: url && snapshot ? { id: job.id, url, promptId: job.remoteJobId, createdAt: job.updatedAt || job.createdAt,
+          metadata: job.assets?.find((asset: any) => asset.url === url)?.metadata, firstFrameInfo: job.firstFrameInfo,
           prompt: snapshot.prompt, effectivePrompt: snapshot.prompt, model: job.modelId,
           params: Object.fromEntries(Object.entries(job.effectiveParams || snapshot.params || {}).filter((entry): entry is [string, string | number] => ['string', 'number'].includes(typeof entry[1]))),
           referenceImageUrl: snapshot.firstFrame?.url, lastFrameImageUrl: snapshot.lastFrame?.url, source: 'single' as const } : undefined };

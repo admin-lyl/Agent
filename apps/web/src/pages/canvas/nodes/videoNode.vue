@@ -6,7 +6,7 @@
     node-type="video"
     :detail="data.mediaName ? '已选择' : ''">
     <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent @drop.prevent="dropFile">
-      <video v-if="data.url" :src="data.url" controls preload="metadata" />
+      <videoMedia v-if="data.url" :src="data.url" />
       <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">
         <IconVideoPlus :size="22" aria-hidden="true" />
         <span>上传视频</span>
@@ -42,6 +42,7 @@ import { uploadMedia } from "../canvasApi";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { canvasNodeActionsKey } from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import videoMedia from '../../../components/videoMedia.vue';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const actions = inject(canvasNodeActionsKey, undefined);

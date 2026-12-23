@@ -158,7 +158,9 @@ function closeSetup() {
 }
 function handleModelSetup(event: Event) {
   const taskType = (event as CustomEvent<{ taskType: ModelTaskType }>).detail?.taskType;
-  if (["text", "image", "video"].includes(taskType)) openSetup("welcome", taskType);
+  if (taskType === "text") openSettings("text");
+  else if (taskType === "image") openSettings("image");
+  else if (taskType === "video") openSettings("media");
 }
 
 function openSettings(category: SettingsCategory) {
@@ -208,7 +210,7 @@ async function resolveProjectCanvas(detail: ProjectDetail, requestedId?: string)
       title: "选择制作画布",
       message: h("div", [
         h("p", "作品的来源画布已不存在，请选择要打开的画布。"),
-        h("select", { style: { width: "100%", padding: "9px", background: "#252a25", color: "#fff", border: "1px solid #596052", borderRadius: "6px" }, onChange: (event: Event) => { selectedId = (event.target as HTMLSelectElement).value; } }, detail.canvases.map(item => h("option", { value: item.id }, item.name))),
+        h("select", { style: { width: "100%", padding: "9px", background: "var(--h3-surface-input)", color: "var(--h3-text)", border: "1px solid var(--h3-border-strong)", borderRadius: "6px" }, onChange: (event: Event) => { selectedId = (event.target as HTMLSelectElement).value; } }, detail.canvases.map(item => h("option", { value: item.id }, item.name))),
       ]),
       showCancelButton: true, confirmButtonText: "打开画布", cancelButtonText: "取消",
     });
@@ -253,7 +255,7 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
       await goHome();
     }
   } catch (error) {
-    if (["MODEL_SELECTION_REQUIRED", "MODEL_UNAVAILABLE"].includes((error as { errorCode?: string })?.errorCode || "")) openSetup("welcome", "video");
+    if (["MODEL_SELECTION_REQUIRED", "MODEL_UNAVAILABLE"].includes((error as { errorCode?: string })?.errorCode || "")) openSettings("media");
     ElMessage.error(error instanceof Error ? error.message : "创建项目失败");
   } finally {
     storyboardSubmitting.value = false;

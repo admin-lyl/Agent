@@ -108,12 +108,17 @@ try {
     await send("Page.navigate", { url: `${origin}/?desktop=1&project=${fixture.projectId}&canvas=${fixture.canvasId}` });
     await until("document.querySelector('textarea[aria-label=\"文本内容\"]')", "Canvas did not open without models");
     await fill('textarea[aria-label="文本内容"]', "无模型也能编辑并保存");
+    await evaluate("document.querySelector('.settingsButton').click()");
+    await until("document.querySelector('.settingsDialog .settingsTopbar h2')?.textContent === '文本模型'", "Canvas settings button did not open model settings");
+    assert(!await evaluate("!!document.querySelector('.setupChoices')"), "Canvas settings reopened the first-run guide");
+    await evaluate("document.querySelector('.settingsDialog .closeButton').click()");
+    await until("!document.querySelector('.settingsDialog')", "Canvas settings did not close");
     await evaluate("document.querySelector('.backButton').click()");
     await until("!document.querySelector('textarea[aria-label=\"文本内容\"]')", "Canvas navigation did not finish saving");
     assert.equal((await api(`/api/canvases/${fixture.canvasId}`)).nodes[0].data.text, "无模型也能编辑并保存");
     await evaluate("window.dispatchEvent(new CustomEvent('open-model-setup', {detail:{taskType:'text'}}))");
-    await until("document.querySelector('.setupChoices')", "Setup entry could not be reopened");
-    await evaluate("document.querySelector('.setupChoices button').click()");
+    await until("document.querySelector('.settingsDialog .settingsTopbar h2')?.textContent === '文本模型'", "Canvas model settings did not open");
+    await clickButton("配置 API", ".settingsDialog");
     await until("document.querySelectorAll('.setupFields .el-select').length === 3", "API setup fields missing");
     await select(1, "OpenAI 兼容服务");
     await fill('input[aria-label="服务地址"]', `${mock.url}v1`);
@@ -126,10 +131,14 @@ try {
     assert.equal(generated, 0);
     await clickButton("保存模型");
     await until("document.querySelector('.setupSuccess')", "API configuration was not saved");
-    await clickButton("继续配置其他模型");
-    await evaluate("document.querySelectorAll('.setupChoices button')[1].click()");
+    await clickButton("返回设置");
+    await until("document.querySelector('.settingsDialog .settingsTopbar h2')?.textContent === '文本模型'", "API setup did not return to settings");
+    await clickButton("连接本地模型", ".settingsDialog");
     await until("document.querySelectorAll('.localServices button').length === 3 && !document.querySelector('.localServices button').disabled", "Local detection did not finish");
-    await select(0, "图片");
+    await clickButton("取消并返回设置");
+    await until("document.querySelector('.settingsDialog .settingsTopbar h2')?.textContent === '文本模型'", "Local setup did not return to settings");
+    await clickButton("图片模型", ".settingsNav");
+    await clickButton("连接本地模型", ".settingsDialog");
     await until("document.querySelectorAll('.localServices button').length === 1 && !document.querySelector('.localServices button').disabled", "Image service detection did not finish");
     await evaluate("[...document.querySelectorAll('.localServices button')].find(button => button.textContent.includes('ComfyUI 图片')).click()");
     await fill('input[aria-label="服务地址"]', mock.url.toString());
@@ -138,7 +147,7 @@ try {
     await clickButton("保存模型");
     await until("document.querySelector('.setupSuccess')", "Local checkpoint was not connected");
     await screenshot("models-ready");
-    await clickButton("开始创作");
+    await clickButton("返回设置");
     await until("!document.querySelector('.setupSuccess')", "Finishing setup failed");
     assert.equal(generated, 0);
   } else {

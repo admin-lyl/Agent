@@ -47,6 +47,8 @@ export function selectShotVideoVersion(nodes: ShotNode[], shotId: string, versio
     selectedVideoVersionId: version.id,
     url: version.url,
     promptId: version.promptId,
+    mediaMetadata: version.metadata,
+    firstFrameInfo: version.firstFrameInfo,
     status: "done" as const,
     message: "已选择此视频版本作为最终镜头",
   });
@@ -96,6 +98,7 @@ export function applyShotProposal(nodes: ShotNode[], selectedShotId: string, pro
 export function selectedClipDuration(data: H3NodeData) {
   const selected = data.videoVersions?.find((version) => version.id === data.selectedVideoVersionId)
     ?? data.videoVersions?.find((version) => version.url === data.url);
-  const value = Number(selected?.params.duration ?? data.params?.duration ?? data.modelDuration ?? 5);
+  const metadata = selected?.metadata || (!selected ? data.mediaMetadata : undefined);
+  const value = Number((metadata?.status === 'ready' ? metadata.duration : undefined) ?? selected?.params.duration ?? data.params?.duration ?? data.modelDuration ?? 5);
   return Number.isFinite(value) && value > 0 ? value : 5;
 }

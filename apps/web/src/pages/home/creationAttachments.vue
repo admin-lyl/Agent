@@ -136,23 +136,23 @@ defineExpose({ open: () => fileInput.value?.click(), add, paste, flush });
 
 <style scoped>
 .creationAttachments { margin: 0 0 14px; cursor: default; }
-.attachmentHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px; color:#979fa9; font-size:11px; }
+.attachmentHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px; color:var(--h3-text-muted); font-size:11px; }
 .attachmentHeading label { display:flex; align-items:center; gap:5px; cursor:pointer; }
-.attachmentHeading input { accent-color:#b8ff45; }
+.attachmentHeading input { accent-color:var(--h3-accent); }
 .attachmentList { display:flex; gap:10px; overflow-x:auto; padding:5px 3px 6px; }
-.attachmentItem { position:relative; flex:0 0 126px; min-width:0; padding:6px; border:1px solid #3d4349; border-radius:10px; background:#292d32; }
-.attachmentItem.failed { border-color:#a16559; }
-.attachmentPreview { display:flex; width:100%; align-items:center; gap:8px; padding:0; border:0; background:none; color:#c7cfd9; text-align:left; cursor:pointer; }
+.attachmentItem { position:relative; flex:0 0 126px; min-width:0; padding:6px; border:1px solid var(--h3-border); border-radius:10px; background:var(--h3-surface-raised); }
+.attachmentItem.failed { border-color:var(--h3-danger-border); }
+.attachmentPreview { display:flex; width:100%; align-items:center; gap:8px; padding:0; border:0; background:none; color:var(--h3-text-secondary); text-align:left; cursor:pointer; }
 .attachmentPreview img { width:48px; height:48px; flex-shrink:0; object-fit:cover; border-radius:6px; }
 .attachmentPreview svg { flex:0 0 28px; height:48px; }
 .attachmentName { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
-.attachmentRemove { position:absolute; right:-3px; top:-5px; display:grid; width:19px; height:19px; place-items:center; padding:0; border:1px solid #5b636d; border-radius:50%; background:#343a42; color:#e0e6ed; cursor:pointer; }
-.attachmentState,.attachmentRetry { display:block; margin-top:5px; font-size:10px; color:#a8b8c7; }
-.attachmentRetry { border:0; background:none; color:#d3e8b9; cursor:pointer; }
-.attachmentNote,.attachmentError { margin:7px 0 0; color:#909ba7; font-size:11px; line-height:1.6; }
-.attachmentError { color:#eaa18e; }
+.attachmentRemove { position:absolute; right:-3px; top:-5px; display:grid; width:19px; height:19px; place-items:center; padding:0; border:1px solid var(--h3-border-strong); border-radius:50%; background:var(--h3-surface-hover); color:var(--h3-text); cursor:pointer; }
+.attachmentState,.attachmentRetry { display:block; margin-top:5px; font-size:10px; color:var(--h3-text-secondary); }
+.attachmentRetry { border:0; background:none; color:var(--h3-text); cursor:pointer; }
+.attachmentNote,.attachmentError { margin:7px 0 0; color:var(--h3-text-muted); font-size:11px; line-height:1.6; }
+.attachmentError { color:var(--h3-danger); }
 .attachmentLargeImage { display:block; max-width:100%; max-height:70vh; margin:auto; object-fit:contain; }
 .attachmentText { max-height:65vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; line-height:1.7; }
 button:disabled { cursor:default; opacity:.5; }
-button:focus-visible { outline:2px solid #b8ff45; outline-offset:2px; }
+button:focus-visible { outline:2px solid var(--h3-focus); outline-offset:2px; }
 </style>

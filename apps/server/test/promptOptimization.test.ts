@@ -115,6 +115,51 @@ test('ambiguous intent keeps general purpose and an open style, invalid profiles
   expect(fixture.textRequests).toHaveLength(before + 1);
 });
 
+test('automatic subjects preserve an explicit pair of people when the model guesses other', async () => {
+  const prompt = '生成两个人在海边散步的场景';
+  fixture.controls.analysis = { purpose: 'general', subjects: ['other'], style: 'preserve',
+    constraints: ['两个人'], missingDetails: [], completeness: 'brief', conflicts: ['options.subjects 手动设置为 [\'other\']，与原文明确要求的“两个人”不一致'] };
+  const result = await api('/api/video-prompt/optimize', { prompt, textModelId: 'text-b' });
+  expect(result.status).toBe(200);
+  expect(result.data.optimization.profile.subjects).toEqual(['person']);
+  expect(result.data.optimization.source).toBe('auto');
+  expect(fixture.textRequests).toHaveLength(2);
+  const rewrite = JSON.parse(fixture.textRequests[1].messages[1].content);
+  expect(rewrite.options.subjects).toEqual([]);
+  expect(rewrite.profile.subjects).toEqual(['person']);
+  expect(fixture.textRequests[1].messages[0].content).toContain('自动分类只是改写参考');
+});
+
+test('automatic rewrite conflict is retried as a model error, without blaming user settings', async () => {
+  const prompt = '生成两个人在海边散步的场景';
+  let attempts = 0;
+  fixture.controls.optimizationRewrite = () => ++attempts === 1
+    ? { prompt: '', summary: [], conflicts: ['options.subjects 手动设置为 [\'other\']，与原文明确要求的“两个人”不一致'] }
+    : { prompt: '两个人在海边散步，海浪轻拍岸边。', summary: ['补充海浪动作'], conflicts: [] };
+  const result = await api('/api/video-prompt/optimize', { prompt, textModelId: 'text-b' });
+  expect(result.status).toBe(200);
+  expect(result.data.prompt).toContain('两个人');
+  expect(attempts).toBe(2);
+  expect(fixture.textRequests).toHaveLength(3);
+  expect(fixture.textRequests[2].messages[0].content).toContain('上一次回复把自动识别分类当成手动设置');
+});
+
+test('repeated automatic conflict reports a model error instead of asking the user to change the original', async () => {
+  fixture.controls.optimizationRewrite = () => ({ prompt: '', summary: [], conflicts: ['options.subjects 手动设置为 other'] });
+  const result = await api('/api/video-prompt/optimize', { prompt: '生成两个人在海边散步的场景', textModelId: 'text-b' });
+  expect(result.status).toBe(502);
+  expect(result.errorCode).toBe('STRUCTURED_OUTPUT_INVALID');
+  expect(fixture.textRequests).toHaveLength(3);
+});
+
+test('mixed settings still report a conflict with a manual style choice', async () => {
+  fixture.controls.optimizationRewrite = () => ({ prompt: '', summary: [], conflicts: ['原文要求写实摄影，手动选择了动漫'] });
+  const result = await api('/api/image-prompt/optimize', { prompt: '必须写实摄影的茶饮', textModelId: 'text-b', options: { style: 'anime' } });
+  expect(result.status).toBe(409);
+  expect(result.errorCode).toBe('PROMPT_OPTIMIZATION_CONFLICT');
+  expect(fixture.textRequests).toHaveLength(2);
+});
+
 test('classification and manual rewrite conflicts return actionable errors without adopting a suggestion', async () => {
   const input = { prompt: '必须写实摄影的茶饮', textModelId: 'text-b', options: { style: 'anime' } };
   fixture.controls.analysis = { purpose: 'general', subjects: ['product'], style: 'realistic', constraints: ['必须写实摄影'], missingDetails: [], completeness: 'brief', conflicts: ['原文要求写实摄影，手动选择了动漫'] };

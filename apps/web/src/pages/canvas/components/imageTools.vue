@@ -71,7 +71,7 @@ function start(event: PointerEvent) {
 function paint(from: {x:number;y:number}, to: {x:number;y:number}) {
   for (const [canvas, erase] of [[mask, true], [preview.value!, false]] as const) {
     const c = canvas.getContext('2d')!; c.save(); c.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
-    c.strokeStyle = erase ? '#000' : '#bd67f399'; c.fillStyle = c.strokeStyle;
+    c.strokeStyle = erase ? '#000' : '#f2f2f299'; c.fillStyle = c.strokeStyle;
     c.lineWidth = Math.max(1, image.naturalWidth * brush.value / 100); c.lineCap = 'round';
     c.beginPath(); c.moveTo(from.x, from.y); c.lineTo(to.x, to.y); c.stroke();
     c.beginPath(); c.arc(to.x, to.y, c.lineWidth / 2, 0, Math.PI * 2); c.fill(); c.restore();
@@ -84,7 +84,7 @@ function move(event: PointerEvent) {
   if (mode.value === 'inpaint') { paint(origin, end); origin = end; return; }
   crop = { x: Math.min(origin.x, end.x), y: Math.min(origin.y, end.y), width: Math.abs(end.x - origin.x), height: Math.abs(end.y - origin.y) };
   c.clearRect(0, 0, preview.value!.width, preview.value!.height); c.drawImage(image, 0, 0);
-  c.strokeStyle = '#b8ff45'; c.lineWidth = Math.max(2, image.naturalWidth / 200); c.strokeRect(crop.x, crop.y, crop.width, crop.height);
+  c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--h3-accent').trim() || '#f2f2f2'; c.lineWidth = Math.max(2, image.naturalWidth / 200); c.strokeRect(crop.x, crop.y, crop.width, crop.height);
 }
 function finish() { origin = undefined; }
 async function upload(canvas: HTMLCanvasElement, name: string) {

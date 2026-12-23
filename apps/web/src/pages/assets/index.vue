@@ -611,13 +611,13 @@ onMounted(refresh);
 
 <style scoped>
 .assetsPage {
-  --panel: #1c201d;
-  --panel-2: #1d211e;
-  --line: #2e332f;
-  --line-soft: #2b302c;
-  --ink: #e8ebe8;
-  --muted: #818a83;
-  --accent: #b8ff45;
+  --panel: var(--h3-surface);
+  --panel-2: var(--h3-surface);
+  --line: var(--h3-border);
+  --line-soft: var(--h3-border);
+  --ink: var(--h3-text);
+  --muted: var(--h3-text-muted);
+  --accent: var(--h3-accent);
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
   flex: 1;
@@ -632,7 +632,7 @@ onMounted(refresh);
   gap: 4px;
   padding: 22px 14px 14px;
   border-right: 1px solid var(--line);
-  background: #1a1e1b;
+  background: var(--h3-bg-sidebar);
   overflow: hidden;
 }
 
@@ -645,20 +645,20 @@ onMounted(refresh);
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: #a9b0ab;
+  color: var(--h3-text-secondary);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
 .railAll:hover {
-  background: #282d29;
+  background: var(--h3-surface-hover);
   color: #fff;
 }
 
 .railAll.active {
-  border-color: #39412f;
-  background: #2a2f2b;
+  border-color: var(--h3-accent-border);
+  background: var(--h3-surface-raised);
   color: #fff;
 }
 
@@ -668,7 +668,7 @@ onMounted(refresh);
 
 .railCount {
   margin-left: auto;
-  color: #7e8880;
+  color: var(--h3-text-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -678,7 +678,7 @@ onMounted(refresh);
   align-items: center;
   justify-content: space-between;
   margin: 16px 4px 6px;
-  color: #758078;
+  color: var(--h3-text-muted);
   font-size: 10px;
   letter-spacing: 1.6px;
 }
@@ -696,11 +696,11 @@ onMounted(refresh);
 }
 
 .railFolderRow:hover {
-  background: #232825;
+  background: var(--h3-surface);
 }
 
 .railFolderRow.active {
-  background: #2a2f2b;
+  background: var(--h3-surface-raised);
 }
 
 .railFolder {
@@ -713,7 +713,7 @@ onMounted(refresh);
   padding-right: 6px;
   border: 0;
   background: transparent;
-  color: #a9b0ab;
+  color: var(--h3-text-secondary);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -725,7 +725,7 @@ onMounted(refresh);
 
 .railFolder svg {
   flex: 0 0 auto;
-  color: #8d968f;
+  color: var(--h3-text-secondary);
 }
 
 .railFolder span:not(.railCount) {
@@ -744,7 +744,7 @@ onMounted(refresh);
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #8d968f;
+  color: var(--h3-text-secondary);
   opacity: 0;
   cursor: pointer;
 }
@@ -756,13 +756,13 @@ onMounted(refresh);
 }
 
 .railMore:hover {
-  background: #333a34;
+  background: var(--h3-border);
   color: #fff;
 }
 
 .railEmpty {
   margin: 18px 8px;
-  color: #707a73;
+  color: var(--h3-text-muted);
   font-size: 11px;
 }
 
@@ -777,7 +777,7 @@ onMounted(refresh);
 .railRoot {
   overflow: hidden;
   flex: 1;
-  color: #5f6862;
+  color: var(--h3-text-muted);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -792,12 +792,12 @@ onMounted(refresh);
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #8d968f;
+  color: var(--h3-text-secondary);
   cursor: pointer;
 }
 
 .railRefresh:hover {
-  background: #282d29;
+  background: var(--h3-surface-hover);
   color: var(--accent);
 }
 
@@ -824,13 +824,13 @@ onMounted(refresh);
   gap: 6px;
   margin-bottom: 12px;
   overflow-x: auto;
-  color: #6f7972;
+  color: var(--h3-text-muted);
   font-size: 12px;
 }
 
 .breadcrumb svg {
   flex: 0 0 auto;
-  color: #5f6862;
+  color: var(--h3-text-muted);
 }
 
 .breadcrumb button {
@@ -840,7 +840,7 @@ onMounted(refresh);
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: #9aa59c;
+  color: var(--h3-text-secondary);
   font: inherit;
   font-size: 12px;
   text-overflow: ellipsis;
@@ -853,7 +853,7 @@ onMounted(refresh);
 }
 
 .breadcrumb button.current {
-  color: #e8ebe8;
+  color: var(--h3-text);
   cursor: default;
 }
 
@@ -863,27 +863,27 @@ onMounted(refresh);
   gap: 10px;
   margin-top: 16px;
   padding: 10px 12px;
-  border: 1px solid #343a35;
+  border: 1px solid var(--h3-border);
   border-radius: 10px;
-  background: #1b201c;
-  color: #8d968f;
+  background: var(--h3-surface);
+  color: var(--h3-text-secondary);
 }
 
 .folderNameInput {
   width: min(320px, 42vw);
   height: 32px;
   padding: 0 10px;
-  border: 1px solid #343a35;
+  border: 1px solid var(--h3-border);
   border-radius: 8px;
   outline: none;
-  background: #141715;
+  background: var(--h3-surface-input);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
 }
 
 .folderNameInput:focus {
-  border-color: #5b7350;
+  border-color: var(--h3-accent-border);
 }
 
 .createFolderButton {
@@ -892,7 +892,7 @@ onMounted(refresh);
   border: 0;
   border-radius: 8px;
   background: var(--accent);
-  color: #182015;
+  color: var(--h3-accent-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -904,7 +904,7 @@ onMounted(refresh);
 }
 
 .folderMedia {
-  background: #191d1a;
+  background: var(--h3-surface);
 }
 
 .folderGlyph {
@@ -912,15 +912,15 @@ onMounted(refresh);
   width: 64px;
   height: 64px;
   place-items: center;
-  border: 1px solid #333a34;
+  border: 1px solid var(--h3-border);
   border-radius: 14px;
-  background: #1b201c;
+  background: var(--h3-surface);
   color: var(--accent);
 }
 
 .kicker {
   margin: 0;
-  color: #758078;
+  color: var(--h3-text-muted);
   font-size: 10px;
   letter-spacing: 2px;
 }
@@ -952,14 +952,14 @@ onMounted(refresh);
   gap: 8px;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid #343a35;
+  border: 1px solid var(--h3-border);
   border-radius: 9px;
-  background: #141715;
-  color: #818a83;
+  background: var(--h3-surface-input);
+  color: var(--h3-text-muted);
 }
 
 .searchBox:focus-within {
-  border-color: #5b7350;
+  border-color: var(--h3-accent-border);
 }
 
 .searchInput {
@@ -980,7 +980,7 @@ onMounted(refresh);
   place-items: center;
   border: 0;
   background: transparent;
-  color: #818a83;
+  color: var(--h3-text-muted);
   cursor: pointer;
 }
 
@@ -998,20 +998,20 @@ onMounted(refresh);
 }
 
 .ghostButton {
-  border: 1px solid #343a35;
-  background: #1d211e;
-  color: #c3ccc5;
+  border: 1px solid var(--h3-border);
+  background: var(--h3-surface);
+  color: var(--h3-text-secondary);
 }
 
 .ghostButton:hover {
-  border-color: #56634f;
+  border-color: var(--h3-accent-border);
   color: var(--accent);
 }
 
 .uploadButton {
   border: 0;
-  background: #8fc9ff;
-  color: #0f1b26;
+  background: var(--h3-accent);
+  color: var(--h3-accent-ink);
   font-weight: 600;
 }
 
@@ -1040,24 +1040,24 @@ onMounted(refresh);
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: #9aa59c;
+  color: var(--h3-text-secondary);
   font-size: 12px;
   cursor: pointer;
 }
 
 .kindTab span {
-  color: #6f7972;
+  color: var(--h3-text-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .kindTab:hover {
-  color: #dfe6df;
+  color: var(--h3-text);
 }
 
 .kindTab.active {
-  border-color: #3a423a;
-  background: #2a2f2b;
+  border-color: var(--h3-border);
+  background: var(--h3-surface-raised);
   color: #fff;
 }
 
@@ -1083,7 +1083,7 @@ onMounted(refresh);
 }
 
 .assetCard:hover {
-  border-color: #4a554b;
+  border-color: var(--h3-accent-border);
   transform: translateY(-2px);
 }
 
@@ -1097,8 +1097,8 @@ onMounted(refresh);
   place-items: center;
   border: 0;
   border-bottom: 1px solid var(--line-soft);
-  background: #141715;
-  color: #7d8780;
+  background: var(--h3-surface-input);
+  color: var(--h3-text-muted);
   cursor: pointer;
 }
 
@@ -1118,10 +1118,10 @@ onMounted(refresh);
   width: 52px;
   height: 52px;
   place-items: center;
-  border: 1px solid #333a34;
+  border: 1px solid var(--h3-border);
   border-radius: 12px;
-  background: #1b201c;
-  color: #98a29b;
+  background: var(--h3-surface);
+  color: var(--h3-text-secondary);
 }
 
 .kindBadge {
@@ -1130,8 +1130,8 @@ onMounted(refresh);
   bottom: 8px;
   padding: 2px 7px;
   border-radius: 5px;
-  background: #0f1210cc;
-  color: #c6cec7;
+  background: var(--h3-bg-page);
+  color: var(--h3-text-secondary);
   font-size: 10px;
 }
 
@@ -1152,7 +1152,7 @@ onMounted(refresh);
 
 .cardTitles strong {
   overflow: hidden;
-  color: #e9eee8;
+  color: var(--h3-text);
   font-size: 12px;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -1161,7 +1161,7 @@ onMounted(refresh);
 
 .cardTitles span {
   overflow: hidden;
-  color: #78827b;
+  color: var(--h3-text-muted);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1176,18 +1176,18 @@ onMounted(refresh);
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #818a83;
+  color: var(--h3-text-muted);
   cursor: pointer;
 }
 
 .cardMore:hover {
-  background: #2a2f2b;
+  background: var(--h3-surface-raised);
   color: #fff;
 }
 
 .assetsHint {
   padding: 60px 0;
-  color: #7f8982;
+  color: var(--h3-text-muted);
   font-size: 12px;
   text-align: center;
 }
@@ -1200,12 +1200,12 @@ onMounted(refresh);
   justify-content: center;
   gap: 12px;
   padding: 60px 0 80px;
-  color: #7f8982;
+  color: var(--h3-text-muted);
   text-align: center;
 }
 
 .emptyState strong {
-  color: #dfe6df;
+  color: var(--h3-text);
   font-size: 15px;
   font-weight: 500;
 }

@@ -43,7 +43,6 @@
         <article v-for="(canvas, index) in canvases" :key="canvas.id" class="canvasCard">
           <button class="canvasEntry" type="button" @click="emit('open', canvas)">
             <span class="canvasCover" :class="`tone${index % 4}`">
-              <span class="coverGrid" />
               <span class="coverBadge">{{ String(index + 1).padStart(2, "0") }}</span>
               <span class="coverMark">H3<span>CANVAS</span></span>
             </span>
@@ -177,8 +176,8 @@ onMounted(load);
   height: 100dvh;
   flex-direction: column;
   overflow: hidden;
-  background: radial-gradient(ellipse at 70% 0%, #222a2233 0, transparent 46%), #181b19;
-  color: #e8ebe8;
+  background: var(--h3-bg-page);
+  color: var(--h3-text);
 }
 
 .projectTopbar {
@@ -188,8 +187,8 @@ onMounted(load);
   align-items: center;
   gap: 12px;
   padding: 0 22px;
-  border-bottom: 1px solid #2b302c;
-  background: #181b19cc;
+  border-bottom: 1px solid var(--h3-border);
+  background: color-mix(in srgb, var(--h3-bg-page) 80%, transparent);
   backdrop-filter: blur(10px);
 }
 
@@ -202,13 +201,13 @@ onMounted(load);
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
-  color: #aab3ac;
+  color: var(--h3-text-secondary);
   font-size: 12px;
   cursor: pointer;
 }
 
 .backButton:hover {
-  border-color: #3a433b;
+  border-color: var(--h3-border-strong);
   color: #fff;
 }
 
@@ -242,21 +241,21 @@ onMounted(load);
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #78827b;
+  color: var(--h3-text-muted);
   font-size: 11px;
   cursor: pointer;
 }
 
 .renameButton:hover {
-  background: #262c27;
-  color: #b8ff45;
+  background: var(--h3-surface-hover);
+  color: var(--h3-accent);
 }
 
 .projectPath {
   overflow: hidden;
   max-width: 40vw;
   margin-left: 4px;
-  color: #6f7972;
+  color: var(--h3-text-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -286,7 +285,7 @@ onMounted(load);
 }
 
 .sectionKicker {
-  color: #758078;
+  color: var(--h3-text-muted);
   font-size: 10px;
   letter-spacing: 2px;
 }
@@ -300,13 +299,13 @@ onMounted(load);
 
 .sectionHeading p {
   margin: 8px 0 0;
-  color: #7f8982;
+  color: var(--h3-text-muted);
   font-size: 12px;
 }
 
 .loadingState {
   padding: 48px 0;
-  color: #7f8982;
+  color: var(--h3-text-muted);
   font-size: 13px;
 }
 
@@ -323,14 +322,14 @@ onMounted(load);
 .canvasCard {
   position: relative;
   overflow: hidden;
-  border: 1px solid #2e342f;
+  border: 1px solid var(--h3-border);
   border-radius: 14px;
-  background: #1b201c;
+  background: var(--h3-surface);
   transition: border-color 0.18s, transform 0.18s;
 }
 
 .canvasCard:hover {
-  border-color: #4a554b;
+  border-color: var(--h3-accent-border);
   transform: translateY(-2px);
 }
 
@@ -356,17 +355,7 @@ onMounted(load);
   overflow: hidden;
 }
 
-.tone0 { background: radial-gradient(circle at 20% 20%, #2f3a2a, #1a211a); }
-.tone1 { background: radial-gradient(circle at 80% 10%, #2a333b, #181d21); }
-.tone2 { background: radial-gradient(circle at 30% 80%, #3a302a, #211b19); }
-.tone3 { background: radial-gradient(circle at 70% 70%, #332c3a, #1c1922); }
-
-.coverGrid {
-  position: absolute;
-  inset: 0;
-  background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px);
-  background-size: 22px 22px;
-}
+.tone0, .tone1, .tone2, .tone3 { background: var(--h3-surface-raised); }
 
 .coverBadge {
   position: relative;
@@ -379,7 +368,7 @@ onMounted(load);
   position: relative;
   display: flex;
   flex-direction: column;
-  color: #f2f6ef;
+  color: var(--h3-text);
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -1px;
@@ -387,7 +376,7 @@ onMounted(load);
 }
 
 .coverMark span {
-  color: #b8ff45;
+  color: var(--h3-accent);
   font-size: 8px;
   letter-spacing: 3px;
 }
@@ -397,12 +386,12 @@ onMounted(load);
   flex-direction: column;
   gap: 5px;
   padding: 13px 15px 15px;
-  border-top: 1px solid #262c27;
+  border-top: 1px solid var(--h3-surface-hover);
 }
 
 .canvasInfo strong {
   overflow: hidden;
-  color: #e9eee8;
+  color: var(--h3-text);
   font-size: 13px;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -410,7 +399,7 @@ onMounted(load);
 }
 
 .canvasInfo span {
-  color: #78827b;
+  color: var(--h3-text-muted);
   font-size: 10px;
 }
 
@@ -422,10 +411,10 @@ onMounted(load);
   width: 24px;
   height: 24px;
   place-items: center;
-  border: 1px solid #ffffff1f;
+  border: 1px solid var(--h3-border);
   border-radius: 50%;
-  background: #12161380;
-  color: #cfd6d0;
+  background: var(--h3-surface);
+  color: var(--h3-text-secondary);
   font-size: 10px;
   opacity: 0;
   cursor: pointer;
@@ -437,8 +426,8 @@ onMounted(load);
 }
 
 .deleteCanvas:hover {
-  border-color: #ff8d7a80;
-  color: #ff8d7a;
+  border-color: color-mix(in srgb,var(--h3-danger) 50%,transparent);
+  color: var(--h3-danger);
 }
 
 .newCanvasCard {
@@ -448,16 +437,16 @@ onMounted(load);
   justify-content: center;
   gap: 8px;
   min-height: 200px;
-  border: 1px dashed #39403a;
+  border: 1px dashed var(--h3-border);
   border-radius: 14px;
-  background: #1a1e1b;
-  color: #9aa59c;
+  background: var(--h3-surface);
+  color: var(--h3-text-secondary);
   cursor: pointer;
 }
 
 .newCanvasCard:hover {
-  border-color: #b8ff45;
-  color: #dff4d1;
+  border-color: var(--h3-accent);
+  color: var(--h3-accent);
 }
 
 .newCanvasIcon {
@@ -465,9 +454,9 @@ onMounted(load);
   width: 36px;
   height: 36px;
   place-items: center;
-  border: 1px solid #414941;
+  border: 1px solid var(--h3-border-strong);
   border-radius: 10px;
-  color: #b8ff45;
+  color: var(--h3-accent);
   font-size: 16px;
 }
 
@@ -477,7 +466,7 @@ onMounted(load);
 }
 
 .newCanvasCard span {
-  color: #707a73;
+  color: var(--h3-text-muted);
   font-size: 11px;
 }
 
@@ -495,9 +484,9 @@ onMounted(load);
   width: 48px;
   height: 48px;
   place-items: center;
-  border: 1px dashed #414941;
+  border: 1px dashed var(--h3-border-strong);
   border-radius: 50%;
-  color: #b8ff45;
+  color: var(--h3-accent);
 }
 
 .emptyState strong {
@@ -506,7 +495,7 @@ onMounted(load);
 
 .emptyState p {
   margin: 0 0 8px;
-  color: #7f8982;
+  color: var(--h3-text-muted);
   font-size: 12px;
 }
 

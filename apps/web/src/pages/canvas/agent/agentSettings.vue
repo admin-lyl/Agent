@@ -6,8 +6,13 @@
       <label v-for="task in tasks" :key="task.id">{{ task.label }}<select v-model="settings[task.id]" :aria-label="'Agent '+task.label+'模型'" :disabled="disabled"><option value="">自动选择</option><option v-for="model in choices(task.id)" :key="model.id" :value="model.id">{{ model.displayName }}</option></select></label>
       <label v-if="!hideMode">执行方式<select v-model="settings.executionMode" aria-label="Agent 制作方式" :disabled="disabled"><option value="plan">先出方案</option><option value="staged">分阶段制作</option><option value="auto">自动制作</option></select></label>
       <label>画面比例<select v-model="settings.ratio" aria-label="Agent 画面比例" :disabled="disabled" @change="settings.imageRatio = settings.ratio"><option v-for="ratio in ['16:9','9:16','1:1','4:3','3:4']" :key="ratio">{{ ratio }}</option></select></label>
-      <label>目标时长<input v-model.number="settings.targetDuration" type="number" min="0" max="600" :disabled="disabled" aria-label="Agent 目标时长" />秒</label>
-      <small>0 表示按需求规划。字幕与输出规格也可直接写在描述中。</small>
+      <label>画面适配<select v-model="settings.videoFit" aria-label="Agent 画面适配" :disabled="disabled"><option value="cover">裁切填满（推荐）</option><option value="contain">完整保留并留边</option></select></label>
+      <small>首帧与成片采用此方式适配。裁切默认居中，可在视频节点调整构图；留边允许黑边。</small>
+      <label>建议总时长<input v-model.number="settings.targetDuration" type="number" min="0" max="600" :disabled="disabled" aria-label="Agent 目标时长" />秒</label>
+      <label>交付方式<select v-model="settings.durationMode" :disabled="disabled" aria-label="Agent 时长模式"><option value="approximate">约时长，范围内自然收尾</option><option value="strict">严格总时长，导出按帧对齐</option></select></label>
+      <label>最短<input v-model.number="settings.durationMin" type="number" min="0" max="600" :disabled="disabled" aria-label="Agent 最短时长" />秒</label>
+      <label>最长<input v-model.number="settings.durationMax" type="number" min="0" max="600" :disabled="disabled" aria-label="Agent 最长时长" />秒</label>
+      <small>总时长为 0 时按需求规划。范围均为 0 时自动取目标前后约 10%，至少 2 秒、最多 5 秒；手填范围须包含建议时长。规划偏差仅提示，导出时校验。</small>
       <details><summary>更多设置</summary>
         <label>图片理解<select v-model="settings.imageUnderstanding" :disabled="disabled"><option value="auto">自动：优先识图</option><option value="required">必须识图</option><option value="off">仅用文字</option></select></label>
         <label>文本等待<input v-model.number="settings.textTimeoutSeconds" type="number" min="1" max="1200" :disabled="disabled" />秒</label>
@@ -33,5 +38,5 @@ async function load(){try{models.value=await listModels();}catch(e){ElMessage.er
 onMounted(load);
 </script>
 <style scoped>
-.agentSettingsButton{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid #3b3e43;border-radius:999px;background:#292c2f;color:#c5c9cf;font:inherit;font-size:11px;cursor:pointer}.agentSettingsPanel{display:grid;gap:13px;color:#d4dbd4}.agentSettingsPanel label{display:flex;align-items:center;gap:6px;font-size:12px}.agentSettingsPanel select{min-width:135px;max-width:190px;margin-left:auto}.agentSettingsPanel input{width:65px;margin-left:auto}.agentSettingsPanel input,.agentSettingsPanel select{padding:6px;border:1px solid #414642;border-radius:6px;background:#232725;color:#dbe4d9}.agentSettingsPanel small{color:#939e95;line-height:1.6}.agentSettingsPanel details{display:grid;font-size:12px}.agentSettingsPanel details label{margin-top:12px}.agentSettingsPanel summary{cursor:pointer}.manage{background:transparent;border:0;text-align:left;color:#c7e8a1;cursor:pointer}
+.agentSettingsButton{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid var(--h3-border);border-radius:999px;background:var(--h3-surface-raised);color:var(--h3-text-secondary);font:inherit;font-size:11px;cursor:pointer}.agentSettingsPanel{display:grid;gap:13px;color:var(--h3-text)}.agentSettingsPanel label{display:flex;align-items:center;gap:6px;font-size:12px}.agentSettingsPanel select{min-width:135px;max-width:190px;margin-left:auto}.agentSettingsPanel input{width:65px;margin-left:auto}.agentSettingsPanel input,.agentSettingsPanel select{padding:6px;border:1px solid var(--h3-border);border-radius:6px;background:var(--h3-surface-input);color:var(--h3-text)}.agentSettingsPanel small{color:var(--h3-text-muted);line-height:1.6}.agentSettingsPanel details{display:grid;font-size:12px}.agentSettingsPanel details label{margin-top:12px}.agentSettingsPanel summary{cursor:pointer}.manage{background:transparent;border:0;text-align:left;color:var(--h3-accent);cursor:pointer}
 </style>

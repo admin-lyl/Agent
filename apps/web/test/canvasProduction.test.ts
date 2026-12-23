@@ -47,14 +47,22 @@ describe("canvas production synchronization", () => {
     const v1 = version("v1");
     const v2 = version("v2");
     const local = videoNode("shot-1", { status: "done", videoVersions: [v1, v2], selectedVideoVersionId: "v1", url: v1.url });
+    v1.metadata = { status: "ready", width: 720, height: 1280, duration: 4.96 };
+    v1.firstFrameInfo = { sourceUrl: "/frame-v1.png", original: { status: "ready", width: 1024, height: 1024 } };
+    v2.metadata = { status: "ready", width: 1280, height: 720, duration: 5 };
     syncProductionNodes([local], state("done", [{ id: "shot-1", number: 1, title: "一", status: "done", versions: [v1, v2], selectedVersionId: "v2", url: v2.url }]), 1);
     expect(local.data.selectedVideoVersionId).toBe("v1");
     expect(local.data.url).toBe(v1.url);
+    expect(local.data.mediaMetadata).toEqual(v1.metadata);
+    expect(local.data.firstFrameInfo).toEqual(v1.firstFrameInfo);
+    expect(timelineShots([local])[0]?.posterUrl).toBe("/frame-v1.png");
 
     local.data.productionManaged = true;
     syncProductionNodes([local], state("done", [{ id: "shot-1", number: 1, title: "一", status: "done", versions: [v1, v2], selectedVersionId: "v2", url: v2.url }], 3), 2);
     expect(local.data.selectedVideoVersionId).toBe("v2");
     expect(local.data.url).toBe(v2.url);
+    expect(local.data.mediaMetadata).toEqual(v2.metadata);
+    expect(local.data.firstFrameInfo).toBeUndefined();
   });
 
   test("uses the parent's resolved selection even when the child node appears first", () => {
@@ -79,6 +87,7 @@ describe("canvas production synchronization", () => {
     const child = videoNode("shot-2", { continuityFrom: "shot-1", tailFrameCandidateUrl: "/tail/v1.png",
       tailFrameCandidateFromShotId: "shot-1", referenceImageUrl: "/locked/first.png", referenceSourceType: "tailFrame" });
     expect(selectShotVideoVersion([child, parent], "shot-1", "v2")).toBe(true);
+    expect(parent.data.firstFrameInfo).toBeUndefined();
     expect(parent.data.tailFrameUrl).toBeUndefined();
     expect(child.data.tailFrameCandidateUrl).toBeUndefined();
     expect(child.data.referenceImageUrl).toBe("/locked/first.png");
@@ -86,6 +95,19 @@ describe("canvas production synchronization", () => {
 });
 
 describe("shot assistant and final-cut timeline", () => {
+  test("timeline accepts bounded padding and probes completed clips whose real duration is unknown", () => {
+    const completed = videoNode('short', { url: '/clip.mp4', targetDuration: 6, params: { duration: 6 },
+      mediaMetadata: { status: 'ready', width: 128, height: 128, duration: 5.875 } });
+    expect(timelineShots([completed])[0]).toMatchObject({ actual: 5.875, generated: 6, error: '' });
+    completed.data.mediaMetadata = { status: 'ready', width: 128, height: 128, duration: 5.5 };
+    expect(timelineShots([completed])[0]?.error).toContain('超过可用视频');
+    completed.data.mediaMetadata = { status: 'ready', width: 128, height: 128 };
+    completed.data.params = { duration: 5 };
+    expect(timelineShots([completed])[0]).toMatchObject({ actual: undefined, generated: 5, error: '' });
+    completed.data.url = undefined;
+    expect(timelineShots([completed])[0]?.error).toContain('超过模型生成档位');
+  });
+
   test("applies one confirmed proposal to siblings and propagates end state through an explicit continuity chain", () => {
     const nodes: Node[] = [
       { type: "storyboardShot", data: { label: "脚本一", shotId: "s1" } },

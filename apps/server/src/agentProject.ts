@@ -23,6 +23,7 @@ import { projectFileTarget, projectFileBytes } from './projectFileStorage';
 import { projectFileKind, isProjectSystemPath } from '../../../shared/projectFiles';
 import { writeProjectAsset } from './projectAssets';
 import { referenceError } from '../../../shared/canvasInputs';
+import { generatedDurationCanCover } from '../../../shared/durationPlanning';
 
 type Project = { id: string; name: string; directory: string };
 type Canvas = { id: string; projectId: string; name: string; file: string };
@@ -38,7 +39,10 @@ const defaults = defaultAgentSettings();
 export const agentSettingsSchema = z.object({ text: z.string().max(128).default(''), image: z.string().max(128).default(''), video: z.string().max(128).default(''),
   imageUnderstanding: z.enum(['auto','required','off']).default('auto'), textTimeoutSeconds: z.number().int().min(1).max(1200).default(300),
   ratio: z.enum(['16:9','9:16','1:1','4:3','3:4']).default('16:9'), imageRatio: z.enum(['16:9','9:16','1:1','3:2','2:3','4:3','3:4']).default('16:9'),
-  useImages: z.boolean().default(true), mode: z.enum(['auto','staged']).default('auto'), executionMode: z.enum(['plan','staged','auto']).default('plan'), maxTasks: z.number().int().min(1).max(120).default(48), targetDuration: z.number().min(0).max(600).default(0) });
+  videoFit: z.enum(['cover','contain']).default('cover'),
+  useImages: z.boolean().default(true), mode: z.enum(['auto','staged']).default('auto'), executionMode: z.enum(['plan','staged','auto']).default('plan'), maxTasks: z.number().int().min(1).max(120).default(48), targetDuration: z.number().min(0).max(600).default(0),
+  durationMode: z.enum(['approximate','strict']).default('approximate'), durationMin: z.number().min(0).max(600).default(0), durationMax: z.number().min(0).max(600).default(0) }).refine(value => (!value.durationMin && !value.durationMax) || !!value.targetDuration && value.durationMin > 0 && value.durationMin <= value.targetDuration && value.targetDuration <= value.durationMax,
+    '时长范围需同时填写，且包含目标时长');
 const terminal = new Set(['succeeded','failed','cancelled','detached']);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const contentHash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
@@ -212,7 +216,7 @@ export function createAgentProjectManager(d: Dependencies) {
     const visit=(kind:AgentTask['kind'],targetId:string)=>{
       const selected=selectedTask(state,kind,targetId);
       if(!selected)return;
-      try{const prepared=taskInput(state,kind,targetId);if(!prepared.locked&&!prepared.adopted&&selected.signature!==prepared.signature)stale.add(kind+':'+targetId);}
+      try{const prepared=taskInput(state,kind,targetId);if(!prepared.locked&&!prepared.adopted&&!taskMatches(state,selected,prepared.signature))stale.add(kind+':'+targetId);}
       catch{stale.add(kind+':'+targetId);}
     };
     for(const asset of state.artifacts.assets)visit('asset',asset.id);
@@ -442,7 +446,7 @@ export function createAgentProjectManager(d: Dependencies) {
     }
     validate(state);
     if(state.artifacts.shots.some(shot=>shot.duration>15&&!before.shots.some(old=>old.id===shot.id&&old.duration===shot.duration)))throw modelError('REFERENCE_INVALID','新增镜头不能超过15秒，请拆分长动作');
-    if(state.settings.targetDuration&&Math.abs(state.artifacts.shots.reduce((n,shot)=>n+shot.duration,0)-state.settings.targetDuration)>0.1)throw modelError('DURATION_MISMATCH','模型分镜总时长与目标不符，请调整分镜');
+    // Planning differences are shown in the proposal; enforce delivery rules at export.
     if(hash(before)!==hash(state.artifacts))state.revision++;
     const ratio=state.artifacts.output.width/state.artifacts.output.height;
     state.settings.ratio=(['16:9','9:16','1:1','4:3','3:4'] as const).reduce((best,item)=>{
@@ -557,7 +561,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if(asset.adoptedReferenceId)return state.references.find(r=>r.id===asset.adoptedReferenceId);
     const task=selectedTask(state,'asset',assetId);return task?.url?{id:'generated:'+task.id,name:asset.title,kind:'image',url:task.url,assetId,jobId:task.jobId}:undefined;
   }
-  function taskInput(state:AgentState,kind:AgentTask['kind'],targetId:string){
+  function taskInput(state:AgentState,kind:AgentTask['kind'],targetId:string,previousDuration?:number){
     const asset=kind==='asset'?state.artifacts.assets.find(a=>a.id===targetId):undefined;
     const shot=kind!=='asset'?state.artifacts.shots.find(s=>s.id===targetId):undefined;
     if(!asset&&!shot)throw modelError('TARGET_NOT_FOUND','目标已不存在');
@@ -572,10 +576,19 @@ export function createAgentProjectManager(d: Dependencies) {
     references=[...new Map(references.map(r=>[r.url,r])).values()];
     const prompt=asset?asset.prompt:[shot!.prompt||shot!.script,`画面：${shot!.script}`,state.artifacts.characters&&`人物：${state.artifacts.characters}`,state.artifacts.setting&&`场景：${state.artifacts.setting}`,state.artifacts.style&&`风格：${state.artifacts.style}`,shot!.camera&&`运镜：${shot!.camera}`,shot!.narration&&`声音：${shot!.narration}`,shot!.subtitle&&'字幕由后期叠加，画面预留安全区，不在图像中生成字幕'].filter(Boolean).join('\n');
     const input:MediaJobInput={clientRequestId:randomUUID(),projectId:state.projectId,canvasId:state.canvasId,nodeId:agentNodeId(kind,targetId),taskType:kind==='video'?'video':'image',prompt,
-      params:kind==='video'?{ratio:state.settings.ratio,duration:shot!.duration,fps:state.artifacts.output.fps}:{ratio:state.settings.imageRatio,count:1},freezeReferences:true,
+      params:kind==='video'?{ratio:state.settings.ratio,duration:previousDuration ?? shot!.duration,fps:state.artifacts.output.fps}:{ratio:state.settings.imageRatio,count:1},freezeReferences:true,
+      ...(kind==='video' && references[0] ? { firstFrameFraming: { ...shot!.framing, fitMode: shot!.framing?.fitMode || state.settings.videoFit || 'cover' } } : {}),
       ...(kind==='video'?{firstFrame:references[0]}:{images:references})};
-    const signature=hash({kind,targetId,prompt,references:references.map(r=>r.url),params:input.params,model:state.settings[input.taskType]});
+    const signature=hash({kind,targetId,prompt,references:references.map(r=>r.url),params:input.params,framing:input.firstFrameFraming,model:state.settings[input.taskType]});
     return {input,references,signature,locked:!!(asset?.locked||shot?.locked),adopted:asset?.adoptedReferenceId};
+  }
+  function taskMatches(state:AgentState,task:AgentTask,signature:string){
+    if(task.signature===signature)return true;
+    const shot=state.artifacts.shots.find(item=>item.id===task.targetId);
+    const oldDuration=Number(task.params.targetDuration || task.params.duration);
+    if(!Number.isFinite(oldDuration)||oldDuration<=0)return false;
+    return task.kind==='video'&&!!shot&&generatedDurationCanCover(shot.duration,Number(task.params.duration))&&
+      task.signature===taskInput(state,'video',task.targetId,oldDuration).signature;
   }
   async function performTask(projectId:string,kind:AgentTask['kind'],targetId:string,signal:AbortSignal,force=false){
     let state=read(projectId);signal.throwIfAborted();let prepared=taskInput(state,kind,targetId);
@@ -587,7 +600,7 @@ export function createAgentProjectManager(d: Dependencies) {
     }
     const adopted=selectedTask(state,kind,targetId);
     if(prepared.locked){if(force||!adopted&&!prepared.adopted)throw modelError('TARGET_LOCKED','此资产或镜头已锁定');return;}
-    if(!force&&adopted?.signature===prepared.signature)return;
+    if(!force&&adopted&&taskMatches(state,adopted,prepared.signature))return;
     let task=state.tasks.filter(t=>t.kind===kind&&t.targetId===targetId&&t.signature===prepared.signature&&(!force||t.createdAt>=state.run!.startedAt)).at(-1);
     if(task?.status==='submission_unknown')throw modelError('SUBMISSION_UNKNOWN','此任务提交结果不确定，请先在任务中心核对，不能自动重复生成',409);
     if(task&&terminal.has(task.status)&&task.status!=='succeeded')task=undefined;
@@ -602,7 +615,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if(!job){
       task.status='submitting';save(state);
       try{
-        const input:MediaJobInput={...prepared.input,clientRequestId:task.requestId,modelId:task.modelId,prompt:task.prompt,params:{...task.params,...(kind==='video'?{duration:task.params.targetDuration||task.params.duration}:{})},...(kind==='video'?{firstFrame:task.references[0]}:{images:task.references})};
+        const input:MediaJobInput={...prepared.input,clientRequestId:task.requestId,modelId:task.modelId,prompt:task.prompt,params:{...task.params,...(kind==='video'?{duration:task.params.targetDuration||task.params.duration}:{})},...(kind==='video'?{firstFrame:task.references[0], firstFrameFraming: task.references[0] ? { ...state.artifacts.shots.find(shot => shot.id === targetId)?.framing, fitMode: state.artifacts.shots.find(shot => shot.id === targetId)?.framing?.fitMode || state.settings.videoFit || 'cover' } : undefined}:{images:task.references})};
         const chosen=selectAgentModel(d.store,input.taskType,{projectId,override:task.modelId,input});
         if(agentModelSignature(chosen.model)!==task.modelSignature)throw modelError('MODEL_CHANGED','模型配置已变化，请重新执行此任务');
         await d.media.submit(chosen.input!);job=d.media.findByRequestId(task.requestId);
@@ -610,6 +623,7 @@ export function createAgentProjectManager(d: Dependencies) {
     }
     while(job){
       state=read(projectId);task=state.tasks.find(t=>t.id===taskId)!;task.jobId=job.jobId;task.status=job.status;task.url=job.assets[0]?.url;task.error=job.error;
+      if (kind === 'video') { task.metadata = job.assets[0]?.metadata; task.firstFrameInfo = job.firstFrameInfo; }
       if(task.status==='succeeded'&&task.url){
         const before=state.selections[`${kind}:${targetId}`];
         state.selections[`${kind}:${targetId}`]=task.id;
@@ -637,7 +651,7 @@ export function createAgentProjectManager(d: Dependencies) {
       else if(kind==='image'){if(state.artifacts.shots.find(s=>s.id===targetId)!.assetIds.some(id=>!taskCurrent(state,'asset',id)))return false;}
       else if(!taskCurrent(state,'image',targetId))return false;
     }
-    try{return task.signature===taskInput(state,kind,targetId).signature;}catch{return false;}
+    try{return taskMatches(state,task,taskInput(state,kind,targetId).signature);}catch{return false;}
   }
   function orderBatch(state:AgentState,kind:AgentTask['kind'],ids:string[]){
     const ordered:string[]=[],visited=new Set<string>();
@@ -674,7 +688,7 @@ export function createAgentProjectManager(d: Dependencies) {
     })};
   }
   function filmSignature(state:AgentState){
-    return hash({output:state.artifacts.output,shots:state.artifacts.shots.map(shot=>({id:shot.id,duration:shot.duration,subtitle:shot.subtitle,video:selectedTask(state,'video',shot.id)?.id}))});
+    return hash({output:state.artifacts.output,fit:state.settings.videoFit || 'cover',duration:{mode:state.settings.durationMode,target:state.settings.targetDuration,min:state.settings.durationMin,max:state.settings.durationMax},shots:state.artifacts.shots.map(shot=>({id:shot.id,duration:shot.duration,subtitle:shot.subtitle,framing:shot.framing,video:selectedTask(state,'video',shot.id)?.id}))});
   }
   async function mergeAgentFilm(projectId:string,signal:AbortSignal){
     const state=read(projectId),signature=filmSignature(state),p=project(projectId),canvas=d.canvas(state.canvasId)!;
@@ -682,12 +696,19 @@ export function createAgentProjectManager(d: Dependencies) {
     const matching=state.run!.filmSignature===signature&&state.run!.filmCreatedAt===production?.createdAt&&production?.canvasId===state.canvasId;
     if(d.production.isActive(projectId)&&!matching)throw modelError('PRODUCTION_BUSY','当前工程已有其他合成任务，请等待完成',409);
     const reusable=matching&&(d.production.isActive(projectId)||production?.status==='done'&&!!d.production.summary(p)?.outputUrl);
-    if(!reusable){production=d.production.remix(p,canvas,{shotIds:state.artifacts.shots.map(shot=>shot.id),mergeNodeId:agentNodeId('film','root'),output:state.artifacts.output});state.run!.filmSignature=signature;state.run!.filmCreatedAt=production.createdAt;persist(state);}
+    if(!reusable){production=d.production.remix(p,canvas,{shotIds:state.artifacts.shots.map(shot=>shot.id),mergeNodeId:agentNodeId('film','root'),output:state.artifacts.output,fit:state.settings.videoFit || 'cover',durationSettings:state.settings});state.run!.filmSignature=signature;state.run!.filmCreatedAt=production.createdAt;persist(state);}
+    const syncDurations=()=>{
+      if(!production)return;const current=read(projectId);let changed=false;
+      for(const shot of production.shots){const task=selectedTask(current,'video',shot.id);if(task&&task.url===shot.url&&shot.metadata&&hash(task.metadata)!==hash(shot.metadata)){task.metadata=shot.metadata;changed=true;}}
+      if(changed)persist(current);
+    };
     while(production&&production.status!=='done'){
+      syncDurations();
       signal.throwIfAborted();if(['failed','paused','stopping'].includes(production.status))throw modelError('FILM_FAILED',production.error||production.stage);
       await new Promise<void>(resolve=>{const timer=setTimeout(done,250);function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});});
       signal.throwIfAborted();production=d.production.read(p);sync(read(projectId));
     }
+    syncDurations();
     const summary=d.production.summary(p);if(!summary?.outputUrl)throw modelError('FILM_FAILED','合成任务没有可用成片');
     const finished=read(projectId);finished.filmNeedsUpdate=false;save(finished);return summary;
   }
@@ -765,7 +786,7 @@ export function createAgentProjectManager(d: Dependencies) {
         await mergeAgentFilm(projectId,signal);
       }
       state=read(projectId);
-      if(state.settings.mode==='staged'&&index<end){state.run!.phase=phases[index+1]!;state.run!.status='paused';state.run!.error='本阶段完成，检查结果后继续';save(state);return;}
+      if(state.settings.mode==='staged'&&index<end){state.run!.phase=phases[index+1]!;state.run!.status='paused';state.run!.finishedAt=Date.now();state.run!.error='本阶段完成，检查结果后继续';save(state);return;}
     }
     finish(projectId);
   }
@@ -775,13 +796,13 @@ export function createAgentProjectManager(d: Dependencies) {
     const controller=new AbortController();
     const promise=Promise.resolve().then(()=>pipeline(projectId,controller.signal)).catch(error=>{
       const state=read(projectId);if(controller.signal.aborted)return;
-      state.run!.status='failed';state.run!.error=(error as Error).message;state.run!.errorCode=(error as any).errorCode;
+      state.run!.status='failed';state.run!.finishedAt=Date.now();state.run!.error=(error as Error).message;state.run!.errorCode=(error as any).errorCode;
        state.messages.push({id:randomUUID(),role:'assistant',text:(error as Error).message,errorCode:(error as any).errorCode||'AGENT_FAILED',createdAt:Date.now(),canvasId:state.run?.canvasId||state.canvasId,conversationId:state.run?.conversationId||'default'});save(state);
     }).finally(()=>workers.delete(projectId));
     workers.set(projectId,{controller,promise});
   }
   async function stop(projectId:string){
-    const state=read(projectId);if(state.run&&agentRunning(state)){state.run.status='paused';state.run.error='已暂停；已完成内容保留，当前媒体请求会记录结果后停止后续任务';save(state);}
+    const state=read(projectId);if(state.run&&agentRunning(state)){state.run.status='paused';state.run.finishedAt=Date.now();state.run.error='已暂停；已完成内容保留，当前媒体请求会记录结果后停止后续任务';save(state);}
     const worker=workers.get(projectId);worker?.controller.abort();
     if(d.production.isActive(projectId))d.production.pause(project(projectId),true);
     if(state.run?.phase==='planning')await worker?.promise;return read(projectId);
@@ -794,7 +815,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if(state.run.status==='done')return state;
     if(state.run.toolDriven)confirmAgentStage(state);
     for(const operation of state.run.operations||[])if(operation.status==='failed')operation.status='interrupted';
-    state.run.status=state.run.planned?'running':'queued';state.run.attemptStartedAt=Date.now();state.run.error=undefined;state.run.errorCode=undefined;
+    state.run.status=state.run.planned?'running':'queued';state.run.attemptStartedAt=Date.now();state.run.finishedAt=undefined;state.run.error=undefined;state.run.errorCode=undefined;
     if(d.production.read(project(projectId))?.status==='paused'&&state.run.phase==='film')d.production.pause(project(projectId),false);
     save(state);schedule(projectId);return state;
   }
@@ -812,7 +833,7 @@ export function createAgentProjectManager(d: Dependencies) {
       if(kind==='video'&&state.selections['video:'+targetId]!==taskId)state.filmNeedsUpdate=true;
       if(kind==='asset'){const asset=state.artifacts.assets.find(a=>a.id===targetId)!;asset.adoptedReferenceId=undefined;}state.selections[kind+':'+targetId]=taskId;}
     validate(state);state.revision++;
-    if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='工程已更新，继续制作时只补做受影响的任务';}
+    if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='工程已更新，继续制作时只补做受影响的任务';}
     return save(state,true);
   }
   function remove(projectId:string,raw:unknown){
@@ -827,7 +848,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if((state.removals?.length||0)>=128)throw modelError('AGENT_REMOVAL_LIMIT','此工程的移除记录已达上限');
     removeAgentItems(state,targets);validate(state);state.revision++;state.filmNeedsUpdate=true;
     state.removals=[...(state.removals||[]),{requestId:input.requestId,signature,targets,revision:state.revision,createdAt:Date.now()}];
-    if(state.run){state.run.toolDriven=false;state.run.status='paused';state.run.phase='assets';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.checkpoints=[];state.run.filmSignature=undefined;state.run.filmCreatedAt=undefined;state.run.error='工程内容已移除，媒体文件与任务历史保留；可调整方案后继续';state.run.errorCode=undefined;}
+    if(state.run){state.run.toolDriven=false;state.run.status='paused';state.run.finishedAt=Date.now();state.run.phase='assets';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.checkpoints=[];state.run.filmSignature=undefined;state.run.filmCreatedAt=undefined;state.run.error='工程内容已移除，媒体文件与任务历史保留；可调整方案后继续';state.run.errorCode=undefined;}
     return save(state,true);
   }
   function regenerate(projectId:string,raw:unknown){
@@ -939,11 +960,15 @@ export function createAgentProjectManager(d: Dependencies) {
       validate(state);
       if(before!==JSON.stringify(state.artifacts)){
         state.revision++;
-        if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='引用已更新，继续制作时只补做受影响的任务';}
+        if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='引用已更新，继续制作时只补做受影响的任务';}
         if(root.canvasId===canvasId)persist(state);else{root.workspaces![canvasId]=workspace(state);root.revision=state.revision;persist(root);}
       }
     }
     const incoming=new Map(document.nodes.map(node=>[node.id,node]));
+    if(editing)for(const node of document.nodes){
+      const before=canonical.nodes.find(item=>item.id===node.id);
+      if(before?.data?.agentManaged && node.data && node.data.layoutMode===undefined && JSON.stringify(before.position)!==JSON.stringify(node.position))node.data.layoutMode='manual';
+    }
     for(const node of canonical.nodes.filter(n=>n.data?.agentManaged))if(!incoming.has(node.id))document.nodes.push(node);
     return projectCanvas(projection,document);
   }
@@ -971,7 +996,7 @@ export function createAgentProjectManager(d: Dependencies) {
       return {...structuredClone(task),canvasId,targetTitle:task.targetTitle||targetTitle,canvasAvailable,targetAvailable:canvasAvailable&&!!target,targetLocked:!!target?.locked,
         selected:selectedId===task.id,needsUpdate:!!space&&staleTargets({...state,...space}).has(task.kind+':'+task.targetId),
         versions:space?.tasks.filter(candidate=>candidate.kind===task.kind&&candidate.targetId===task.targetId&&candidate.status==='succeeded'&&candidate.url)
-          .map(candidate=>({id:candidate.id,url:candidate.url!,createdAt:candidate.createdAt}))};
+          .map(candidate=>({id:candidate.id,url:candidate.url!,createdAt:candidate.createdAt,params:candidate.params,firstFrameInfo:candidate.firstFrameInfo,metadata:candidate.metadata}))};
     });
     if(agentRunning(state)){response.activeRun=structuredClone(state.run);response.activeTasks=structuredClone(state.tasks);}
     try{const selected=selectAgentChatModel(d.store,{projectId,override:state.settings.text,imageCount:state.settings.useImages?state.references.filter(ref=>ref.kind==='image'&&!ref.removedAt).length:0,mode:state.settings.imageUnderstanding});response.resolvedTextModel={id:selected.model.model.id,name:selected.model.model.displayName};}
@@ -997,7 +1022,7 @@ export function createAgentProjectManager(d: Dependencies) {
     const p=d.project(row.projectId);if(!p||!existsSync(p.directory))continue;
     const state=read(p.id);
     for(const task of state.tasks)if(task.status==='submitting'&&!d.media.findByRequestId(task.requestId)){task.status='submission_unknown';task.error='应用在提交期间退出，请核对远端任务';}
-    if(agentRunning(state)){state.run!.status='paused';state.run!.error='上次制作被中断，已保留进度；点击继续恢复';}
+    if(agentRunning(state)){state.run!.status='paused';state.run!.finishedAt=Date.now();state.run!.error='上次制作被中断，已保留进度；点击继续恢复';}
     if(state.run?.loop?.status==='running'){state.run.loop.status='cancelled';state.run.loop.errorCode='AGENT_INTERRUPTED';}
     for(const operation of state.run?.operations||[])if(operation.status==='running'){operation.status='interrupted';operation.errorCode='AGENT_INTERRUPTED';}
     persist(state);

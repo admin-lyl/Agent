@@ -2,12 +2,15 @@ export type AgentGoal = 'plan' | 'images' | 'video' | 'film';
 export type AgentExecutionMode = 'plan' | 'staged' | 'auto';
 export type AgentSettings = {
   text: string; image: string; video: string; ratio: '16:9' | '9:16' | '1:1' | '4:3' | '3:4';
+  videoFit?: import('./videoPresentation').VideoFit;
   imageRatio: '1:1' | '16:9' | '9:16' | '3:2' | '2:3' | '4:3' | '3:4'; useImages: boolean;
   imageUnderstanding: 'auto' | 'required' | 'off'; textTimeoutSeconds: number;
   mode: 'auto' | 'staged'; executionMode?: AgentExecutionMode; maxTasks: number; targetDuration: number;
+  durationMode?: 'approximate' | 'strict'; durationMin?: number; durationMax?: number;
 };
 export const defaultAgentSettings = (): AgentSettings => ({ text: '', image: '', video: '', ratio: '16:9', imageRatio: '16:9',
-  useImages: true, imageUnderstanding: 'auto', textTimeoutSeconds: 300, mode: 'auto', executionMode: 'plan', maxTasks: 48, targetDuration: 0 });
+  videoFit: 'cover', useImages: true, imageUnderstanding: 'auto', textTimeoutSeconds: 300, mode: 'auto', executionMode: 'plan', maxTasks: 48, targetDuration: 0,
+  durationMode: 'approximate', durationMin: 0, durationMax: 0 });
 export type AgentReference = { id: string; name: string; kind: 'image' | 'text'; url: string; text?: string; mimeType?: string;
   assetId?: string; jobId?: string; observed?: boolean; removedAt?: number; sourceCanvasId?: string; sourceNodeId?: string; sourceMissing?: boolean; sourceChanged?: boolean;
   sourcePath?: string; sourceRevision?: string; explicitOnly?: boolean };
@@ -15,6 +18,7 @@ export type AgentReferenceSnapshot = Pick<AgentReference, 'id' | 'name' | 'kind'
 export type AgentAsset = { id: string; kind: 'character' | 'look' | 'view' | 'scene' | 'prop' | 'product'; title: string;
   prompt: string; referenceIds: string[]; parentId?: string; adoptedReferenceId?: string; locked: boolean };
 export type AgentShot = { id: string; title: string; scene: string; script: string; prompt: string; duration: number;
+  framing?: import('./videoPresentation').VideoFraming;
   camera: string; narration: string; subtitle: string; assetIds: string[]; referenceIds: string[]; locked: boolean };
 export type AgentArtifacts = { title: string; script: string; characters: string; setting: string; style: string;
   assets: AgentAsset[]; shots: AgentShot[]; output: { width: number; height: number; fps: number } };
@@ -25,8 +29,9 @@ export type AgentConversation = { id: string; title: string; createdAt: number; 
 export type AgentTask = { id: string; targetId: string; kind: 'asset' | 'image' | 'video'; signature: string; nodeId: string;
   requestId: string; modelId: string; modelName: string; modelSignature: string; prompt: string; params: Record<string, unknown>;
   references: AgentReference[]; status: string; jobId?: string; url?: string; error?: string; createdAt: number;
+  metadata?: import('./videoPresentation').MediaMetadata; firstFrameInfo?: import('./videoPresentation').FirstFrameInfo;
   runId?: string; conversationId?: string; canvasId?: string; targetTitle?: string; canvasAvailable?: boolean; targetAvailable?: boolean; targetLocked?: boolean; selected?: boolean; needsUpdate?: boolean;
-  versions?: Array<{ id: string; url: string; createdAt: number }>; };
+  versions?: Array<{ id: string; url: string; createdAt: number; params?: Record<string, unknown>; firstFrameInfo?: import('./videoPresentation').FirstFrameInfo; metadata?: import('./videoPresentation').MediaMetadata }>; };
 export type AgentBatchTarget = { targetId: string; title: string; locked: boolean; uncertain: boolean; selectedTaskId?: string;
   needsUpdate: boolean; current: boolean; dependencyError?: string; impact: string[]; action: 'locked' | 'uncertain' | 'blocked' | 'reuse' | 'generate' };
 export type AgentBatchPreview = { revision: number; canvasId: string; kind: 'image' | 'video'; targetIds: string[];

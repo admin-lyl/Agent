@@ -8,6 +8,9 @@ import type { GenerationFailureDetails } from "../../../shared/generationTasks";
 import { imageCapability, defaultImageParams, imageParamsError, imageSize } from "../../../shared/imageGeneration";
 import { imageResultInfo, type ImageRequestInfo } from "../../../shared/imageResults";
 import { generationInputs, referenceError, type InputNode, type InputEdge } from '../../../shared/canvasInputs';
+import { inspectFrame, probeMedia } from './mediaMetadata';
+import { readProjectAsset } from './projectAssets';
+import type { MediaMetadata, FirstFrameInfo } from '../../../shared/videoPresentation';
 
 const imageReferenceSchema = z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().max(255).optional(), sourceNodeId: z.string().optional() });
 
@@ -26,6 +29,7 @@ export const mediaJobInputSchema = z.object({
   mask: imageReferenceSchema.optional(),
   useCanvasInputs: z.boolean().optional(),
   freezeReferences: z.boolean().optional(),
+  firstFrameFraming: z.object({ fitMode: z.enum(['cover', 'contain']), cropX: z.number().min(0).max(1).optional(), cropY: z.number().min(0).max(1).optional() }).optional(),
 }).refine(input => !!input.prompt || input.useCanvasInputs, '请填写生成提示词');
 export type MediaJobInput = z.infer<typeof mediaJobInputSchema>;
 
@@ -174,6 +178,7 @@ function publicJob(job: StoredJob) {
     status: job.status, remoteJobId: job.remoteJobId, assets: job.assets || [], effectiveParams: job.effectiveParams, errorCode: job.errorCode, error: job.error,
     createdAt: job.createdAt, updatedAt: job.updatedAt, prompt: job.inputSnapshot?.prompt, params: job.inputSnapshot?.params, taskControlled: job.taskControlled === true,
     inputReferences: { images: job.inputSnapshot?.images || [], firstFrame: job.inputSnapshot?.firstFrame, lastFrame: job.inputSnapshot?.lastFrame },
+    firstFrameInfo: job.firstFrameInfo as FirstFrameInfo | undefined,
     ...(job.imageRequest ? { imageRequest: job.imageRequest } : {}),
     ...(imageResult ? { imageResult } : {}),
     ...(job.sequentialImages ? { imageProgress: { completed: (job.assets || []).length, total: requestedImageCount(job) }, imageRequests: job.imageRequests || [] } : {}),
@@ -241,7 +246,12 @@ export function createModelMedia(options: MediaOptions) {
     if (!project) throw modelError("PROJECT_NOT_FOUND", "任务所属项目不存在", 404);
     const extension = contentType.includes("png") ? ".png" : contentType.includes("jpeg") ? ".jpg" : contentType.includes("webp") ? ".webp" : contentType.includes("mp4") ? ".mp4" : job.taskType === "video" ? ".mp4" : ".png";
     const path = await options.writeAsset(project, job.canvasId, job.nodeId, `generated-${index}${extension}`, bytes);
-    return { assetId: randomUUID(), kind: job.taskType, url: projectAssetUrl(project.id, path), mimeType: contentType, size: bytes.byteLength };
+    let metadata: MediaMetadata | undefined;
+    if (job.taskType === 'video') {
+      try { metadata = await probeMedia((await readProjectAsset(project.directory, path)).absolute); }
+      catch { metadata = { status: 'failed', error: '视频已保存，实际尺寸和时长暂未读取，可在预览中重试' }; }
+    }
+    return { assetId: randomUUID(), kind: job.taskType, url: projectAssetUrl(project.id, path), mimeType: contentType, size: bytes.byteLength, ...(metadata ? { metadata } : {}) };
   }
   async function responseBytes(response: Response) {
     const length = Number(response.headers.get("content-length") || 0);
@@ -413,16 +423,48 @@ export function createModelMedia(options: MediaOptions) {
     if (job.reused) return publicJob(readJob(job.id));
     submitting.add(job.id);
     try {
+      let frozenFirstFrame: Buffer | undefined;
+      let inspectedFirstFrame: Buffer | undefined, inspectedLastFrame: Buffer | undefined;
       // New canvas tasks own their input files. Later edits and source deletion cannot change a submitted take.
       if (input.useCanvasInputs || input.freezeReferences) {
-        const snapshot = async (reference: { url: string; name?: string }) => {
+        const snapshot = async (reference: { url: string; name?: string }, first = false) => {
           const file = await options.readReference(project.id, reference);
+          if (first) frozenFirstFrame = file.content;
           const path = await options.writeAsset(project, input.canvasId, input.nodeId, file.name, file.content);
           return { ...reference, url: projectAssetUrl(project.id, path) };
         };
-        input = { ...input, useCanvasInputs: false, freezeReferences: false, ...(input.firstFrame ? { firstFrame: await snapshot(input.firstFrame) } : {}), ...(input.lastFrame ? { lastFrame: await snapshot(input.lastFrame) } : {}),
-          ...(input.images ? { images: await Promise.all(input.images.map(snapshot)) } : {}), ...(input.mask ? { mask: await snapshot(input.mask) } : {}) };
+        input = { ...input, useCanvasInputs: false, freezeReferences: false, ...(input.firstFrame ? { firstFrame: await snapshot(input.firstFrame, true) } : {}), ...(input.lastFrame ? { lastFrame: await snapshot(input.lastFrame) } : {}),
+          ...(input.images ? { images: await Promise.all(input.images.map(reference => snapshot(reference))) } : {}), ...(input.mask ? { mask: await snapshot(input.mask) } : {}) };
         job = update(job.id, 'submitting', { inputSnapshot: input });
+      }
+      if (input.taskType === 'video' && input.firstFrame) {
+        const sourceUrl = input.firstFrame.url;
+        try {
+          const content = frozenFirstFrame || (await options.readReference(project.id, input.firstFrame)).content;
+          inspectedFirstFrame = content;
+          const result = await inspectFrame(content, String(effectiveInput.params.ratio || '16:9'), input.firstFrameFraming);
+          if (result.bytes) {
+            inspectedFirstFrame = result.bytes;
+            const path = await options.writeAsset(project, input.canvasId, input.nodeId, 'prepared-first-frame.png', result.bytes);
+            input = { ...input, firstFrame: { ...input.firstFrame, url: projectAssetUrl(project.id, path), name: 'prepared-first-frame.png' } };
+          }
+          // The same policy also normalizes a tail frame; both provider inputs must agree.
+          if (input.lastFrame && input.firstFrameFraming) {
+            const tail = await options.readReference(project.id, input.lastFrame);
+            inspectedLastFrame = tail.content;
+            const prepared = await inspectFrame(tail.content, String(effectiveInput.params.ratio || '16:9'), input.firstFrameFraming);
+            if (prepared.bytes) {
+              inspectedLastFrame = prepared.bytes;
+              const path = await options.writeAsset(project, input.canvasId, input.nodeId, 'prepared-last-frame.png', prepared.bytes);
+              input = { ...input, lastFrame: { ...input.lastFrame, url: projectAssetUrl(project.id, path), name: 'prepared-last-frame.png' } };
+            }
+          }
+          job = update(job.id, 'submitting', { inputSnapshot: input, firstFrameInfo: { sourceUrl, original: result.original,
+            ...(result.prepared ? { prepared: result.prepared, preparedUrl: input.firstFrame!.url, framing: input.firstFrameFraming } : {}) } satisfies FirstFrameInfo });
+        } catch (error) {
+          if (input.firstFrameFraming) throw modelError('FRAME_PREPARATION_FAILED', '首尾帧比例处理失败，尚未提交供应商；请检查图片或重新制作首帧');
+          job = update(job.id, 'submitting', { firstFrameInfo: { sourceUrl, original: { status: 'failed', error: '首帧尺寸暂未读取' } } satisfies FirstFrameInfo });
+        }
       }
       if (model.route.adapterType === 'h3-public-video') {
         const remoteJobId = await submitH3Public(model, h3PublicPayload(input.prompt, effectiveInput.params, job.id));
@@ -431,12 +473,12 @@ export function createModelMedia(options: MediaOptions) {
         const client = createH3Client({ baseUrl: model.baseUrl });
         let firstFrame: ComfyFile | undefined;
         if (input.firstFrame) {
-          const source = await options.readReference(project.id, input.firstFrame);
+          const source = inspectedFirstFrame ? { content: inspectedFirstFrame, name: input.firstFrame.name || 'prepared-first-frame.png' } : await options.readReference(project.id, input.firstFrame);
           firstFrame = await client.uploadImage(source.content, source.name);
         }
         let lastFrame: ComfyFile | undefined;
         if (input.lastFrame) {
-          const source = await options.readReference(project.id, input.lastFrame);
+          const source = inspectedLastFrame ? { content: inspectedLastFrame, name: input.lastFrame.name || 'prepared-last-frame.png' } : await options.readReference(project.id, input.lastFrame);
           lastFrame = await client.uploadImage(source.content, source.name);
         }
         const submitted = await client.submitVideo({ prompt: input.prompt, ratio: String(input.params.ratio || "16:9"), duration: Number(effectiveInput.params.duration || 5), fps: 24, seed: Number(input.params.seed), firstFrame, lastFrame });
@@ -488,8 +530,8 @@ export function createModelMedia(options: MediaOptions) {
         const assets = await materializeImageResult(job, result);
         job = finishImage(job, assets, imageResultRows(result).length);
       } else if (model.route.adapterType === "siliconflow-video") {
-        const images = input.firstFrame ? [siliconFlowReference((await options.readReference(project.id, input.firstFrame)).content),
-          ...(input.lastFrame ? [{ ...siliconFlowReference((await options.readReference(project.id, input.lastFrame)).content), role: 'last_frame' }] : [])] : undefined;
+        const images = input.firstFrame ? [siliconFlowReference(inspectedFirstFrame || (await options.readReference(project.id, input.firstFrame)).content),
+          ...(input.lastFrame ? [{ ...siliconFlowReference(inspectedLastFrame || (await options.readReference(project.id, input.lastFrame)).content), role: 'last_frame' }] : [])] : undefined;
         const result = await modelRequest(model, "video/submit", {
           model: model.model.modelKey, prompt: input.prompt, duration: Number(effectiveInput.params.duration), resolution: effectiveInput.params.resolution,
           ...(images ? { images } : { ratio: effectiveInput.params.ratio }),

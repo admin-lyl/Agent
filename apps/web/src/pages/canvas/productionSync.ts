@@ -45,7 +45,7 @@ export function syncProductionNodes(nodes: Array<{ id?: string; type?: string; d
     if (node.type === "videoMerge") {
       Object.assign(node.data, { status: state.merge.status === "pending" ? "idle" : state.merge.status,
         url: state.merge.output, message: state.merge.error || state.stage, progress: state.progress,
-        productionUpdatedAt: state.updatedAt });
+        deliveryOutput: state.agentOutput, productionUpdatedAt: state.updatedAt });
     }
     if (node.type !== "videoGeneration" || !node.data.shotId) continue;
     const current = resolved.get(node.data.shotId);
@@ -56,6 +56,8 @@ export function syncProductionNodes(nodes: Array<{ id?: string; type?: string; d
     const candidateValid = !!previous?.shot.tailFrameUrl && previous.shot.tailFrameSourceUrl === previous.outputUrl;
     Object.assign(node.data, { status: shot.status === "pending" ? "idle" : shot.status, promptId: shot.promptId,
       url: outputUrl, videoVersions: versions, selectedVideoVersionId: selectedVersionId, productionUpdatedAt: state.updatedAt,
+      mediaMetadata: versions.find(version => version.id === selectedVersionId)?.metadata ?? (outputUrl === shot.url ? shot.metadata : undefined),
+      firstFrameInfo: versions.find(version => version.id === selectedVersionId)?.firstFrameInfo ?? (outputUrl === shot.url ? shot.firstFrameInfo : undefined), deliveryOutput: state.agentOutput,
       tailFrameUrl: tailFrameValid ? shot.tailFrameUrl : undefined,
       tailFrameCreatedAt: tailFrameValid ? shot.tailFrameCreatedAt : undefined,
       tailFrameSourceUrl: tailFrameValid ? shot.tailFrameSourceUrl : undefined,

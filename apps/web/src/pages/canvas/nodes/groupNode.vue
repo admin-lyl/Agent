@@ -4,8 +4,15 @@
     :class="{ selected }"
     :style="groupStyle"
     @contextmenu.prevent.stop="openMenu($event)">
+    <header v-if="data.agentSection" class="agentGroupHeader">
+      <strong>{{ data.label }}</strong><small>{{ groupSummary }}</small>
+      <div class="nodrag nopan" @pointerdown.stop>
+        <button type="button" :aria-label="`${data.layoutCollapsed ? '展开' : '折叠'}${data.label}`" :aria-expanded="!data.layoutCollapsed" @click="layout?.collapse(id)">{{ data.layoutCollapsed ? '展开' : '折叠' }}</button>
+        <button type="button" :aria-label="`整理${data.label}`" @click="layout?.arrange(id)">整理此区</button>
+      </div>
+    </header>
     <input
-      v-if="editing"
+      v-else-if="editing"
       ref="labelInput"
       v-model="labelDraft"
       class="groupLabelInput nodrag nopan"
@@ -18,12 +25,12 @@
       @keydown.esc.prevent="editing = false"
       @blur="commitLabel" />
     <span
-      v-else
+      v-else-if="!data.agentSection"
       class="groupLabel"
       :title="`${data.label || '分组'}（双击重命名）`"
       @dblclick.stop="startEdit">{{ data.label || "分组" }}</span>
     <button
-      v-for="corner in corners"
+      v-for="corner in data.agentSection ? [] : corners"
       :key="corner.name"
       class="resizeCorner nodrag nopan"
       :class="corner.name"
@@ -43,10 +50,17 @@ import { computed, inject, ref, shallowRef } from "vue";
 import { useVueFlow, type GraphNode } from "@vue-flow/core";
 import type { H3NodeData } from "../nodeSpecs";
 import { canvasNodeActionsKey } from "../canvasContext";
+import { agentLayoutContextKey } from '../agent/layoutContext';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
+const layout = inject(agentLayoutContextKey, undefined);
+const groupSummary = computed(() => {
+  const children = flow.getNodes.value.filter(node => node.parentNode === props.id);
+  const shots = children.filter(node => node.data.agentKind === 'shot');
+  return shots.length ? `${shots.length} 个镜头 · ${shots.reduce((sum, node) => sum + Number(node.data.targetDuration || 0), 0).toFixed(1)} 秒 · 脚本 → 分镜图 → 视频` : `${children.length} 项`;
+});
 const editing = ref(false);
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();
@@ -84,6 +98,7 @@ function openMenu(event: MouseEvent) {
 }
 
 function startEdit() {
+  if (props.data.agentManaged) return;
   labelDraft.value = props.data.label || "分组";
   editing.value = true;
   requestAnimationFrame(() => labelInput.value?.select());
@@ -149,6 +164,7 @@ function finishResize() {
 </script>
 
 <style scoped>
+.agentGroupHeader{position:absolute;top:14px;left:20px;right:20px;display:flex;align-items:center;gap:12px;color:var(--h3-text);font-size:13px;white-space:nowrap}.agentGroupHeader strong{max-width:360px;overflow:hidden;text-overflow:ellipsis}.agentGroupHeader small{color:var(--h3-text-secondary);font-size:11px}.agentGroupHeader>div{margin-left:auto;display:flex;gap:6px}.agentGroupHeader button{border:1px solid var(--h3-border);border-radius:5px;padding:5px 8px;background:var(--h3-surface-raised);color:var(--h3-text-secondary);font:inherit;font-size:11px;cursor:pointer}
 .groupNode {
   position: relative;
   box-sizing: border-box;

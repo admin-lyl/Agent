@@ -48,6 +48,7 @@ export function createVideoReworks(options: {
     const asset = job?.status === "succeeded" ? job.assets.find((item: { kind?: string; url?: string }) => item.kind === "video" && item.url) : undefined;
     const version: ReviewReworkVersion | undefined = asset ? {
       id: job!.jobId, url: asset.url, promptId: job!.remoteJobId, createdAt: job!.updatedAt || row.createdAt,
+      metadata: asset.metadata, firstFrameInfo: job!.firstFrameInfo,
       prompt: row.prompt, effectivePrompt: row.prompt, model: row.modelId,
       params: Object.fromEntries(Object.entries(row.params).filter((entry): entry is [string, string | number] => typeof entry[1] === "string" || typeof entry[1] === "number")),
       ...(row.referenceUrl ? { referenceImageUrl: row.referenceUrl } : {}),

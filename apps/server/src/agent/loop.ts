@@ -69,7 +69,7 @@ ${options.runtime.hasActions ? '托管工程变更使用 project_update，普通
           progress.toolCalls++; save();
           const signature = call.name + ':' + canonical(call.input), count = (repetitions.get(signature) || 0) + 1;
           repetitions.set(signature, count);
-          if (count > limits.maxRepeatedCalls) throw modelError('AGENT_TOOL_LOOP', '模型反复请求相同资料而没有推进，本轮已停止，请调整需求或更换模型');
+          if (count > limits.maxRepeatedCalls) throw modelError('AGENT_TOOL_LOOP', '模型反复提交相同的工具请求而没有推进，本轮已停止，请调整需求或更换模型');
           const old = seen.get(call.id);
           if (old) { replies.push(old.reply); continue; }
           let content: string, failed = false;

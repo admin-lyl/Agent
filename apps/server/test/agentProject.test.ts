@@ -185,6 +185,22 @@ test('automatic media pipeline reuses assets, sends actual first frames, and mer
  expect(state.tasks.filter(t=>t.kind==='video'&&t.targetId==='shot-1').map(t=>t.id)).toEqual([before[0]!]);
 },30000);
 
+test('retimes an existing film through the API without submitting more images or videos',async()=>{
+ await fixtureVideo();const artifacts=plan();artifacts.shots.forEach(shot=>{shot.duration=4;});
+ fixture.controls.rewrite={reply:'按约时长制作',goal:'film',artifacts};
+ const {detail}=await create([],{targetDuration:10,durationMin:8,durationMax:12});let state=await wait(detail.id);
+ expect(state.run?.status,state.run?.error).toBe('done');expect(fixture.videoRequests).toHaveLength(2);
+ const videos=state.tasks.filter(task=>task.kind==='video').map(task=>task.id);
+ const images=fixture.imageRequests.length,film=(await api(`/api/projects/${detail.id}/production`)).data;
+ expect(film.durationReview.total).toBe(8);
+ state=(await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:state.artifacts.shots.map(shot=>shot.id==='shot-1'?{...shot,duration:4.5}:shot)}},'PUT')).data;
+ expect((await api(endpoint(detail.id))).data.staleTargets).not.toContain('video:shot-1');
+ expect((await api(endpoint(detail.id,'/resume'),{revision:state.revision})).status).toBe(200);state=await wait(detail.id);
+ expect(state.run?.status,state.run?.error).toBe('done');expect(fixture.videoRequests).toHaveLength(2);expect(fixture.imageRequests).toHaveLength(images);
+ expect(state.tasks.filter(task=>task.kind==='video').map(task=>task.id)).toEqual(videos);
+ const next=(await api(`/api/projects/${detail.id}/production`)).data;expect(next.createdAt).toBeGreaterThan(film.createdAt);expect(next.durationReview.total).toBe(8.5);
+},30000);
+
 test('SiliconFlow auto routing mixes text-to-image assets and referenced edits before generating and merging videos',async()=>{
  await fixtureVideo();
  fixture.store.addModel('fixture-provider',{displayName:'Qwen Edit',modelKey:'Qwen/Qwen-Image-Edit-2509',enabled:true,routes:[{taskType:'image',adapterType:'siliconflow-image',enabled:true,params:{}}]},'qwen-edit');

@@ -242,6 +242,13 @@ try {
   await send("Runtime.enable"); await send("Page.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await navigate(webOrigin);
+  for (const [taskType, category] of [["text", "文本模型"], ["image", "图片模型"], ["video", "媒体模型"]]) {
+    await evaluate(`window.dispatchEvent(new CustomEvent('open-model-setup', { detail: { taskType: ${JSON.stringify(taskType)} } }))`);
+    await until(`${visible('.settingsTopbar h2')}?.textContent === ${JSON.stringify(category)}`, `Model settings did not open for ${taskType}`);
+    assert(!await evaluate(`!!(${visible('.setupChoices')})`), 'First-run choices appeared from a model settings entry');
+    await evaluate(`(${visible('.settingsDialog .closeButton')}).click()`);
+    await until(`!(${visible('.settingsDialog')})`, 'Model settings did not close');
+  }
   await openSettings();
 
   for (const [category, purpose, modelId] of [["文本模型", "文本", "ui-text"], ["图片模型", "图片", "ui-image"], ["媒体模型", "视频", "ui-video"]]) {

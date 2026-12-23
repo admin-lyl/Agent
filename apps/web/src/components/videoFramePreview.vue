@@ -179,14 +179,14 @@ onBeforeUnmount(() => { stop(); video.value?.pause(); });
 .frameDescription, .frameNote { color: var(--el-text-color-secondary); line-height: 1.7; margin: 0 0 16px; }
 .reviewComparison { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; margin-bottom: 18px; }
 .reviewPlayer { min-width: 0; }
-.frameReviewVideo { display: block; width: 100%; height: clamp(180px, 36vh, 390px); object-fit: contain; background: #141619; border-radius: 10px; }
+.frameReviewVideo { display: block; width: 100%; height: clamp(180px, 36vh, 390px); object-fit: contain; background: var(--h3-bg-canvas); border-radius: 10px; }
 .reviewPosition { font-size: 12px; margin: 8px 0 0; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 .reviewPosition time { color: var(--el-text-color-primary); margin-left: 6px; }
 .reviewReference { min-width: 0; padding: 12px; background: var(--el-fill-color-light); border: 1px solid var(--el-border-color-lighter); border-radius: 10px; }
 .reviewReference strong { display: block; font-size: 13px; margin-bottom: 12px; }
 .reviewReference .el-image { height: 200px; aspect-ratio: auto; cursor: zoom-in; }
 .reviewReference p { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.7; }
-.referenceUnavailable { display: grid; place-items: center; height: 100%; color: #c5c9d0; font-size: 12px; }
+.referenceUnavailable { display: grid; place-items: center; height: 100%; color: var(--h3-text-secondary); font-size: 12px; }
 .frameReviewToolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; }
 .frameReady { font-size: 13px; margin: 0; }
 .frameNavigation { display: flex; flex-shrink: 0; }
@@ -201,7 +201,7 @@ figure.flagged { background: var(--el-color-warning-light-9); }
 .seekReviewFrame { display: block; padding: 0; width: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .seekReviewFrame:disabled { cursor: default; }
 .seekReviewFrame:focus-visible, .enlargeReviewFrame:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
-.el-image { display: block; width: 100%; aspect-ratio: 16 / 9; background: #141619; }
+.el-image { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--h3-bg-canvas); }
 .frameTimestamp { display: block; padding: 8px 8px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 figcaption { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 6px 8px 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .enlargeReviewFrame { border: 0; background: transparent; padding: 3px; color: var(--el-color-primary); font: inherit; cursor: pointer; white-space: nowrap; }

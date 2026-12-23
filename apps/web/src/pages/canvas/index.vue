@@ -22,7 +22,7 @@
     <div
       ref="workspace"
       class="canvasWorkspace"
-      :class="{ edgesHidden: !showEdges, handMode: handModeActive, agentOpen: agentVisible }"
+      :class="{ edgesHidden: !showEdges, handMode: handModeActive, agentOpen: agentVisible, sceneFocused: !!focusedSceneId }"
       @dblclick.capture="onCanvasDblClick"
       @dragover.prevent
       @drop="onDrop">
@@ -58,7 +58,7 @@
         :edges-updatable="false"
         :disable-keyboard-a11y="true"
         @connect="onConnect">
-        <Background :gap="16" pattern-color="#303236" />
+        <Background :gap="16" pattern-color="#303030" />
         <canvasControls
           v-model:tool="tool"
           v-model:snap-enabled="snapEnabled"
@@ -100,6 +100,14 @@
             <toonflowAgentButton v-if="!agentVisible" @open="agentVisible = true" />
           </template>
         </canvasControls>
+        <nav v-if="agentSections.length && activeView === 'canvas'" class="agentCanvasNav nodrag nopan nowheel" aria-label="工程画布分类" @pointerdown.stop @wheel.stop>
+          <strong>工程分类</strong>
+          <button type="button" :aria-pressed="onlyProblemNodes" @click="onlyProblemNodes = !onlyProblemNodes">{{ onlyProblemNodes ? '显示全部' : '只看失败 / 待更新' }}</button>
+          <button v-for="section in agentSections" :key="section.id" type="button" :class="{ focused: focusedSceneId === section.id }" @click="focusAgentSection(section.id)">
+            <span>{{ section.label }}</span><small>{{ section.count }} 项</small>
+          </button>
+          <button v-if="focusedSceneId" type="button" @click="focusedSceneId = ''">取消场景聚焦</button>
+        </nav>
         <canvasEmpty v-if="loaded && !nodes.length && !loading" @create="createAtCenter" />
         <selectionToolbar
           @duplicate="duplicateSelection"
@@ -218,6 +226,8 @@ import toonflowAgentButton from './agent/toonflowAgentButton.vue';
 import { agentContextKey } from './agent/agentContext';
 import { agentRequest } from './agent/agentApi';
 import { agentRunning, type AgentState } from '../../../../../shared/agentProject';
+import { agentVisibility, agentLayoutVersion, planAgentLayout, type LayoutNode } from '../../../../../shared/agentLayout';
+import { agentLayoutContextKey } from './agent/layoutContext';
 import assetLibrary from "./components/assetLibrary.vue";
 import {
   assetDragType,
@@ -280,6 +290,10 @@ const controlPressed = ref(false);
 const snapEnabled = ref(false);
 const showEdges = ref(true);
 const agentVisible = ref(true);
+const onlyProblemNodes = ref(false);
+const focusedSceneId = ref('');
+const agentSections = computed(() => nodes.value.filter(node => node.data.agentManaged && node.data.agentSection)
+  .map(node => ({ id: node.id, label: node.data.label, count: nodes.value.filter(child => child.parentNode === node.id).length })));
 const assistantPanel = ref<InstanceType<typeof creationAssistant>>();
 const assetsVisible = ref(false);
 const production = ref<ProductionState | null>(null);
@@ -338,7 +352,9 @@ const defaultEdgeOptions = markRaw({
     const source = (edge as unknown as { sourceNode?: GraphNode }).sourceNode;
     const target = (edge as unknown as { targetNode?: GraphNode }).targetNode;
     const active = source && target && (source.selected || source.dragging || target.selected || target.dragging);
-    return [isStoryboardAssociationEdge(edge) ? "storyboardAssociation" : "", active ? "edgeActive" : ""].filter(Boolean).join(" ");
+    const scene = focusedSceneId.value;
+    const focused = scene && nodes.value.some(node => node.parentNode === scene && (node.id === edge.source || node.id === edge.target));
+    return [isStoryboardAssociationEdge(edge) ? "storyboardAssociation" : "", active || focused ? "edgeActive" : "", scene && !focused ? "edgeMuted" : ""].filter(Boolean).join(" ");
   },
 });
 
@@ -402,6 +418,7 @@ function syncMergeNodeData(node: CanvasNode, shotOrder = orderedShotIds()) {
   const storyboard = documentMeta.value.storyboard as StoryboardMeta | undefined;
   if (storyboard?.audioPlan) set("audioPlan", storyboard.audioPlan);
   if (node.data.timelineTargetDuration === undefined && storyboard?.duration) set("timelineTargetDuration", storyboard.duration);
+  if (node.data.timelineDurationMode === undefined) set('timelineDurationMode', 'approximate');
   return changed;
 }
 
@@ -493,6 +510,7 @@ async function refreshAgent(force = false, replaceCanvas = false) {
       documentMeta.value = {...document.meta};
       await nextTick(); loaded.value = true; saveQueue.initialize(persistedSnapshot());
       if (oldIds !== nodes.value.map(n=>n.id).join('|')) history.reset();
+      scheduleAgentLayout();
     }
   } catch (error) { if(force) agentError.value=(error as Error).message; }
   finally { agentRefreshPending = undefined; finishRefresh(); }
@@ -570,6 +588,8 @@ const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument(
   nodes.value = parsed.nodes.map(normalizeCanvasNode);
   edges.value = parsed.edges as CanvasEdge[];
   await nextTick();
+  lastAgentGeometry = JSON.stringify(nodes.value.filter(node => node.data.agentManaged).map(node => [node.id,node.parentNode,node.data.layoutCollapsed,node.data.shotNumber,node.data.layoutSize]));
+  syncAgentVisibility();
 });
 
 provide(canvasNodeActionsKey, {
@@ -780,6 +800,7 @@ onMounted(async () => {
   flow.onEdgeClick(onEdgeClick);
   flow.onMoveStart(closeAllMenus);
   flow.onNodeDragStart(() => { edgeMenu.value = undefined; });
+  flow.onNodeDragStop(({ node }) => { if (node.data.agentManaged) { flow.updateNodeData(node.id, { layoutMode: 'manual' }); scheduleAgentLayout(); } });
   try {
     let seeded = false;
     let requiresStoryboardLayout = false;
@@ -968,6 +989,7 @@ onMounted(async () => {
     assistantConversationId.value=assistantUi.conversationId||'default';
     agentVisible.value=assistantUi.visible??true;
     await initializeAssistant();
+    scheduleAgentLayout();
     agentTimer=setInterval(()=>{if(agentState.value)void refreshAgent();},1500);
     await refreshProduction();
     if (props.initialFocusNodeId) {
@@ -987,6 +1009,8 @@ onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 
 onMounted(() => { void refreshProjectCanvases(); });
 
 onBeforeUnmount(() => {
+  if (agentLayoutTimer) clearTimeout(agentLayoutTimer);
+  agentResizeObserver?.disconnect();
   agentDisposed = true;
   window.removeEventListener('video-rework-changed', refreshProduction);
   window.removeEventListener("keydown", onKeydown);
@@ -1066,6 +1090,10 @@ function openToolbarAddMenu(event: MouseEvent) {
 
 async function focusDocumentNode(id: string) {
   activeView.value = 'canvas';
+  const target = nodes.value.find(node => node.id === id);
+  const parent = nodes.value.find(node => node.id === target?.parentNode);
+  if (parent?.data.layoutCollapsed) { parent.data.layoutCollapsed = false; await measureAgentLayout(); }
+  if (target?.hidden && onlyProblemNodes.value) onlyProblemNodes.value = false;
   await nextTick();
   flow.removeSelectedElements();
   const node = flow.findNode(id);
@@ -1495,9 +1523,74 @@ function ungroupSelection() {
 
 // ---------- 画布操作 ----------
 function arrangeCanvas() {
+  if (agentSections.value.length) { void arrangeAgentCanvas(); return; }
   layoutCanvas(flow);
   void flow.fitView({ padding: 0.12, minZoom: 0.52, maxZoom: 1.05, duration: 320 });
 }
+function focusAgentSection(id: string) { focusedSceneId.value = nodes.value.find(node => node.id === id)?.data.agentSection === 'shots' ? id : ''; void focusDocumentNode(id); }
+let agentLayoutTimer: ReturnType<typeof setTimeout> | undefined;
+let agentResizeObserver: ResizeObserver | undefined;
+const observedAgentElements = new WeakSet<Element>();
+function syncAgentVisibility() {
+  const visible = agentVisibility(nodes.value as LayoutNode[], onlyProblemNodes.value);
+  for (const node of nodes.value) if (node.data.agentManaged && !!node.hidden === visible.has(node.id)) node.hidden = !visible.has(node.id);
+}
+watch([onlyProblemNodes, nodes], syncAgentVisibility, { deep: true });
+let lastAgentGeometry = '';
+watch(() => nodes.value.map(node => `${node.id}:${node.parentNode}:${node.data.layoutCollapsed}:${node.data.shotNumber}`).join('|'), scheduleAgentLayout);
+function scheduleAgentLayout() {
+  if (!loaded.value || !nodes.value.some(node => node.data.agentSection)) return;
+  if (agentLayoutTimer) clearTimeout(agentLayoutTimer);
+  agentLayoutTimer = setTimeout(() => { void measureAgentLayout(); }, 180);
+}
+async function measureAgentLayout(force = false, groupIds?: string[]) {
+  await waitForNodeMeasurements();
+  if (!loaded.value || agentDisposed || nodes.value.some(node => node.dragging)) return;
+  agentResizeObserver ||= new ResizeObserver(scheduleAgentLayout);
+  workspace.value?.querySelectorAll('.vue-flow__node .nodeSkeleton').forEach(element => {
+    if (!observedAgentElements.has(element)) { observedAgentElements.add(element); agentResizeObserver!.observe(element); }
+  });
+  let changed = force;
+  for (const node of nodes.value.filter(node => node.data.agentManaged && !node.data.agentSection)) {
+    const measured = flow.findNode(node.id)?.dimensions;
+    if (!measured?.width || !measured.height || node.hidden || !node.parentNode) continue;
+    if (Math.abs((node.data.layoutSize?.width || 0) - measured.width) > 8 || Math.abs((node.data.layoutSize?.height || 0) - measured.height) > 8) {
+      node.data.layoutSize = { width: measured.width, height: measured.height }; changed = true;
+    }
+  }
+  const geometry = nodes.value.filter(node => node.data.agentManaged).map(node => [node.id,node.parentNode,node.data.layoutCollapsed,node.data.shotNumber,node.data.layoutSize]);
+  const signature = JSON.stringify(geometry);
+  if (!changed && signature === lastAgentGeometry) return;
+  lastAgentGeometry = signature;
+  const plan = planAgentLayout(nodes.value as LayoutNode[], { force, groupIds });
+  for (const node of nodes.value.filter(node => node.data.agentManaged)) {
+    const next = plan.get(node.id); if (!next) continue;
+    if (node.position.x !== next.position.x || node.position.y !== next.position.y) flow.updateNode(node.id, { position: next.position });
+    if (next.width && (node.data.width !== next.width || node.data.height !== next.height)) {
+      flow.updateNode(node.id, { style: { ...node.style, width: next.width + 'px', height: next.height + 'px' } });
+      flow.updateNodeData(node.id, { width: next.width, height: next.height });
+    }
+    if (node.data.layoutVersion !== agentLayoutVersion) flow.updateNodeData(node.id, { layoutVersion: agentLayoutVersion });
+  }
+  syncAgentVisibility();
+}
+async function arrangeAgentCanvas(groupId?: string) {
+  if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
+  history.commit();
+  for (const node of nodes.value) if (node.data.agentManaged && (!groupId || node.id === groupId || node.parentNode === groupId)) node.data.layoutMode = 'auto';
+  await measureAgentLayout(true, groupId ? [groupId] : undefined);
+  history.commit();
+  const target = groupId || focusedSceneId.value || agentSections.value.find(section => nodes.value.find(node => node.id === section.id)?.data.agentSection === 'shots')?.id;
+  if (target) await flow.fitView({ nodes: [target], padding: 0.18, maxZoom: 1, duration: 280 });
+}
+provide(agentLayoutContextKey, {
+  collapse(id) {
+    const node = nodes.value.find(node => node.id === id); if (!node) return;
+    history.commit(); node.data.layoutCollapsed = !node.data.layoutCollapsed;
+    void measureAgentLayout().then(() => history.commit());
+  },
+  arrange(id) { void arrangeAgentCanvas(id); },
+});
 
 function undo() { void history.undo(); }
 function redo() { void history.redo(); }
@@ -1743,9 +1836,7 @@ function resetTemporaryHand() {
 
 <style scoped>
 .canvasPage {
-  --canvas-accent: #389cff;
-  --h3-accent: #389cff;
-  --h3-accent-ink: #fff;
+  --canvas-accent: var(--h3-accent);
   position: relative;
   display: flex;
   width: 100%;
@@ -1774,9 +1865,9 @@ function resetTemporaryHand() {
   align-items: center;
   gap: 4px;
   padding: 3px;
-  border: 1px solid #3b3e42;
+  border: 1px solid var(--h3-border);
   border-radius: 12px;
-  background: #1b1d1f;
+  background: var(--h3-surface);
   box-shadow: 0 3px 14px #0003;
 }
 
@@ -1792,7 +1883,7 @@ function resetTemporaryHand() {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #bdc2c9;
+  color: var(--h3-text-secondary);
   cursor: pointer;
 }
 
@@ -1817,13 +1908,13 @@ function resetTemporaryHand() {
   padding: 5px 10px;
   border: 0;
   border-radius: 8px;
-  color: #9ba0a8;
+  color: var(--h3-text-secondary);
   background: transparent;
   font-size: 12px;
   cursor: pointer;
 }
-.canvasViewSwitcher button:hover { color: #e5e8ed; }
-.canvasViewSwitcher button.active { color: #fff; background: var(--canvas-accent); }
+.canvasViewSwitcher button:hover { color: var(--h3-text); }
+.canvasViewSwitcher button.active { color: var(--h3-accent-ink); background: var(--canvas-accent); }
 
 .projectName {
   max-width: 105px;
@@ -1834,7 +1925,7 @@ function resetTemporaryHand() {
   white-space: nowrap;
 }
 
-.projectSeparator { width: 1px; height: 14px; margin: 0 3px; background: #41444a; flex-shrink: 0; }
+.projectSeparator { width: 1px; height: 14px; margin: 0 3px; background: var(--h3-border-strong); flex-shrink: 0; }
 .canvasSwitcher { flex: 0 0 auto; }
 .canvasDropdownItem { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; }
 .canvasDropdownItem small { color: var(--el-color-primary); font-size: 10px; }
@@ -1865,7 +1956,7 @@ function resetTemporaryHand() {
   flex-shrink: 0;
   margin: 0 3px;
   border-radius: 50%;
-  background: #788476;
+  background: var(--h3-success);
 }
 
 .saveState.dirty {
@@ -1894,7 +1985,7 @@ function resetTemporaryHand() {
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #101113;
+  background: var(--h3-bg-canvas);
 }
 
 .canvasWorkspace :deep(.vue-flow) {
@@ -1930,6 +2021,7 @@ function resetTemporaryHand() {
 .canvasWorkspace.handMode :deep(.vue-flow__pane.dragging) {
   cursor: grabbing;
 }
+.agentCanvasNav{position:absolute;z-index:6;top:88px;left:16px;display:grid;gap:5px;width:205px;max-height:calc(100% - 190px);overflow:auto;padding:10px;border:1px solid var(--h3-border);border-radius:10px;background:var(--h3-surface);box-shadow:var(--el-box-shadow-light);font-size:11px}.agentCanvasNav strong{padding:4px;color:var(--h3-text-secondary)}.agentCanvasNav button{display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-radius:5px;padding:7px;background:transparent;color:var(--h3-text-secondary);text-align:left;font:inherit;cursor:pointer}.agentCanvasNav button:hover,.agentCanvasNav button.focused,.agentCanvasNav button[aria-pressed=true]{background:var(--h3-accent-soft);color:var(--h3-accent)}.agentCanvasNav span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agentCanvasNav small{flex-shrink:0;color:var(--h3-text-muted)}.canvasWorkspace :deep(.vue-flow__edge.edgeMuted){opacity:.12}.canvasWorkspace :deep(.vue-flow__node-canvasGroup){z-index:-1!important}
 
 .canvasWorkspace :deep(.vue-flow__edge-path) {
   stroke: var(--el-border-color-darker);

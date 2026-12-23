@@ -1,23 +1,70 @@
-/* H3 Video：沿用创作台的荧光绿品牌色，画布组件使用 Element Plus 暗色变量。 */
+/* Shared monochrome palette for the studio, canvas, dialogs, and library. */
 :root {
-  --h3-accent: #b8ff45;
-  --h3-accent-ink: #182015;
+  --h3-bg-canvas: #101010;
+  --h3-bg-page: #151515;
+  --h3-bg-sidebar: #1b1b1b;
+  --h3-surface: #202020;
+  --h3-surface-raised: #282828;
+  --h3-surface-input: #191919;
+  --h3-surface-hover: #323232;
+  --h3-border: #393939;
+  --h3-border-strong: #555555;
+  --h3-text: #f2f2f2;
+  --h3-text-secondary: #b8b8b8;
+  --h3-text-muted: #909090;
+  --h3-accent: #f2f2f2;
+  --h3-accent-hover: #dedede;
+  --h3-accent-soft: #323232;
+  --h3-accent-border: #696969;
+  --h3-accent-ink: #171717;
+  --h3-focus: #f2f2f2;
+  --h3-success: #7bc89a;
+  --h3-success-soft: #203028;
+  --h3-success-border: #3d7155;
+  --h3-warning: #e9b96e;
+  --h3-warning-soft: #352d20;
+  --h3-warning-border: #755d39;
+  --h3-danger: #f18c8c;
+  --h3-danger-soft: #382426;
+  --h3-danger-border: #7f4b50;
+  --h3-info: #78acf7;
+  --h3-info-soft: #202d42;
+  --h3-info-border: #466b9d;
   --el-border-radius-base: 6px;
   --el-border-radius-small: 4px;
 }
 
 html.dark {
-  --el-color-primary: #b8ff45;
-  --el-color-primary-light-1: color-mix(in srgb, #b8ff45 90%, #141414);
-  --el-color-primary-light-2: color-mix(in srgb, #b8ff45 80%, #141414);
-  --el-color-primary-light-3: color-mix(in srgb, #b8ff45 70%, #141414);
-  --el-color-primary-light-4: color-mix(in srgb, #b8ff45 60%, #141414);
-  --el-color-primary-light-5: color-mix(in srgb, #b8ff45 50%, #141414);
-  --el-color-primary-light-6: color-mix(in srgb, #b8ff45 40%, #141414);
-  --el-color-primary-light-7: color-mix(in srgb, #b8ff45 30%, #141414);
-  --el-color-primary-light-8: color-mix(in srgb, #b8ff45 20%, #141414);
-  --el-color-primary-light-9: color-mix(in srgb, #b8ff45 10%, #141414);
-  --el-color-primary-dark-2: color-mix(in srgb, #b8ff45 80%, #fff);
+  --el-color-primary: var(--h3-accent);
+  --el-color-primary-light-1: color-mix(in srgb, var(--h3-accent) 90%, var(--h3-surface));
+  --el-color-primary-light-2: color-mix(in srgb, var(--h3-accent) 80%, var(--h3-surface));
+  --el-color-primary-light-3: color-mix(in srgb, var(--h3-accent) 70%, var(--h3-surface));
+  --el-color-primary-light-4: color-mix(in srgb, var(--h3-accent) 60%, var(--h3-surface));
+  --el-color-primary-light-5: color-mix(in srgb, var(--h3-accent) 50%, var(--h3-surface));
+  --el-color-primary-light-6: color-mix(in srgb, var(--h3-accent) 40%, var(--h3-surface));
+  --el-color-primary-light-7: color-mix(in srgb, var(--h3-accent) 30%, var(--h3-surface));
+  --el-color-primary-light-8: color-mix(in srgb, var(--h3-accent) 20%, var(--h3-surface));
+  --el-color-primary-light-9: color-mix(in srgb, var(--h3-accent) 10%, var(--h3-surface));
+  --el-color-primary-dark-2: var(--h3-accent-hover);
+  --el-color-success: var(--h3-success);
+  --el-color-warning: var(--h3-warning);
+  --el-color-danger: var(--h3-danger);
+  --el-color-info: var(--h3-info);
+  --el-bg-color: var(--h3-surface);
+  --el-bg-color-page: var(--h3-bg-page);
+  --el-bg-color-overlay: var(--h3-surface-raised);
+  --el-fill-color-blank: var(--h3-surface);
+  --el-fill-color-light: var(--h3-surface-hover);
+  --el-fill-color-lighter: var(--h3-surface-raised);
+  --el-border-color: var(--h3-border);
+  --el-border-color-light: var(--h3-border);
+  --el-border-color-lighter: #343434;
+  --el-border-color-dark: var(--h3-border-strong);
+  --el-border-color-darker: var(--h3-border-strong);
+  --el-text-color-primary: var(--h3-text);
+  --el-text-color-regular: #d0d0d0;
+  --el-text-color-secondary: var(--h3-text-secondary);
+  --el-text-color-placeholder: var(--h3-text-muted);
 }
 
 * {

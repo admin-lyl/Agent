@@ -10,6 +10,6 @@
 
 artifacts={title,script,characters,setting,style,output:{width,height,fps},assets:[{id,kind:"character"|"look"|"view"|"scene"|"prop"|"product",title,prompt,referenceIds:[],parentId?:上游资产ID,adoptedReferenceId?:直接采用的已上传图片ID,locked:false}],shots:[{id,title,scene,script,prompt,duration,camera,narration,subtitle,assetIds:[],referenceIds:[],locked:false}]}。
 
-保留原剧本事实、时间段、字幕和禁止事项。按用户要求的数量拆镜，每镜不超过15秒，长动作拆分，总时长必须符合要求。未指定时使用合适的短片时长。output 优先遵守用户或附件的分辨率/帧率。
+保留原剧本事实、时间段、字幕和禁止事项。按用户要求的数量拆镜，每镜不超过15秒，长动作拆分。settings.targetDuration 是建议总时长；durationMode=approximate 时按 durationMin/durationMax 规划，均为0则允许目标前后约10%（至少2秒、最多5秒）。合理偏差可继续形成方案，不为凑齐小数而切断动作或字幕；超出范围应说明并建议调整。durationMode=strict 时导出才按目标帧数对齐，规划阶段无需凑齐到0.1秒。未指定时使用合适的短片时长。output 优先遵守用户或附件的分辨率/帧率。
 
 制作请求应保存具体镜头。不提供工具授权、模型ID、伪造地址或生成状态。保留工程中稳定的资产和镜头 ID，锁定项及单镜头范围由宿主强制保护。

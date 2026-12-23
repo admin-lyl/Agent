@@ -17,6 +17,8 @@ export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
 
 export type VideoVersion = {
+  metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
+  firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
   reviewRework?: import("../../../../../shared/videoRework").ReviewReworkOrigin;
   id: string;
   url: string;
@@ -45,6 +47,14 @@ export type PendingVideoVersion = {
 };
 
 export type H3NodeData = {
+  agentSection?: import('../../../../../shared/agentLayout').LayoutSection; scene?: string;
+  layoutMode?: 'auto' | 'manual'; layoutVersion?: number; layoutSize?: { width: number; height: number }; layoutCollapsed?: boolean;
+  videoFit?: import('../../../../../shared/videoPresentation').VideoFit;
+  cropX?: number; cropY?: number; outputRatio?: string;
+  mediaMetadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
+  firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
+  deliveryOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
+  agentOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
   needsUpdate?: boolean;
   agentManaged?: boolean; agentKind?: string; targetId?: string; taskStatus?: string; readStatus?: string; selectedTaskId?: string; modelName?: string; versions?: {id:string;url:string;createdAt:number}[];
   attachmentId?: string;
@@ -121,6 +131,8 @@ export type H3NodeData = {
   shotOrder?: string[];
   /** 分镜规划时的全片目标时长，用于时间线偏差提示。 */
   timelineTargetDuration?: number;
+  timelineDurationMode?: 'approximate' | 'strict';
+  timelineDurationMin?: number; timelineDurationMax?: number;
   /** 最近一次已同步到画布的制作状态时间，防止轮询覆盖用户之后的本地选片。 */
   productionUpdatedAt?: number;
   audioPlan?: { bgm: string; ambience: string; voice: string; subtitleStyle: string };
@@ -260,6 +272,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
     defaults: () => ({
       label: "视频生成",
       referenceMode: 'live',
+      videoFit: 'cover',
       status: "idle",
       prompt: "",
       params: { ratio: "16:9", duration: 5, fps: 24 },

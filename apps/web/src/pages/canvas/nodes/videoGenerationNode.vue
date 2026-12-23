@@ -9,7 +9,7 @@
       <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
       <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
       <div class="resultArea" :class="{ empty: !data.url }">
-        <video v-if="data.url" ref="nodeVideo" :src="data.url" controls preload="metadata" />
+        <videoMedia v-if="data.url" ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata" :generation-duration="Number(reviewVersion?.params.duration || duration)" :request-ratio="String(reviewVersion?.params.ratio || data.params?.ratio || '')" :keep-duration="data.targetDuration || duration" :delivery="data.deliveryOutput" :first-frame-info="reviewVersion ? reviewVersion.firstFrameInfo : data.firstFrameInfo" :fit-mode="data.videoFit" @metadata="rememberMetadata" />
         <template v-else>
           <IconMovie :size="20" aria-hidden="true" />
           <span>生成的视频会显示在这里</span>
@@ -18,8 +18,8 @@
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
       <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion" @open="nodeVideo?.pause()" />
       <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。</div>
-      <div class="summaryRow"><span>{{ followsFirstFrame ? '首帧比例' : ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
-      <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒，生成后自动裁剪</div>
+      <div class="summaryRow"><span>下次请求 {{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
+      <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒 · 请求 {{ duration }} 秒；合成前按实长检查</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
       <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
         <label :for="`version-${id}`">版本</label>
@@ -69,7 +69,8 @@
         <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
         <div v-else class="frameReference emptyReference">{{ isH3Public ? 'H3 公网接口当前支持文字生成视频，暂不支持首尾帧图片。' : '从图片拉线到左侧输入，自动使用当前图片；支持首尾帧的模型可连接两张图并调整顺序。' }}</div>
         <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
-        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">将使用上述首帧生成视频，画面比例跟随首帧图片，输出尺寸由分辨率决定。</div>
+        <videoFraming v-model="framing" :ratio="ratio" :image-url="firstFrame?.url" :disabled="running || data.productionManaged" />
+        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">供应商按首帧确定比例，提交前将按上方目标处理首尾帧；返回视频仍以实测为准。</div>
         <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
           <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">固定当前首帧</el-button>
           <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
@@ -81,7 +82,7 @@
         </div>
       <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
-          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="画面比例" :disabled="followsFirstFrame" :title="followsFirstFrame ? '视频比例跟随首帧图片' : ''"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
+          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="请求画面比例"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
           <el-select v-if="isSiliconFlow" v-model="resolution" size="small" class="paramSelect" aria-label="视频分辨率"><el-option label="480p" value="480p" /><el-option label="768p" value="768p" /></el-select>
           <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isH3Public ? 3 : isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow || isH3Public ? 15 : 120" :step="isSiliconFlow || isH3Public ? 1 : 0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
@@ -106,6 +107,9 @@ import { statusText, type H3NodeData } from "../nodeSpecs";
 import type { VideoVersion } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
 import videoFramePreview from "../../../components/videoFramePreview.vue";
+import videoMedia from '../../../components/videoMedia.vue';
+import videoFraming from '../../../components/videoFraming.vue';
+import type { MediaMetadata, FirstFrameInfo, VideoFraming } from '../../../../../../shared/videoPresentation';
 import { productionContextKey } from "../productionContext";
 import { canvasNodeActionsKey } from "../canvasContext";
 import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
@@ -279,7 +283,13 @@ const fps = computed({
   set: (value: number) => setParam("fps", value),
 });
 const versions = computed(() => props.data.videoVersions ?? []);
-const nodeVideo = ref<HTMLVideoElement>();
+const nodeVideo = ref<InstanceType<typeof videoMedia>>();
+const framing = computed<VideoFraming>({ get: () => ({ fitMode: props.data.videoFit || 'cover', cropX: props.data.cropX ?? 0.5, cropY: props.data.cropY ?? 0.5 }),
+  set: value => { props.data.videoFit = value.fitMode; props.data.cropX = value.cropX; props.data.cropY = value.cropY; } });
+function rememberMetadata(metadata: MediaMetadata) {
+  if (reviewVersion.value) reviewVersion.value.metadata = metadata;
+  props.data.mediaMetadata = metadata;
+}
 // A node's editable reference may already belong to the next take. Review only the saved version.
 const reviewVersion = computed(() => versions.value.find(version => version.id === props.data.selectedVideoVersionId && version.url === props.data.url)
   ?? versions.value.find(version => version.url === props.data.url));
@@ -308,11 +318,12 @@ type Job = {
   prompt?: string;
   modelId?: string;
   effectiveParams?: Record<string, unknown>;
+  firstFrameInfo?: FirstFrameInfo;
   inputReferences?: { firstFrame?: { url: string }; lastFrame?: { url: string } };
   taskControlled?: boolean;
   jobId: string;
   status: string;
-  assets?: Array<{ url: string }>;
+  assets?: Array<{ url: string; metadata?: MediaMetadata }>;
   remoteJobId?: string;
   error?: string;
 };
@@ -343,6 +354,7 @@ function input() {
   const effectivePrompt = buildEffectivePrompt(basePrompt);
   if (!connectedPrompt.value) props.data.prompt = basePrompt;
   props.data.effectiveVideoPrompt = effectivePrompt;
+  props.data.videoFit ||= 'cover';
   return {
     prompt: basePrompt || " ",
     projectId: props.data.projectId,
@@ -352,6 +364,7 @@ function input() {
     params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value, ...(isSiliconFlow.value ? { resolution: resolution.value } : {}) },
     useCanvasInputs: true,
     firstFrame: firstFrame.value,
+    ...(firstFrame.value ? { firstFrameFraming: framing.value } : {}),
     continuity: {
       storyBible: props.data.storyBible,
       storyBeat: props.data.storyBeat,
@@ -391,7 +404,7 @@ function applyJob(job: Job) {
     props.data.status = "done";
     const snapshot = props.data.pendingVideoVersion;
     const version: VideoVersion = {
-      id: job.jobId, url, createdAt: Date.now(), promptId: job.remoteJobId,
+      id: job.jobId, url, createdAt: Date.now(), promptId: job.remoteJobId, metadata: job.assets?.find(item => item.url === url)?.metadata, firstFrameInfo: job.firstFrameInfo,
       prompt: snapshot?.prompt ?? prompt.value, effectivePrompt: job.prompt ?? snapshot?.effectivePrompt ?? effectivePromptPreview.value,
       model: job.modelId ?? snapshot?.model ?? model.value, params: Object.fromEntries(Object.entries(job.effectiveParams ?? snapshot?.params ?? { ratio: ratio.value, duration: duration.value, fps: fps.value }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')),
       referenceImageUrl: job.inputReferences?.firstFrame?.url ?? snapshot?.referenceImageUrl, lastFrameImageUrl: job.inputReferences?.lastFrame?.url ?? snapshot?.lastFrameImageUrl, source: "single",
@@ -709,7 +722,7 @@ async function stopTracking() {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.trimNotice{padding:6px 8px;border-radius:6px;background:#2a3026;color:#b8d0ae;font-size:10px}
+.trimNotice{padding:6px 8px;border-radius:6px;background:var(--h3-surface-raised);color:var(--h3-text-secondary);font-size:10px}
 .versionPicker{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:7px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light)}
 .versionPicker>label{color:var(--el-text-color-secondary);font-size:10px}
 </style>

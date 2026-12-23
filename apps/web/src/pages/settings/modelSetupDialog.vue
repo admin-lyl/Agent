@@ -220,22 +220,22 @@ async function finish() {
 </script>
 
 <style>
-.modelSetupDialog.el-dialog { --el-dialog-bg-color: #191c1b; --el-dialog-padding-primary: 0; overflow: hidden; border: 1px solid #343d35; border-radius: 16px; color: #edf1ec; background: #191c1b; }
+.modelSetupDialog.el-dialog { --el-dialog-bg-color: var(--h3-surface); --el-dialog-padding-primary: 0; overflow: hidden; border: 1px solid var(--h3-border); border-radius: 16px; color: var(--h3-text); background: var(--h3-surface); }
 .modelSetupDialog .el-dialog__header { display: none; }
 .modelSetupDialog .el-dialog__body { padding: 0; }
 </style>
 <style scoped>
 .setupContent { display: flex; flex-direction: column; gap: 18px; max-height: 86vh; padding: 32px; overflow-y: auto; }
-.setupEyebrow { color: #b8ff45; font-size: 11px; letter-spacing: 2px; }
+.setupEyebrow { color: var(--h3-accent); font-size: 11px; letter-spacing: 2px; }
 .setupHeader h2 { margin: 12px 0 10px; font-size: 26px; font-weight: 600; }
-.setupHeader p,.setupHint { margin: 0; color: #929e96; font-size: 12px; line-height: 1.8; }
+.setupHeader p,.setupHint { margin: 0; color: var(--h3-text-secondary); font-size: 12px; line-height: 1.8; }
 .setupChoices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 0; }
-.setupChoices button { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px; border: 1px solid #3b453e; border-radius: 12px; background: #212723; color: #edf1ec; text-align: left; cursor: pointer; }
-.setupChoices button:hover { border-color: #b8ff45; background: #262f24; }
-.setupChoices svg { color: #b8ff45; }.setupChoices strong { font-size: 17px; }.setupChoices span { color: #a0aba3; font-size: 12px; line-height: 1.8; }.setupChoices b { margin-top: auto; padding-top: 6px; color: #b8ff45; font-size: 12px; font-weight: 500; }
-.setupFooter { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 4px; padding-top: 18px; border-top: 1px solid #303932; }.setupFooter .el-button + .el-button { margin-left: 0; }.footerSpacer { flex: 1; }
-.setupFields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }.setupFields label { display: flex; flex-direction: column; gap: 8px; color: #d6ded7; font-size: 12px; }.setupFields .full { grid-column: 1 / -1; }.setupModelRow { display: flex; gap: 10px; }.setupModelRow .el-select { min-width: 0; flex: 1; }
-.detectionHeading { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }.localServices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }.localServices button { display: flex; flex-direction: column; gap: 10px; padding: 14px 10px; border: 1px solid #3b453e; border-radius: 8px; background: #212723; color: #d6ded7; text-align: left; cursor: pointer; }.localServices button.selected { border-color: #b8ff45; }.localServices strong { font-size: 12px; }.localServices span { color: #939d96; font-size: 11px; }.localServices .found { color: #b8ff45; }
-.setupSuccess { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px; border: 1px solid #405b31; border-radius: 12px; background: #222e20; }.setupSuccess svg { color: #b8ff45; }.setupSuccess span { color: #a5b39f; font-size: 12px; }.setupSuccess strong { max-width: 100%; overflow-wrap: anywhere; }.setupSummary { display: flex; flex-direction: column; gap: 12px; padding: 4px 8px; }.setupSummary > span { display: flex; justify-content: space-between; font-size: 12px; }.setupSummary b { color: #8f9a91; font-weight: 400; }.setupSummary .configured { color: #b8ff45; }
+.setupChoices button { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px; border: 1px solid var(--h3-border); border-radius: 12px; background: var(--h3-surface-raised); color: var(--h3-text); text-align: left; cursor: pointer; }
+.setupChoices button:hover { border-color: var(--h3-accent); background: var(--h3-surface-hover); }
+.setupChoices svg { color: var(--h3-accent); }.setupChoices strong { font-size: 17px; }.setupChoices span { color: var(--h3-text-secondary); font-size: 12px; line-height: 1.8; }.setupChoices b { margin-top: auto; padding-top: 6px; color: var(--h3-accent); font-size: 12px; font-weight: 500; }
+.setupFooter { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--h3-border); }.setupFooter .el-button + .el-button { margin-left: 0; }.footerSpacer { flex: 1; }
+.setupFields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }.setupFields label { display: flex; flex-direction: column; gap: 8px; color: var(--h3-text); font-size: 12px; }.setupFields .full { grid-column: 1 / -1; }.setupModelRow { display: flex; gap: 10px; }.setupModelRow .el-select { min-width: 0; flex: 1; }
+.detectionHeading { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }.localServices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }.localServices button { display: flex; flex-direction: column; gap: 10px; padding: 14px 10px; border: 1px solid var(--h3-border); border-radius: 8px; background: var(--h3-surface-raised); color: var(--h3-text); text-align: left; cursor: pointer; }.localServices button.selected { border-color: var(--h3-accent); }.localServices strong { font-size: 12px; }.localServices span { color: var(--h3-text-secondary); font-size: 11px; }.localServices .found { color: var(--h3-success); }
+.setupSuccess { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px; border: 1px solid var(--h3-success-border); border-radius: 12px; background: var(--h3-success-soft); }.setupSuccess svg { color: var(--h3-success); }.setupSuccess span { color: var(--h3-text-secondary); font-size: 12px; }.setupSuccess strong { max-width: 100%; overflow-wrap: anywhere; }.setupSummary { display: flex; flex-direction: column; gap: 12px; padding: 4px 8px; }.setupSummary > span { display: flex; justify-content: space-between; font-size: 12px; }.setupSummary b { color: #8f9a91; font-weight: 400; }.setupSummary .configured { color: var(--h3-success); }
 @media(max-width: 580px) { .setupContent { padding: 24px 18px; }.setupChoices,.setupFields { grid-template-columns: 1fr; }.localServices { grid-template-columns: 1fr; }.setupFooter { flex-wrap: wrap; }.setupHeader h2 { font-size: 22px; } }
 </style>

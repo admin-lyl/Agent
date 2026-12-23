@@ -1,5 +1,5 @@
 <template>
-  <article class="mediaCard" :class="{ textCard: !poster }" :style="{ '--cover-hue': coverHue }" @mouseenter="enter" @mouseleave="leave">
+  <article class="mediaCard" :class="{ textCard: !poster }" @mouseenter="enter" @mouseleave="leave">
     <button class="mediaEntry" type="button" :aria-label="'打开 ' + project.name" @click="emit('open', project)">
       <span class="coverMedia">
         <img v-if="poster" :key="poster.url" class="poster" :src="poster.url" alt="" loading="lazy" @error="rejectPoster" @load="posterLoaded" />
@@ -71,7 +71,6 @@ const coverPrompt = computed(() => {
   if (prompt && prompt !== props.project.name) return prompt;
   return props.project.cover?.status === 'failed' ? '本次生成未完成，可进入画布查看原因并继续创作。' : props.project.cover?.status === 'ready' ? '作品已保留，进入画布查看生成结果。' : '从这个想法出发，在画布中继续完善你的作品。';
 });
-const coverHue = computed(() => [...props.project.id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 360, 0));
 const duration = computed(() => { const value = Math.floor(props.project.media?.duration || 0); return value > 0 ? String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0') : ''; });
 const statusLabel = computed(() => {
   const task = statusTask.value;
@@ -120,33 +119,32 @@ onBeforeUnmount(() => { leave(); clearTimeout(posterRetryTimer); window.removeEv
 </script>
 
 <style scoped>
-.mediaCard { position: relative; min-width: 0; overflow: hidden; border: 1px solid #33363b; border-radius: 14px; background: #202225; transition: border-color .18s, transform .18s; }
-.mediaCard:hover, .mediaCard:focus-within { border-color: #5d6752; transform: translateY(-2px); }
-.mediaEntry { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: #e8ebef; text-align: left; cursor: pointer; }
-.mediaEntry:focus-visible { outline: 2px solid #b8ff45; outline-offset: -3px; border-radius: 13px; }
-.coverMedia { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #292c30; }
+.mediaCard { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--h3-border); border-radius: 14px; background: var(--h3-surface); transition: border-color .18s, transform .18s; }
+.mediaCard:hover, .mediaCard:focus-within { border-color: var(--h3-border-strong); transform: translateY(-2px); }
+.mediaEntry { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: var(--h3-text); text-align: left; cursor: pointer; }
+.mediaEntry:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: -3px; border-radius: 13px; }
+.coverMedia { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: var(--h3-surface-raised); }
 .poster, .preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.preview { z-index: 1; background: #292c30; }
-.caption { display: grid; gap: 6px; min-height: 70px; padding: 13px 52px 13px 14px; border-top: 1px solid #2b2e33; }
+.preview { z-index: 1; background: var(--h3-surface-raised); }
+.caption { display: grid; gap: 6px; min-height: 70px; padding: 13px 52px 13px 14px; border-top: 1px solid var(--h3-border); }
 .caption strong { display: block; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
-.caption small { overflow: hidden; color: #9098a3; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.status { position: absolute; z-index: 3; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 62px); padding: 5px 8px; border: 1px solid #ffffff20; border-radius: 7px; background: #15191de8; color: #c6dcac; font: inherit; font-size: 10px; text-align: left; cursor: pointer; }
-.status:hover { border-color: #b8ff4570; background: #293222; }
-.status:focus-visible { outline: 2px solid #b8ff45; outline-offset: 3px; }
-.status.uncertain { color: #e3b86a; }
-.status.failed { color: #ffa5a0; }
-.process, .moreButton { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #ffffff20; border-radius: 8px; background: #202328e8; color: #c2c8d0; cursor: pointer; }
+.caption small { overflow: hidden; color: var(--h3-text-muted); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.status { position: absolute; z-index: 3; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 62px); padding: 5px 8px; border: 1px solid var(--h3-border-strong); border-radius: 7px; background: #151515e8; color: var(--h3-text); font: inherit; font-size: 10px; text-align: left; cursor: pointer; }
+.status:hover { border-color: var(--h3-text-muted); background: var(--h3-surface-raised); }
+.status:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: 3px; }
+.status.uncertain { color: var(--h3-warning); }
+.status.failed { color: var(--h3-danger); }
+.process, .moreButton { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--h3-border-strong); border-radius: 8px; background: #202020e8; color: var(--h3-text-secondary); cursor: pointer; }
 .process { position: absolute; z-index: 3; right: 12px; bottom: 20px; opacity: 0; transition: opacity .15s; }
-.process:hover, .moreButton:hover { color: #d4edb7; border-color: #879a6e; }
+.process:hover, .moreButton:hover { color: var(--h3-text); border-color: var(--h3-text-muted); }
 .process:disabled { cursor: not-allowed; }
 .more { position: absolute; z-index: 3; top: 10px; right: 10px; opacity: 0; transition: opacity .15s; }
 .mediaCard:hover .process, .mediaCard:focus-within .process, .mediaCard:hover .more, .mediaCard:focus-within .more { opacity: 1; }
 .mediaCard .process:disabled { opacity: .35; }
-.textCover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 42px 18px 16px; overflow: hidden; background: radial-gradient(ellipse at top right, hsl(var(--cover-hue) 15% 28% / .45), transparent 80%), #25282d; color: #dce0e6; }
-.textCover::after { content: ''; position: absolute; width: 140px; height: 140px; right: -65px; top: -70px; border: 1px solid #ffffff0c; border-radius: 50%; pointer-events: none; }
-.coverEyebrow { color: #a4afb9; font-size: 10px; }
-.coverPrompt { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #c3cbd4; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.coverAction { margin-top: auto; color: #a2b58e; font-size: 10px; }
+.textCover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 42px 18px 16px; overflow: hidden; background: var(--h3-surface-raised); color: var(--h3-text); }
+.coverEyebrow { color: var(--h3-text-muted); font-size: 10px; }
+.coverPrompt { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--h3-text-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.coverAction { margin-top: auto; color: var(--h3-text-secondary); font-size: 10px; }
 .mediaCard.textCard .process { opacity: 1; }
 @media (hover: none) { .process, .more { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .mediaCard, .process, .more { transition: none; } .mediaCard:hover, .mediaCard:focus-within { transform: none; } }
