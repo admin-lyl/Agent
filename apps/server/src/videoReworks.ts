@@ -47,7 +47,7 @@ export function createVideoReworks(options: {
     const state = job?.status || (submitting.has(row.id) ? "submitting" : "failed");
     const asset = job?.status === "succeeded" ? job.assets.find((item: { kind?: string; url?: string }) => item.kind === "video" && item.url) : undefined;
     const version: ReviewReworkVersion | undefined = asset ? {
-      id: job!.jobId, url: asset.url, promptId: job!.remoteJobId, createdAt: job!.updatedAt || row.createdAt,
+      id: job!.jobId, url: asset.url, promptId: job!.remoteJobId, createdAt: job!.updatedAt || row.createdAt, elapsedMs: job!.elapsedMs, finishedAt: job!.finishedAt,
       metadata: asset.metadata, firstFrameInfo: job!.firstFrameInfo,
       prompt: row.prompt, effectivePrompt: row.prompt, model: row.modelId,
       params: Object.fromEntries(Object.entries(row.params).filter((entry): entry is [string, string | number] => typeof entry[1] === "string" || typeof entry[1] === "number")),
@@ -56,7 +56,7 @@ export function createVideoReworks(options: {
       reviewRework: { requestId: row.id, frameSetId: row.frameSetId, reviewRevision: row.review.revision, sourceUrl: row.sourceUrl, sourceVersionId: row.sourceVersionId },
     } : undefined;
     return { id: row.id, projectId: row.projectId, frameSetId: row.frameSetId, canvasId: row.canvasId, nodeId: row.nodeId,
-      status: state, createdAt: row.createdAt, jobId: job?.jobId, version,
+      status: state, createdAt: row.createdAt, jobId: job?.jobId, version, runStartedAt: job?.runStartedAt, elapsedMs: job?.elapsedMs, finishedAt: job?.finishedAt,
       sourceVersion: { id: row.sourceVersionId!, url: row.sourceUrl, prompt: row.basePrompt, effectivePrompt: row.basePrompt,
         model: row.modelId, params: Object.fromEntries(Object.entries(row.params).filter((entry): entry is [string, string | number] => typeof entry[1] === "string" || typeof entry[1] === "number")),
         createdAt: row.sourceCreatedAt, referenceImageUrl: row.referenceUrl, lastFrameImageUrl: row.lastFrameUrl, source: "single" },

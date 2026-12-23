@@ -37,6 +37,7 @@ import { createActivity } from "./activity";
 import { createAgentProjectManager, installAgentProjects } from './agentProject';
 import { generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, structuredOutputError, executionSource, planningInstruction, analysisInstruction } from "./modelText";
 import { composeVideoPrompt } from "./videoPrompt";
+import { supportedVideoResolution } from '../../../shared/resolutionProfiles';
 import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "./storyboardBrief";
 export { composeVideoPrompt } from "./videoPrompt";
 import {
@@ -86,6 +87,7 @@ const videoInputSchema = z.object({
   prompt: z.string().trim().min(1).max(12_000),
   projectId: z.string().trim().min(1).max(128).optional(),
   ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).optional(),
+  resolution: z.enum(["model-default", "240p", "480p", "720p", "1080p", "1440p", "2160p"]).optional(),
   duration: z.union([z.literal(5), z.literal(10), z.literal(15)]).optional(),
   fps: z.literal(24).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
@@ -111,6 +113,7 @@ const confirmedStoryboardSchema = z.object({
   textMode: z.enum(["model", "rules"]).optional(),
   textModelId: z.string().optional(),
   videoModelId: z.string().optional(),
+  videoResolution: z.string().max(30).optional(),
   executionSource: z.record(z.string(), z.unknown()).optional(),
   analysisSource: z.record(z.string(), z.unknown()).optional(),
   id: z.string().min(1),
@@ -648,12 +651,13 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     createClient: h3Client,
     media: modelMedia,
     onVideoReady,
-    resolveModel: (modelId, projectId, targetDuration, requestedDuration) => {
+    resolveModel: (modelId, projectId, targetDuration, requestedDuration, params) => {
       const selected = modelStore.resolve(modelId, "video", projectId);
       const allowed = (Array.isArray(selected.route.params.durations) ? selected.route.params.durations.map(Number).filter(Number.isFinite) : selected.route.adapterType === "comfyui-h3-video" ? [5, 10, 15] : []).sort((a, b) => a - b);
       const duration = allowed.length ? allowed.find(value => value >= Math.max(targetDuration, requestedDuration || 0)) : Math.max(targetDuration, requestedDuration || Number(selected.route.params.duration || 5));
       if (!duration) throw modelError("PARAMETER_UNSUPPORTED", "所选视频模型无法覆盖镜头成片时长，请缩短时长或更换模型");
-      return { id: selected.model.id, duration };
+      const profile = { modelKey: selected.model.modelKey, routes: [{ ...selected.route, enabled: true }] };
+      return { id: selected.model.id, duration, resolution: supportedVideoResolution(profile, params?.resolution || 'model-default', params?.ratio || '16:9') };
     },
   });
   videoReworks = createVideoReworks({ store: modelStore, media: modelMedia, reviews: videoReviews,
@@ -1033,7 +1037,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
             narration: shot.narration,
             narrationRole: shot.narrationRole,
             voiceType: shot.voiceType,
-            params: { ratio: storyboard.ratio, duration: shot.targetDuration || shot.duration },
+            params: { ratio: storyboard.ratio, duration: shot.targetDuration || shot.duration, resolution: storyboard.videoResolution || '720p' },
           },
         });
       });
@@ -1045,6 +1049,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
           projectId: project.id, canvasId: canvas.id, totalShots: storyboard.shots.length,
           shotOrder: storyboard.shots.map((shot) => shot.id), audioPlan: storyboard.audioPlan,
           timelineTargetDuration: storyboard.duration,
+          outputRatio: storyboard.ratio, outputResolution: storyboard.videoResolution || '720p',
         },
       });
       writeCanvasDocument(canvas.file, {

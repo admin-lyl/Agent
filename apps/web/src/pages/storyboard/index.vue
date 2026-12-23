@@ -135,7 +135,7 @@ import { analyzeStoryboard, normalizeStoryboardContinuity, planStoryboard, type 
 import creationAttachments from '../home/creationAttachments.vue';
 import type { CreationAttachment } from '../../../../../shared/creationAttachments';
 
-const props = withDefaults(defineProps<{ prompt: string; submitting?: boolean; textMode?: "model" | "rules"; textModelId?: string; attachments?: CreationAttachment[]; useAttachmentImages?: boolean }>(), { textMode: "rules", textModelId: "", attachments: () => [], useAttachmentImages: true });
+const props = withDefaults(defineProps<{ prompt: string; submitting?: boolean; textMode?: "model" | "rules"; textModelId?: string; attachments?: CreationAttachment[]; useAttachmentImages?: boolean; videoResolution?: string }>(), { textMode: "rules", textModelId: "", attachments: () => [], useAttachmentImages: true, videoResolution: '720p' });
 const attachmentSelection = () => ({ attachmentIds: props.attachments.map(file => file.id), useAttachmentImages: props.useAttachmentImages });
 const emit = defineEmits<{ cancel: []; confirm: [plan: StoryboardPlan, options: { autoGenerate: boolean }] }>();
 const normalizedPrompt = props.prompt.replace(/\*\*/g, "");
@@ -312,7 +312,7 @@ function confirm(autoGenerate: boolean) {
   if (!plan.value?.shots.length || hasUnsupportedDuration.value) return;
   syncVisualSettings();
   const normalized = normalizeStoryboardContinuity({ ...plan.value, id: plan.value.id || crypto.randomUUID(), duration: duration.value, ratio: ratio.value, style: style.value }, props.prompt);
-  emit("confirm", normalized, { autoGenerate });
+  emit("confirm", { ...normalized, videoResolution: props.videoResolution }, { autoGenerate });
 }
 onMounted(analyze);
 </script>

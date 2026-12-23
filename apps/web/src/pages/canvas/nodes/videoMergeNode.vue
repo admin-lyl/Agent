@@ -22,6 +22,7 @@
       <section class="timelineEditor" aria-label="成片时间线">
         <header><strong>成片时间线</strong><span>{{ totalDuration.toFixed(1) }} 秒</span></header>
         <label>交付比例<select v-model="mergeRatio" :disabled="working"><option v-for="ratio in ['9:16', '16:9', '1:1', '4:3', '3:4']" :key="ratio" :value="ratio">{{ ratio }}</option></select></label>
+        <label>成片分辨率<select v-model="mergeResolution" :disabled="working"><option v-for="item in outputResolutions" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
         <videoFraming v-model="mergeFraming" :ratio="mergeRatio" :disabled="working" />
         <label>时长模式<select v-model="mergeDurationMode" :disabled="working"><option value="approximate">约时长</option><option value="strict">严格导出</option></select></label>
         <label>范围下限（秒）<el-input-number v-model="data.timelineDurationMin" :min="0" :max="600" size="small" :disabled="working" /></label>
@@ -55,6 +56,7 @@ import type { VideoFraming } from '../../../../../../shared/videoPresentation';
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { productionContextKey } from "../productionContext";
 import { useVueFlow } from "@vue-flow/core";
+import { resolutionTargets } from '../../../../../../shared/resolutionProfiles';
 import { timelineShots, updateTimelineShot } from "../timeline";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
@@ -65,6 +67,8 @@ const mergeRatio = computed({
   get: () => String(props.data.outputRatio || flow.getNodes.value.find(node => node.type === 'videoGeneration' && !node.data.agentManaged)?.data.params?.ratio || '16:9'),
   set: value => { props.data.outputRatio = value; },
 });
+const outputResolutions = [{ id: 'model-default', label: '默认输出 · 720p' }, ...resolutionTargets];
+const mergeResolution = computed({ get: () => String(props.data.outputResolution || '720p'), set: value => { props.data.outputResolution = value; } });
 const mergeFraming = computed<VideoFraming>({ get: () => ({ fitMode: props.data.videoFit || 'cover' }), set: value => { props.data.videoFit = value.fitMode; props.data.outputRatio = mergeRatio.value; } });
 const mergeDurationMode = computed({ get: () => props.data.timelineDurationMode || 'approximate', set: value => { props.data.timelineDurationMode = value; } });
 const shots = computed(() => timelineShots(flow.getNodes.value.filter(node => !node.data.agentManaged), props.data.shotOrder, props.data.agentOutput?.fps || 24));
@@ -115,6 +119,7 @@ async function merge() {
   if (!production || timelineError.value) return;
   props.data.videoFit ||= 'cover';
   props.data.outputRatio ||= mergeRatio.value;
+  props.data.outputResolution ||= mergeResolution.value;
   busy.value = true;
   try { await production.merge(); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "视频合并失败"); }

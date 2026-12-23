@@ -4,7 +4,7 @@
       <span class="coverMedia">
         <img v-if="poster" :key="poster.url" class="poster" :src="poster.url" alt="" loading="lazy" @error="rejectPoster" @load="posterLoaded" />
         <video v-if="previewReady && project.media?.kind === 'video' && project.media.isFinal" ref="preview" class="preview" :src="project.media.url" muted playsinline preload="none" @canplay="play" @timeupdate="limitPreview" />
-        <span v-if="!poster" class="textCover"><span class="coverEyebrow">{{ kindLabel }} · {{ textState }}</span><span class="coverPrompt">{{ coverPrompt }}</span><span class="coverAction">{{ project.exists ? '进入画布继续创作 ↗' : '打开项目信息查看位置' }}</span></span>
+        <span v-if="!poster" class="textCover"><span class="coverEyebrow">{{ kindLabel }} · {{ textState }}</span><span class="coverPrompt">{{ coverPrompt }}</span><span class="coverAction">{{ !project.exists ? '打开项目信息查看位置' : project.media?.isFinal ? '查看成片 ↗' : '进入画布继续创作 ↗' }}</span></span>
       </span>
       <span class="caption"><strong :title="project.name">{{ project.name }}</strong><small><template v-if="duration">{{ duration }} · </template>{{ poster?.label || textState }}</small></span>
     </button>
@@ -69,6 +69,7 @@ const textState = computed(() => !props.project.exists ? '目录缺失' : ({ dra
 const coverPrompt = computed(() => {
   const prompt = props.project.cover?.prompt;
   if (prompt && prompt !== props.project.name) return prompt;
+  if (props.project.media?.isFinal) return '成片已保留，点击查看播放。';
   return props.project.cover?.status === 'failed' ? '本次生成未完成，可进入画布查看原因并继续创作。' : props.project.cover?.status === 'ready' ? '作品已保留，进入画布查看生成结果。' : '从这个想法出发，在画布中继续完善你的作品。';
 });
 const duration = computed(() => { const value = Math.floor(props.project.media?.duration || 0); return value > 0 ? String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0') : ''; });

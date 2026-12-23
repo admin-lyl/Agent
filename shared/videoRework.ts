@@ -4,7 +4,7 @@ export type ReviewReworkOrigin = { requestId: string; frameSetId: string; review
 export type ReviewReworkVersion = {
   metadata?: import('./videoPresentation').MediaMetadata;
   firstFrameInfo?: import('./videoPresentation').FirstFrameInfo;
-  id: string; url: string; promptId?: string; createdAt: number; prompt: string; effectivePrompt: string;
+  id: string; url: string; promptId?: string; createdAt: number; elapsedMs?: number; finishedAt?: number; prompt: string; effectivePrompt: string;
   model: string; params: Record<string, string | number>; referenceImageUrl?: string;
   lastFrameImageUrl?: string; source: "single";
   reviewRework: ReviewReworkOrigin;
@@ -17,6 +17,7 @@ export type VideoReworkPreview = {
   review: VideoReview; fingerprint: string;
 };
 export type VideoRework = {
+  runStartedAt?: number; elapsedMs?: number; finishedAt?: number;
   id: string; projectId: string; frameSetId: string; canvasId: string; nodeId: string;
   status: string; createdAt: number; jobId?: string; error?: string; version?: ReviewReworkVersion;
   sourceVersion: Omit<ReviewReworkVersion, "reviewRework">;

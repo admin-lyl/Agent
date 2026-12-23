@@ -202,7 +202,7 @@ export function createGenerationTasks(options: Options) {
         projectMissing, canOpenCanvas: !projectMissing && !!canvasDocuments.get(job.canvasId),
         nodeId: job.nodeId, title: `${data?.title || data?.label || job.inputSnapshot?.prompt?.slice(0, 48) || "视频生成"}${job.clientRequestId?.startsWith("review-rework-") ? " · 审片重做" : ""}`,
         modelName: model?.displayName || "视频模型", providerName, status, stageLabel, createdAt: job.createdAt, updatedAt: job.updatedAt || job.createdAt,
-        finishedAt: terminal.has(job.status) ? job.updatedAt : undefined, checkedAt: observed.checkedAt,
+        finishedAt: terminal.has(job.status) ? job.finishedAt ?? job.updatedAt : undefined, checkedAt: observed.checkedAt,
         progress, remoteJobId: job.remoteJobId, referenceUrl: projectMissing ? undefined : safeImageUrl(job.inputSnapshot?.firstFrame?.url),
         outputUrl: status === "succeeded" && !projectMissing ? job.assets?.find((asset: any) => asset.kind === "video")?.url : undefined,
         duration: Number(job.effectiveParams?.duration) || undefined, fps: Number(job.effectiveParams?.fps) || undefined,

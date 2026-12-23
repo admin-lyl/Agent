@@ -28,7 +28,8 @@ async function evaluate(expression: string) {
 const visible = (selector: string) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length)`;
 async function until(expression: string, label: string) {
   for (let i = 0; i < 200; i++) { if (await evaluate(expression)) return; await Bun.sleep(100); }
-  throw Error(label + ': ' + await evaluate('document.body.innerText.slice(-5000)'));
+  throw Error(label + ': ' + await evaluate('document.body.innerText.slice(-5000)') +
+    ' DRAFT: ' + await evaluate("localStorage.getItem('h3-studio-draft-v1')"));
 }
 async function click(label: string, scope = 'body') {
   const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
@@ -116,7 +117,9 @@ try {
   passed.push('Selected LLM is used; optimization is optional, editable, and late results never overwrite input');
 
   await openParameters();
-  await click('2K', '.imageSettings'); await click('16:9', '.imageSettings'); await click('4张', '.imageSettings');
+  await evaluate(`(${visible('.imageSettings [data-resolution="1080p"]')}).click()`); await click('16:9', '.imageSettings'); await click('4张', '.imageSettings');
+  await until("document.querySelector('.imageSummary')?.textContent.includes('1080p · 4张')", 'selected image resolution and count');
+  await until("JSON.parse(localStorage.getItem('h3-studio-draft-v1') || 'null')?.params?.resolution === '1080p' && JSON.parse(localStorage.getItem('h3-studio-draft-v1') || 'null')?.params?.count === 4", 'saved image resolution and count');
   await screenshot('studio-image-parameters');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
   await reload();
@@ -161,10 +164,28 @@ try {
   await evaluate("document.querySelector('.vue-flow__node-videoGeneration').click()");
   await until(`!!(${visible('.generationPanel')})`, 'video parameters');
   await evaluate("document.querySelector('.generationPanel .paramRow .el-select__wrapper').click()");
+  const localOption = "[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes('本地 MiniMax H3'))";
+  await until(`!!(${localOption})`, 'local H3 model choice'); await evaluate(`(${localOption}).click()`);
+  await evaluate("document.querySelector('.generationPanel .resolutionSelect .el-select__wrapper').click()");
+  await until("[...document.querySelectorAll('.el-select-dropdown__item')].filter(e=>e.getClientRects().length).length===7", 'local H3 resolution options');
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.el-select-dropdown__item')).filter(e=>e.getClientRects().length).map(e=>({label:e.textContent.trim(),disabled:e.classList.contains('is-disabled')}))"), [
+    {label:'模型默认',disabled:false},{label:'240p',disabled:false},{label:'480p',disabled:false},{label:'720p',disabled:false},
+    {label:'1080p · 超出预算',disabled:true},{label:'2K · 超出预算',disabled:true},{label:'4K · 超出预算',disabled:true},
+  ]);
+  await evaluate("[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.trim()==='720p').click()");
+  await evaluate("document.querySelector('.generationPanel .paramRow .el-select__wrapper').click()");
   const cloudOption = "[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes('云端视频模型'))";
   await until(`!!(${cloudOption})`, 'cloud model choice'); await evaluate(`(${cloudOption}).click()`);
   await until("!!document.querySelector('.cloudFrameHint')", 'cloud first frame hint');
-  assert(await evaluate("!!document.querySelector('.generationPanel .paramRow .el-select:nth-child(2) .is-disabled')"));
+  await evaluate("document.querySelector('.generationPanel .resolutionSelect .el-select__wrapper').click()");
+  await until("[...document.querySelectorAll('.el-select-dropdown__item')].filter(e=>e.getClientRects().length).length===8", 'video resolution options');
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.el-select-dropdown__item')).filter(e=>e.getClientRects().length).map(e=>({label:e.textContent.trim(), disabled:e.classList.contains('is-disabled')}))"), [
+    { label: '模型默认', disabled: false }, { label: '240p · 不支持', disabled: true },
+    { label: '480p', disabled: false }, { label: '720p · 不支持', disabled: true },
+    { label: '768p · 模型原生', disabled: false }, { label: '1080p · 不支持', disabled: true },
+    { label: '2K · 不支持', disabled: true }, { label: '4K · 不支持', disabled: true },
+  ]);
+  await evaluate("[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.trim()==='480p').click()");
   await fill('.generationPanel textarea', '镜头缓缓向前推进');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'cloud input saved');
   await click('生成视频', '.generationPanel');
@@ -172,6 +193,7 @@ try {
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'cloud job saved');
   for (let i = 0; i < 100 && !fixture.videoRequests.length; i++) await Bun.sleep(100);
   assert.equal(fixture.videoRequests.length, 1, JSON.stringify({ text: await evaluate("document.body.innerText") }));
+  assert.equal(fixture.videoRequests[0].resolution, '480p');
   const sentFrame = fixture.videoRequests[0].images[0];
   assert.equal(sentFrame.role, 'first_frame'); assert(sentFrame.url.startsWith('data:image/png;base64,'));
   const videoRecord = fixture.runtime.database.query('SELECT id FROM model_jobs WHERE nodeId=? ORDER BY rowid DESC LIMIT 1').get(video.id) as { id: string };
@@ -227,8 +249,9 @@ try {
   await fill('.imageSettings select', 'qwen-image', 'change');
   await click('16:9', '.imageSettings'); await click('4张', '.imageSettings');
   assert((await evaluate(`(${visible('.imageSettings .dimensions')}).textContent`)).includes('1664 × 928'));
-  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('button:disabled').length`), 0);
-  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片背景"], [aria-label="分辨率"]').length`), 0);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:disabled').length`), 6);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片背景"]').length`), 0);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:not(:disabled)').length`), 1);
   assert((await evaluate(`(${visible('.imageSettings')}).textContent`)).includes('模型推荐'));
   assert.deepEqual(await evaluate(`Array.from((${visible('.imageSettings')}).querySelectorAll('[aria-label="生成数量"] button'), e=>e.textContent)`), ['1张', '2张', '4张']);
   await click('9:16', '.imageSettings');
@@ -246,19 +269,20 @@ try {
   assert.equal(await evaluate(`(${visible('.imageSettings [aria-label="图片背景"] button[aria-pressed="true"]')}).textContent`), '透明背景');
   await fill('.imageSettings select', 'dall-e-3', 'change');
   assert((await evaluate(`(${visible('.imageSettings')}).textContent`)).includes('每次生成 1 张'));
-  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片背景"], [aria-label="生成数量"], button:disabled').length`), 0);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片背景"], [aria-label="生成数量"]').length`), 0);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:not(:disabled)').length`), 1);
   await screenshot('single-image-parameters');
   await fill('.imageSettings select', 'image-model', 'change');
   assert((await evaluate(`(${visible('.imageSettings')}).textContent`)).includes('默认尺寸'));
   assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片比例"], [aria-label="生成数量"]').length`), 0);
   await fill('.imageSettings select', 'checkpoint', 'change');
-  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button').length`), 3);
-  assert((await evaluate(`(${visible('.imageSummary')}).textContent`)).includes('2K · 4张'));
+  assert.deepEqual(await evaluate(`Array.from((${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:not(:disabled)'),e=>e.textContent.trim())`), ['标准', '1.5K（旧档位）', '2K（旧档位）', '240p', '480p', '720p', '1080p']);
+  assert((await evaluate(`(${visible('.imageSummary')}).textContent`)).includes('4张'));
   await fill('.imageSettings select', 'qwen-image', 'change');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
   await reload();
   await until("document.querySelector('.imageSummary')?.textContent.includes('1664×928 · 4张')", 'Qwen parameter recovery');
-  passed.push('Parameters adapt to Qwen, GPT Image, DALL-E 3, unknown models and ComfyUI; unsupported controls are hidden and each model restores its settings');
+  passed.push('Parameters adapt to Qwen, GPT Image, DALL-E 3, unknown models and ComfyUI; unsupported resolutions are disabled and each model restores its settings');
   fixture.controls.imageDelay = 900;
   fixture.controls.imageReturnLimit = 1;
   fixture.controls.imageResponseShape = 'mirrored';
@@ -278,7 +302,7 @@ try {
   assert.equal(fixture.imageRequests.length, beforeQwen + 4);
   await openParameters();
   assert((await evaluate(`(${visible('.imageSummary')}).textContent`)).includes('1664×928 · 4张'));
-  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('button:disabled').length`), 0);
+  assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:disabled').length`), 6);
   await screenshot('qwen-image-candidates');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
   passed.push('Qwen submits its exact batch size and recommended dimensions; all four candidates survive reload without another submission');
@@ -355,6 +379,15 @@ try {
   await Bun.sleep(3300);
   assert(!(await evaluate("!!document.querySelector('.promptSuggestion')")), 'Late video result must not appear in image mode');
   await chooseMode('视频生成');
+  await evaluate(`(${visible('button[aria-label="视频目标分辨率"]')}).click()`);
+  await until(`!!(${visible('.resolutionSettings [role="group"]')})`, 'studio video resolution choices');
+  assert.deepEqual(await evaluate(`Array.from((${visible('.resolutionSettings [role="group"]')}).querySelectorAll('button'), e=>e.textContent.trim())`), ['240p', '480p', '720p', '1080p', '2K', '4K']);
+  await click('4K', '.resolutionSettings');
+  await until("document.querySelector('button[aria-label=\"视频目标分辨率\"]')?.textContent.includes('4K')", 'studio video resolution selection');
+  await reload();
+  await until("document.querySelector('.creationModeButton')?.textContent.includes('视频生成') && document.querySelector('button[aria-label=\"视频目标分辨率\"]')?.textContent.includes('4K')", 'studio video resolution recovery');
+  await evaluate(`(${visible('button[aria-label="视频目标分辨率"]')}).click()`);
+  await click('720p', '.resolutionSettings');
   fixture.controls.textDelay = 0;
   fixture.controls.badText = true;
   await click('✦ 优化描述');

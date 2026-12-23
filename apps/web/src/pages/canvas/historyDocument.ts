@@ -3,10 +3,10 @@ import type { StoredNode, StoredEdge } from './canvasModel';
 // Edits are undoable. Submitted jobs and their results belong to the task history.
 const taskFields = new Set(['status', 'message', 'progress', 'jobId', 'jobStatus', 'clientRequestId', 'promptId',
   'url', 'resultAssets', 'imageBatches', 'imagePendingInput', 'videoPendingInput', 'selectedImageAssetId', 'videoVersions',
-  'selectedVideoVersionId', 'pendingVideoVersion', 'productionManaged', 'productionUpdatedAt',
+  'selectedVideoVersionId', 'pendingVideoVersion', 'productionManaged', 'productionUpdatedAt', 'jobTiming', 'reworkTiming',
   'taskControlRunning', 'reviewReworkRunning', 'referenceLockPending', 'tailFrameUrl', 'tailFrameCreatedAt',
   'tailFrameSourceUrl', 'tailFrameError', 'tailFrameCandidateUrl', 'tailFrameCandidateName',
-  'tailFrameCandidateFromShotId', 'tailFrameCandidateFromShotNumber', 'tailFrameCandidateCreatedAt', 'tailFrameCandidateError']);
+  'tailFrameCandidateFromShotId', 'tailFrameCandidateFromShotNumber', 'tailFrameCandidateCreatedAt', 'tailFrameCandidateError', 'reworkStatus']);
 const generated = (node: StoredNode) => ['imageGeneration', 'videoGeneration', 'videoMerge'].includes(node.type);
 type Document = { nodes: StoredNode[]; edges: StoredEdge[] };
 

@@ -1,6 +1,7 @@
 import { agentNodeId, agentSourceReferences, type AgentState, type AgentTask } from '../../../shared/agentProject';
 import { durationAssessment } from '../../../shared/durationPlanning';
 import { agentLayoutVersion, planAgentLayout } from '../../../shared/agentLayout';
+import { targetDimensions } from '../../../shared/resolutionProfiles';
 
 export type AgentCanvas = { nodes: any[]; edges: any[]; viewport: { x: number; y: number; zoom: number }; meta?: Record<string, any>; [key: string]: any };
 export function selectedTask(state: AgentState, kind: AgentTask['kind'], targetId: string) {
@@ -74,7 +75,7 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
       node(videoId, 'videoGeneration', 790, 60 + index * 500, { ...taskData('video', shot.id), label: `${shot.title} · 视频`, prompt: shot.prompt,
         shotId: shot.id, shotNumber, script: shot.script, videoPrompt: shot.prompt, narration: shot.narration, subtitle: shot.subtitle,
         targetDuration: shot.duration, duration: video?.params.duration || shot.duration, storyBible: common, videoFit: shot.framing?.fitMode || state.settings.videoFit || 'cover', cropX: shot.framing?.cropX, cropY: shot.framing?.cropY,
-        selectedVideoVersionId: video?.id, videoVersions: state.tasks.filter(t => t.kind === 'video' && t.targetId === shot.id && t.url && t.status === 'succeeded').map(t => ({ id: t.id, url: t.url, createdAt: t.createdAt, prompt: t.prompt, model: t.modelId, params: t.params, metadata: t.metadata, firstFrameInfo: t.firstFrameInfo, source: 'single' })) }, groupId);
+        selectedVideoVersionId: video?.id, videoVersions: state.tasks.filter(t => t.kind === 'video' && t.targetId === shot.id && t.url && t.status === 'succeeded').map(t => ({ id: t.id, url: t.url, createdAt: t.createdAt, elapsedMs: t.elapsedMs, finishedAt: t.finishedAt, prompt: t.prompt, model: t.modelId, params: t.params, metadata: t.metadata, firstFrameInfo: t.firstFrameInfo, source: 'single' })) }, groupId);
       edge(scriptId, imageId, 'text', 'prompt', 'textInput');
       if(state.settings.useImages){
         for (const assetId of shot.assetIds) edge(agentNodeId('asset', assetId), imageId, 'image', 'reference', 'imageInput');
@@ -89,7 +90,7 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
   node(filmGroup, 'canvasGroup', 1450, 0, { label: '04 成片', agentSection: 'film' });
   node(agentNodeId('film', 'root'), 'videoMerge', 40, 76, { agentKind: 'film', label: '草稿成片', needsUpdate:stale.has('film:root'), status: film?.status === 'done' ? 'done' : 'idle',
     url: film?.outputUrl, message: film?.error, totalShots: state.artifacts.shots.length, shotOrder: state.artifacts.shots.map(shot => shot.id),
-    agentOutput: state.artifacts.output, timelineTargetDuration: state.settings.targetDuration || state.artifacts.shots.reduce((sum, shot) => sum + shot.duration, 0),
+    agentOutput: { ...state.artifacts.output, ...targetDimensions(state.settings.videoResolution, state.settings.ratio) }, timelineTargetDuration: state.settings.targetDuration || state.artifacts.shots.reduce((sum, shot) => sum + shot.duration, 0),
     timelineDurationMode: state.settings.durationMode || 'approximate', timelineDurationMin: state.settings.durationMin || 0, timelineDurationMax: state.settings.durationMax || 0,
     timelineDurationAssessment: durationAssessment(state.artifacts.shots.reduce((sum, shot) => sum + shot.duration, 0), state.settings) }, filmGroup);
   const managed = new Set(nodes.map(node => node.id));

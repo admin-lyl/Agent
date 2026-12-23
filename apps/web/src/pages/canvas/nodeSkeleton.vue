@@ -23,6 +23,7 @@
         :title="`${data.label}（双击重命名）`"
         @dblclick.stop="startEdit">{{ data.label }}</span>
       <span v-if="detail" class="titleDetail" dir="ltr">{{ detail }}</span>
+      <span v-if="statusTimingLabel" class="statusTiming" role="note">{{ statusTimingLabel }}</span>
       <div v-if="!data.agentManaged" class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
         <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本" @click.stop="actions?.duplicateNode(id)" />
         <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)" />
@@ -82,11 +83,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Handle, Position, useVueFlow, type Connection } from "@vue-flow/core";
 import { IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash } from "@tabler/icons-vue";
 import { specOf, type H3NodeData, type NodeType } from "./nodeSpecs";
 import { canvasNodeActionsKey } from "./canvasContext";
+import { generationDurationLabel, type GenerationTiming } from "../../../../../shared/generationTiming";
 
 const props = defineProps<{
   id: string;
@@ -94,7 +96,17 @@ const props = defineProps<{
   selected?: boolean;
   nodeType: NodeType;
   detail?: string;
+  statusTiming?: GenerationTiming;
+  statusTimingStatus?: 'running' | 'succeeded' | 'stopped';
 }>();
+const timingNow = ref(Date.now());
+let timingClock: ReturnType<typeof setInterval> | undefined;
+watch(() => props.statusTimingStatus === 'running' && !!props.statusTiming?.runStartedAt, active => {
+  if (timingClock) clearInterval(timingClock);
+  timingClock = active ? setInterval(() => { timingNow.value = Date.now(); }, 1000) : undefined;
+}, { immediate: true });
+onBeforeUnmount(() => { if (timingClock) clearInterval(timingClock); });
+const statusTimingLabel = computed(() => generationDurationLabel(props.statusTiming, props.statusTimingStatus || 'succeeded', timingNow.value));
 const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
 const spec = computed(() => specOf(props.nodeType)!);
@@ -208,6 +220,7 @@ function finishResize() {
 }
 
 .nodeSkeleton .titleBar {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -258,6 +271,25 @@ function finishResize() {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.nodeSkeleton .statusTiming {
+  position: absolute;
+  z-index: 5;
+  top: 30px;
+  left: 8px;
+  padding: 5px 7px;
+  border: 1px solid #ffffff30;
+  border-radius: 6px;
+  background: #15191de8;
+  color: #f2f5ec;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.nodeSkeleton .titleBar:hover .statusTiming,
+.nodeSkeleton .titleBar:focus-within .statusTiming { opacity: 1; }
 
 .nodeSkeleton .nodeActions {
   grid-area: 1 / 3;

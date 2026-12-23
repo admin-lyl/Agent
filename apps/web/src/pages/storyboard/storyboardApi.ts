@@ -69,6 +69,7 @@ export type StoryboardPlan = {
   textMode?: "model" | "rules";
   textModelId?: string;
   videoModelId?: string;
+  videoResolution?: string;
   executionSource?: Record<string, unknown>;
   analysisSource?: Record<string, unknown>;
   id?: string;

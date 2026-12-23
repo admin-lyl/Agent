@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
+import { h3ResolutionDimensions, h3WorkflowDimensions } from '../../../shared/resolutionProfiles';
 
 export type ComfyFile = { filename: string; subfolder?: string; type?: string };
-export type GenerateVideoInput = { prompt: string; ratio?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile; lastFrame?: ComfyFile };
+export type GenerateVideoInput = { prompt: string; ratio?: string; resolution?: string; duration?: number; fps?: number; seed?: number; firstFrame?: ComfyFile; lastFrame?: ComfyFile };
 export type VideoJobState = {
   promptId: string;
   status: "pending" | "running" | "done" | "failed" | "unknown" | "checking";
@@ -12,12 +13,10 @@ export type VideoJobState = {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function dimensionsOf(ratio = "16:9") {
-  const dimensions: Record<string, [number, number]> = {
-    "16:9": [832, 480], "9:16": [480, 832], "1:1": [640, 640],
-    "4:3": [768, 576], "3:4": [576, 768],
-  };
-  return dimensions[ratio] ?? dimensions["16:9"];
+function dimensionsOf(ratio = "16:9", resolution = "model-default") {
+  const dimensions = resolution === 'model-default' ? h3WorkflowDimensions(ratio) : h3ResolutionDimensions(resolution, ratio);
+  if (!dimensions) throw Object.assign(new Error(`本地 H3 不支持 ${resolution} 与 ${ratio} 的分辨率组合`), { status: 400 });
+  return [dimensions.width, dimensions.height] as const;
 }
 
 function findOutputFile(value: unknown): ComfyFile | null {
@@ -41,7 +40,7 @@ function findOutputFile(value: unknown): ComfyFile | null {
 }
 
 function workflow(input: GenerateVideoInput) {
-  const [width, height] = dimensionsOf(input.ratio);
+  const [width, height] = dimensionsOf(input.ratio, input.resolution);
   // MiniMax H3 的时序、音频同步和 17k+5 帧网格均按 24 fps 定义。
   const fps = 24;
   const duration = Math.min(15, Math.max(1, Number(input.duration ?? 5)));

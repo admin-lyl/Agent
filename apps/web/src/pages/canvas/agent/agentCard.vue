@@ -1,5 +1,5 @@
 <template>
-  <nodeSkeleton :id="id" :data="data" :selected="selected" :node-type="nodeType" :detail="detail">
+  <nodeSkeleton :id="id" :data="data" :selected="selected" :node-type="nodeType" :detail="detail" :status-timing="currentTask" :status-timing-status="currentTaskStatus">
     <div class="agentCard nodrag nopan nowheel" @pointerdown.stop @wheel.stop>
       <small v-if="data.shotNumber" class="shotIdentity">镜头 {{ String(data.shotNumber).padStart(2,'0') }} · {{ data.targetDuration }} 秒 · {{ kind === 'shot' ? '脚本' : kind === 'image' ? '来自本镜脚本与参考资产' : '来自本镜分镜图' }}</small>
       <template v-if="kind==='reference' || kind==='brief'">
@@ -17,10 +17,17 @@
         <button :disabled="running||busy||!!shot?.locked" title="移除镜头及对应的分镜图、视频节点，保留生成文件与历史" @click="remove('shot')"><IconTrash :size="14" />移除镜头</button>
       </template>
       <template v-else>
-        <videoMedia v-if="data.url && (kind==='video'||kind==='film')" :src="data.url" :metadata="data.mediaMetadata" :generation-duration="Number(selectedTask?.params.duration)" :request-ratio="String(selectedTask?.params.ratio || '')" :keep-duration="shot?.duration" :delivery="state?.artifacts.output" :first-frame-info="selectedTask?.firstFrameInfo" :fit-mode="shot?.framing?.fitMode || state?.settings.videoFit || 'cover'" :final="kind==='film'" />
-        <el-image v-else-if="data.url" :src="data.url" fit="contain" :preview-src-list="[data.url]" preview-teleported />
+        <generationTime v-if="data.url && kind==='video'" :timing="selectedTask" status="succeeded"><videoMedia :src="data.url" :metadata="data.mediaMetadata" :generation-duration="Number(selectedTask?.params.duration)" :request-ratio="String(selectedTask?.params.ratio || '')" :keep-duration="shot?.duration" :delivery="state?.artifacts.output" :first-frame-info="selectedTask?.firstFrameInfo" :fit-mode="shot?.framing?.fitMode || state?.settings.videoFit || 'cover'" /></generationTime>
+        <videoMedia v-else-if="data.url && kind==='film'" :src="data.url" :metadata="data.mediaMetadata" :delivery="state?.artifacts.output" final />
+        <generationTime v-else-if="data.url && (kind==='asset'||kind==='image')" :timing="selectedTask" status="succeeded"><el-image :src="data.url" fit="contain" :preview-src-list="[data.url]" preview-teleported /></generationTime>
         <div v-else class="waiting"><IconMovie v-if="kind==='video'||kind==='film'" :size="26" /><IconPhoto v-else :size="26" /><span>{{ detail }}</span></div>
         <small v-if="kind==='video' && shot">成片保留 {{ shot.duration }} 秒 · {{ selectedTask ? '当前版本生成 ' + selectedTask.params.duration + ' 秒' : '生成前按模型能力映射档位' }}</small>
+        <label v-if="kind==='asset'||kind==='image'||kind==='video'" class="cardResolution">{{ kind==='video' ? '视频分辨率' : '图片分辨率' }}
+          <select :value="cardResolution" :disabled="running||busy||!!asset?.locked||!!shot?.locked" :aria-label="kind==='video' ? 'Agent 节点视频分辨率' : 'Agent 节点图片分辨率'" @change="changeResolution(($event.target as HTMLSelectElement).value)">
+            <option value="">跟随创作设置（{{ inheritedResolutionLabel }}）</option>
+            <option v-for="item in resolutionOptions" :key="item.id" :value="item.id" :disabled="item.supported===false">{{ item.label }}{{ item.supported===false ? ' · 不支持' : '' }}</option>
+          </select>
+        </label>
         <details v-if="kind==='film' && state"><summary>合成前时长检查 · {{ durationClips.length }} 个镜头</summary><durationReview :clips="durationClips" :fps="state.artifacts.output.fps" :settings="state.settings" :disabled="running||busy" @adjust="adjustDurations" @regenerate="regenerateDurationShot" /></details>
         <videoFraming v-if="kind==='video' && shot" :model-value="shot.framing || { fitMode: state?.settings.videoFit || 'cover' }" :ratio="state?.settings.ratio || '16:9'" :image-url="currentFirstFrame" :disabled="running || busy || shot.locked" @update:model-value="updateShot({ framing: $event })" />
         <p v-if="data.message" class="taskError">{{ data.message }}</p>
@@ -39,16 +46,51 @@
 import { computed, inject, ref, watch } from 'vue';
 import { IconArrowUp,IconArrowDown,IconLock,IconLockOpen,IconRefresh,IconPhoto,IconMovie,IconTrash } from '@tabler/icons-vue';
 import nodeSkeleton from '../nodeSkeleton.vue';
+import generationTime from '../../../components/generationTime.vue';
 import videoMedia from '../../../components/videoMedia.vue';
 import videoFraming from '../../../components/videoFraming.vue';
 import durationReview from '../../../components/durationReview.vue';
 import type { H3NodeData, NodeType } from '../nodeSpecs';
 import { agentRunning, type AgentAsset, type AgentShot } from '../../../../../../shared/agentProject';
+import { imageCapability, supportedImageResolution } from '../../../../../../shared/imageGeneration';
+import { resolutionTargets, supportedVideoResolution, videoResolutionChoices } from '../../../../../../shared/resolutionProfiles';
 import { agentContextKey } from './agentContext';
 const props=defineProps<{id:string;data:H3NodeData;selected?:boolean;nodeType:NodeType}>();
-const ctx=inject(agentContextKey)!,{state,busy}=ctx,kind=computed(()=>props.data.agentKind),targetId=computed(()=>String(props.data.targetId||''));
+const ctx=inject(agentContextKey)!,{state,busy,models}=ctx,kind=computed(()=>props.data.agentKind),targetId=computed(()=>String(props.data.targetId||''));
 const shot=computed(()=>state.value?.artifacts.shots.find(s=>s.id===targetId.value)),asset=computed(()=>state.value?.artifacts.assets.find(s=>s.id===targetId.value));
+const cardResolution=computed(()=>{const value=kind.value==='asset'?asset.value?.imageResolution:kind.value==='image'?shot.value?.imageResolution:kind.value==='video'?shot.value?.videoResolution:undefined;return !value||value==='model-default'?'':value;});
+const inheritedResolution=computed(()=>kind.value==='video'?state.value?.settings.videoResolution||'model-default':state.value?.settings.imageResolution||'model-default');
+const inheritedResolutionLabel=computed(()=>inheritedResolution.value==='768p'?'768p · 模型原生':resolutionTargets.find(item=>item.id===inheritedResolution.value)?.label||'模型默认');
+const resolutionOptions=computed(()=>{
+  const modelId=kind.value==='video'?state.value?.settings.video:state.value?.settings.image;
+  const model=models.value.find(item=>item.id===modelId);
+  const hasModel=!!modelId;
+  if(kind.value==='video')return videoResolutionChoices(model,state.value?.settings.ratio||'16:9').filter(item=>item.id!=='model-default').map(item=>({id:item.id,label:item.label,supported:!hasModel||!model||item.supported}));
+  const capability=model?imageCapability(model):undefined;
+  return resolutionTargets.map(target=>{const choice=capability?.resolutions.find(item=>item.id===target.id);return {id:target.id,label:target.label,supported:!hasModel||!model||!!choice&&choice.supported!==false&&Object.keys(choice.sizes).length>0};});
+});
+function changeResolution(value:string){
+  if(kind.value==='asset')void updateAsset({imageResolution:value||undefined});
+  else if(kind.value==='image')void updateShot({imageResolution:value||undefined});
+  else if(kind.value==='video')void updateShot({videoResolution:value||undefined});
+}
+watch([cardResolution,resolutionOptions,kind],([value,choices])=>{
+  if(!value||!choices.some(item=>item.id===value&&item.supported===false))return;
+  if(kind.value==='video'){
+    const model=models.value.find(item=>item.id===state.value?.settings.video);
+    if(model)changeResolution(supportedVideoResolution(model,value,state.value?.settings.ratio||'16:9'));
+  }else{
+    const model=models.value.find(item=>item.id===state.value?.settings.image);
+    if(model){
+      const fallback=supportedImageResolution(model,value,state.value?.settings.imageRatio||'16:9');
+      changeResolution(resolutionTargets.some(item=>item.id===fallback)?fallback:'');
+    }
+    else changeResolution('');
+  }
+});
 const selectedTask = computed(() => state.value?.tasks.find(task => task.id === props.data.selectedTaskId));
+const currentTask = computed(() => state.value?.tasks.filter(task => task.kind === kind.value && task.targetId === targetId.value).at(-1));
+const currentTaskStatus = computed(() => currentTask.value?.status === 'succeeded' ? 'succeeded' : ['failed','cancelled','detached','submission_unknown'].includes(currentTask.value?.status || '') ? 'stopped' : 'running');
 const currentFirstFrame = computed(() => { const tasks = state.value?.tasks.filter(task => task.kind === 'image' && task.targetId === targetId.value && task.status === 'succeeded'); return tasks?.find(task => task.id === state.value?.selections['image:' + targetId.value])?.url || tasks?.at(-1)?.url; });
 const durationClips = computed(() => state.value?.artifacts.shots.map(item => {
   const tasks = state.value!.tasks.filter(task => task.kind === 'video' && task.targetId === item.id && task.status === 'succeeded' && task.url);

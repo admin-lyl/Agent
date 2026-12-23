@@ -1,5 +1,5 @@
 <template>
-  <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']">
+  <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']" :status-timing="currentTiming" :status-timing-status="currentTimingStatus">
     <div class="generationBody nodrag nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
       <textarea v-model="prompt" class="genPrompt" placeholder="描述画面主体、场景与风格…" aria-label="图片生成提示词" :disabled="running" />
       <small v-if="connectedPrompt">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</small>
@@ -14,7 +14,7 @@
       </div>
       <div v-if="visibleBatch?.assets.length" class="imageCandidates" :class="{ single: visibleBatch.assets.length === 1 }">
         <article v-for="asset in visibleBatch.assets" :key="asset.assetId" class="candidate" :class="{ adopted: data.selectedImageAssetId === asset.assetId }" draggable="true" @dragstart.stop="dragCandidate($event, asset)">
-          <el-image :src="asset.url" fit="contain" :preview-src-list="visibleBatch.assets.map(a => a.url)" :initial-index="visibleBatch.assets.indexOf(asset)" preview-teleported hide-on-click-modal />
+          <generationTime :timing="visibleBatch" :status="visibleBatch.status === 'succeeded' ? 'succeeded' : terminal.includes(visibleBatch.status) ? 'stopped' : 'running'"><el-image :src="asset.url" fit="contain" :preview-src-list="visibleBatch.assets.map(a => a.url)" :initial-index="visibleBatch.assets.indexOf(asset)" preview-teleported hide-on-click-modal /></generationTime>
           <div class="candidateActions">
             <button type="button" @click="selectOutput(asset)">{{ data.selectedImageAssetId === asset.assetId ? "当前输出" : "设为输出" }}</button>
             <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset)">采用</button>
@@ -37,10 +37,12 @@
 
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+import generationTime from '../../../components/generationTime.vue';
+import type { GenerationTiming } from '../../../../../../shared/generationTiming';
 import { useVueFlow } from '@vue-flow/core';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { IconWand } from '@tabler/icons-vue';
-import { imageCapability, imageParamsError, defaultImageParams, type ImageParams } from '../../../../../../shared/imageGeneration';
+import { imageCapability, imageParamsError, normalizeImageParams, type ImageParams } from '../../../../../../shared/imageGeneration';
 import { imageResultInfo } from '../../../../../../shared/imageResults';
 import { statusText, type H3NodeData } from '../nodeSpecs';
 import nodeSkeleton from '../nodeSkeleton.vue';
@@ -60,6 +62,17 @@ const imageModels = ref<ModelRecord[]>([]);
 const batches = ref<ImageBatch[]>(props.data.imageBatches || []);
 const selectedBatchId = ref(batches.value[0]?.jobId || '');
 const visibleBatch = computed(() => batches.value.find(b => b.jobId === selectedBatchId.value) || batches.value[0]);
+const currentTiming = computed<GenerationTiming | undefined>(() => {
+  if (currentAppliedTiming.value && props.data.jobId) return currentAppliedTiming.value;
+  if (props.data.status === 'running') return undefined;
+  return visibleBatch.value;
+});
+const currentAppliedTiming = ref<GenerationTiming>();
+const currentTimingStatus = computed<'running' | 'succeeded' | 'stopped'>(() => {
+  const status = currentAppliedTiming.value && props.data.jobId ? props.data.jobStatus : visibleBatch.value?.status;
+  return status === 'succeeded' ? 'succeeded' : terminal.includes(status || '') ? 'stopped' : 'running';
+});
+const terminal = ['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'];
 function selectOutput(asset: ImageBatch['assets'][number]) {
   props.data.selectedImageAssetId = asset.assetId; props.data.url = asset.url;
 }
@@ -73,7 +86,6 @@ function resultForBatch(batch: ImageBatch) {
 }
 const visibleResult = computed(() => visibleBatch.value ? resultForBatch(visibleBatch.value) : undefined);
 const showBatchResult = computed(() => !running.value && props.data.status === 'done' && !!visibleBatch.value);
-const terminal = ['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'];
 const resumable = computed(() => !!props.data.clientRequestId && !terminal.includes(props.data.jobStatus || ''));
 const canStopTracking = computed(() => !!props.data.jobId && !['succeeded', 'failed', 'cancelled', 'detached'].includes(props.data.jobStatus || ''));
 let disposed = false;
@@ -91,9 +103,10 @@ async function loadModels() {
   const [models, defaults] = await Promise.all([listModels('image', true), getModelDefaults()]);
   if (disposed) return;
   imageModels.value = models;
-  if (!model.value) { model.value = defaults.image; params.value = defaultImageParams(imageCapability(models.find(m => m.id === model.value))); }
+  if (!model.value && defaults.image) { model.value = defaults.image; params.value = normalizeImageParams(imageCapability(models.find(m => m.id === model.value)), params.value); }
 }
 function applyJob(job: MediaJob) {
+  currentAppliedTiming.value = { createdAt: job.createdAt, runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt };
   props.data.jobId = job.jobId; props.data.jobStatus = job.status; props.data.clientRequestId = job.clientRequestId;
   if (job.assets.length || job.status === 'succeeded') {
     const batch = job as ImageBatch;
@@ -192,6 +205,7 @@ async function generate() {
       input = { clientRequestId: resumable.value ? props.data.clientRequestId : crypto.randomUUID(), taskType: 'image', modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim() || ' ', useCanvasInputs: true, params: { ...props.data.params, ...params.value } };
     }
     props.data.imagePendingInput = input; props.data.clientRequestId = String(input.clientRequestId);
+    currentAppliedTiming.value = undefined;
     props.data.jobId = undefined; props.data.jobStatus = 'submitting'; props.data.status = 'running'; props.data.message = '正在提交图片任务…';
     if (!actions || !await actions.flushSave()) throw new Error('画布保存失败，尚未提交生成，请重试');
     const job = await submitImageJob(input);

@@ -55,7 +55,7 @@ export function syncProductionNodes(nodes: Array<{ id?: string; type?: string; d
     const previous = resolved.get(node.data.continuityFrom ?? shot.continuityFrom ?? "");
     const candidateValid = !!previous?.shot.tailFrameUrl && previous.shot.tailFrameSourceUrl === previous.outputUrl;
     Object.assign(node.data, { status: shot.status === "pending" ? "idle" : shot.status, promptId: shot.promptId,
-      url: outputUrl, videoVersions: versions, selectedVideoVersionId: selectedVersionId, productionUpdatedAt: state.updatedAt,
+      url: outputUrl, videoVersions: versions, selectedVideoVersionId: selectedVersionId, jobTiming: shot.jobTiming, productionUpdatedAt: state.updatedAt,
       mediaMetadata: versions.find(version => version.id === selectedVersionId)?.metadata ?? (outputUrl === shot.url ? shot.metadata : undefined),
       firstFrameInfo: versions.find(version => version.id === selectedVersionId)?.firstFrameInfo ?? (outputUrl === shot.url ? shot.firstFrameInfo : undefined), deliveryOutput: state.agentOutput,
       tailFrameUrl: tailFrameValid ? shot.tailFrameUrl : undefined,

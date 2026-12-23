@@ -11,6 +11,7 @@ export type StudioDraft = {
   attachments?: CreationAttachment[]; useAttachmentImages?: boolean;
   version: 1; draftId: string; prompt: string; generationType: 'video' | 'image' | 'agent'; textChoice: string; imageModelId: string;
   params: ImageParams; originalPrompt: string;
+  videoResolution?: string;
   paramsByModel?: Record<string, ImageParams>;
   optimizationOptions?: OptimizationOptions;
   suggestion: { prompt: string; modelId: string; modelName: string; context: string; optimization?: OptimizationMetadata } | null;
@@ -25,6 +26,7 @@ export type CreationDraft = {
   textMode: "model" | "rules";
   textModelId: string;
   saveDirectory: string;
+  videoResolution?: string;
 };
 export type UiState = {
   "h3-agent-draft-v1": AgentDraft | null;

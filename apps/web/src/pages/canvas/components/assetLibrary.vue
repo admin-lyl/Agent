@@ -733,13 +733,13 @@ defineExpose({ refresh, openSave, startPick, cancelPick });
 <style scoped>
 .assetLibrary {
   position: absolute;
-  top: 14px;
+  bottom: 58px;
   left: 14px;
   /* 低于 Element Plus 的浮层（2000+），对话框和提示框才能盖住面板。 */
   z-index: 1900;
   display: flex;
   width: min(330px, calc(100% - 28px));
-  max-height: calc(100% - 28px);
+  max-height: calc(100% - 128px);
   flex-direction: column;
   border: 1px solid var(--el-border-color);
   border-radius: var(--el-border-radius-base);

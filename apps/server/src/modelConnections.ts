@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createH3Client } from "./h3Client";
 import { modelRequest } from "./modelText";
 import { probeH3Public } from './h3Public';
-import { adapters, modelError, normalizeBaseUrl, providerSchema, restoreMaskedHeaders, type ModelStore, type ResolvedModel, type TaskType } from "./modelStore";
+import { adapters, customImageJsonAdapter, modelError, normalizeBaseUrl, providerSchema, restoreMaskedHeaders, type ModelStore, type ResolvedModel, type TaskType } from "./modelStore";
 
 export function draftConnection(store: ModelStore, body: Record<string, any>): ResolvedModel {
   const old = body.providerId ? store.provider(z.string().parse(body.providerId)) : undefined;
@@ -12,10 +12,11 @@ export function draftConnection(store: ModelStore, body: Record<string, any>): R
   if (!descriptor) throw modelError("ADAPTER_UNSUPPORTED", "接口尚未支持");
   const saved = old ? store.connection(old.id) : undefined;
   const modelKey = z.string().max(200).optional().parse(body.modelKey) || "";
+  const params = z.record(z.string(), z.unknown()).default({}).parse(body.params || {});
   return {
     provider: { ...config, id: old?.id || "draft", models: [], credentialConfigured: !!config.credential, credentialMasked: "" },
     model: { id: "draft", providerId: old?.id || "draft", displayName: modelKey || "检测", modelKey, enabled: true, routes: [] },
-    route: { id: "draft", taskType: descriptor.taskType as TaskType, adapterType, params: {}, enabled: true },
+    route: { id: "draft", taskType: descriptor.taskType as TaskType, adapterType, params, enabled: true },
     baseUrl: normalizeBaseUrl(config.baseUrl),
     credential: config.credentialAction === "replace" ? config.credential || "" : config.credentialAction === "clear" ? "" : saved?.credential || "",
     headers: restoreMaskedHeaders(config.headers, saved?.headers || {}),
@@ -80,6 +81,12 @@ export async function probeConnection(model: ResolvedModel, timeoutMs = 10_000):
     }
     return { ...common, endpoint: "passed", authentication: model.provider.authType === "none" ? "not-applicable" : "passed", model: "unknown",
       message: "分镜服务已连接；实际模型能力将在首次分析或规划时验证" };
+  }
+  if (model.route.adapterType === customImageJsonAdapter) {
+    const path = String(model.route.params.probePath ?? "health").replace(/^\/+/, "");
+    await modelRequest(model, path, undefined, { signal });
+    return { ...common, endpoint: "passed", authentication: model.provider.authType === "none" ? "not-applicable" : "passed", model: "unknown",
+      message: "自定义 JSON 图片服务已连接（检测 " + path + "）；保存和连接检测不会发起生成" };
   }
   const data = await modelRequest(model, "models", undefined, { signal });
   if (!Array.isArray(data.data)) throw modelError("SERVICE_MISMATCH", "服务未返回有效的模型目录，请检查接口类型和 API 地址（通常需包含 /v1）");

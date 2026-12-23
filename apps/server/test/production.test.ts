@@ -341,6 +341,25 @@ describe("project production", () => {
     expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ label: "成片输出", totalShots: 1 });
   });
 
+  test('uses the chosen resolution for the generated shot and final film', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'h3-production-resolution-'));
+    temporaryDirectories.push(directory);
+    const project = { id: 'resolution-project', name: '分辨率', directory };
+    const canvas = { id: 'resolution-canvas', file: join(directory, 'canvas.json') };
+    writeFileSync(canvas.file, JSON.stringify({
+      nodes: [
+        { id: 'video', type: 'videoGeneration', data: { shotId: 'shot-1', videoPrompt: '海边', params: { ratio: '16:9', duration: 5, resolution: '720p' } } },
+        { id: 'merge', type: 'videoMerge', data: { outputRatio: '16:9', outputResolution: '1080p' } },
+      ], edges: [], meta: { storyboard: { title: '海边', ratio: '16:9', shots: [] } },
+    }));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined,
+      resolveModel: (_id, _projectId, _duration, _requested, params) => ({ id: 'video-model', duration: 5, resolution: params?.resolution }) });
+    const state = manager.create(project, canvas);
+    expect(state.shots[0]?.input.resolution).toBe('720p');
+    expect(state.agentOutput).toEqual({ width: 1920, height: 1080, fps: 24 });
+    expect(state.shots[0]?.modelId).toBe('video-model');
+  });
+
   test("rejects a final-cut duration longer than the generated clip", () => {
     const directory = mkdtempSync(join(tmpdir(), "h3-invalid-duration-"));
     temporaryDirectories.push(directory);

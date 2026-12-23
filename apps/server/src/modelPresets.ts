@@ -1,4 +1,4 @@
-import type { TaskType } from "./modelStore";
+import { customImageJsonAdapter, type TaskType } from "./modelStore";
 
 type Capability = { taskType: TaskType; adapterType: string; modelHint: string; modelKey?: string };
 export type ConnectionPreset = {
@@ -14,6 +14,7 @@ export const connectionPresets: ConnectionPreset[] = [
   { id: "moonshot", name: "Kimi / Moonshot", providerType: "moonshot", baseUrl: "https://api.moonshot.cn/v1", location: "cloud", authType: "bearer", capabilities: [chat("填写账户可用的 Kimi 模型 ID")] },
   { id: "anthropic", name: "Claude / Anthropic", providerType: "anthropic", baseUrl: "https://api.anthropic.com/v1", location: "cloud", authType: "anthropic-api-key", capabilities: [{ taskType: "text", adapterType: "anthropic-messages", modelHint: "填写账户可用的 Claude 模型 ID" }] },
   { id: "openai-compatible", name: "OpenAI 兼容服务", providerType: "custom", baseUrl: "", location: "cloud", authType: "bearer", capabilities: [chat("填写服务提供的文本模型 ID"), { taskType: "image", adapterType: "openai-images", modelHint: "需兼容 /images/generations 接口" }] },
+  { id: "custom-image-json", name: "自定义同步 JSON 图片", providerType: "custom-image-json", baseUrl: "", location: "cloud", authType: "bearer", capabilities: [{ taskType: "image", adapterType: customImageJsonAdapter, modelHint: "填写页面服务中的模型名称；默认不发送 model 字段" }] },
   { id: "ollama", name: "Ollama", providerType: "ollama", baseUrl: "http://127.0.0.1:11434/v1", location: "local", authType: "none", capabilities: [chat("读取已下载的文本模型，例如 qwen3:8b")] },
   { id: "lm-studio", name: "LM Studio", providerType: "lm-studio", baseUrl: "http://127.0.0.1:1234/v1", location: "local", authType: "none", capabilities: [chat("先在 LM Studio 中加载模型并启动本地服务")] },
   { id: "comfyui-h3", name: "本地 H3 / ComfyUI", providerType: "comfyui", baseUrl: "http://127.0.0.1:8188", location: "local", authType: "none", capabilities: [{ taskType: "video", adapterType: "comfyui-h3-video", modelKey: "minimax-h3-local", modelHint: "MiniMax H3" }] },

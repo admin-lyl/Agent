@@ -7,6 +7,7 @@ import {fixturePng} from './fixtures/imageCreation';
 import {agentNodeId,defaultAgentSettings,type AgentState} from '../../../shared/agentProject';
 import {startServer} from '../src/runtime';
 import {selectAgentModel} from '../src/agentModels';
+import {targetDimensions} from '../../../shared/resolutionProfiles';
 let dir:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;
 beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'h3-agent-'));fixture=await attachmentFixture(dir);fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});});
 afterEach(async()=>{await fixture.close();if(dirname(dir)!==resolve(tmpdir()))throw Error('Unexpected test path');rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
@@ -375,6 +376,26 @@ test('explicit regeneration keeps versions; choosing an earlier candidate change
   const projected=(await api(endpoint(detail.id))).data;expect(projected.staleTargets).not.toContain('video:shot-1');
  const graph=(await api('/api/canvases/'+state.canvasId)).data;expect(graph.nodes.find((n:any)=>n.id===agentNodeId('image','shot-1')).data.url).toBe(first.url);
 },15000);
+
+test('managed media nodes keep individual resolution overrides and send the supported target',async()=>{
+ fixture.controls.rewrite={reply:'方案',goal:'plan',artifacts:plan()};
+ const {detail}=await create([],{image:'checkpoint'});let state=await wait(detail.id);
+ const response=await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:state.artifacts.shots.map(shot=>shot.id==='shot-1'?{...shot,imageResolution:'720p',videoResolution:'480p'}:shot)}},'PUT');
+ expect(response.status,response.message).toBe(200);state=response.data;
+ expect(state.artifacts.shots[0]).toMatchObject({imageResolution:'720p',videoResolution:'480p'});
+ const graph=(await api('/api/canvases/'+state.canvasId)).data;
+ expect(graph.nodes.find((node:any)=>node.id===agentNodeId('image','shot-1'))).toBeDefined();
+ expect(graph.nodes.find((node:any)=>node.id===agentNodeId('video','shot-1'))).toBeDefined();
+ await api(endpoint(detail.id,'/regenerate'),{revision:state.revision,requestId:crypto.randomUUID(),kind:'image',targetId:'shot-1'});state=await wait(detail.id);
+ expect(state.run?.status,state.run?.error).toBe('done');
+ expect(state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-1')?.params.resolution).toBe('720p');
+ const imageTask=state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-1')!;
+ const latent=Object.values(fixture.imageRequests.at(-1).prompt).find((node:any)=>node.class_type==='EmptyLatentImage') as any;
+ expect(latent.inputs).toMatchObject(targetDimensions('720p',String(imageTask.params.ratio))!);
+ const selected=selectAgentModel(fixture.store,'video',{projectId:detail.id,input:{clientRequestId:crypto.randomUUID(),projectId:detail.id,canvasId:state.canvasId,nodeId:'preflight',taskType:'video',prompt:'分辨率验证',params:{ratio:state.settings.ratio,duration:5,fps:24,resolution:state.artifacts.shots[0]!.videoResolution}}});
+ expect(selected.input?.params.resolution).toBe('480p');
+ expect((await api(endpoint(detail.id))).data.artifacts.shots[0]).toMatchObject({imageResolution:'720p',videoResolution:'480p'});
+},30000);
 
 test('capability preflight prevents upstream spending when no model can consume image references',async()=>{
  const model=fixture.store.models('image').find(m=>m.id==='gpt-image')!;fixture.store.addModel(model.providerId,{...model,enabled:false},model.id);

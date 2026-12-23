@@ -8,10 +8,10 @@ test('undoing edits and deletion retains completed media, chosen output and task
   const history = useCanvasHistory(() => projection.snapshot(doc), value => { doc = projection.restore(value, doc); });
   history.reset();
   doc.nodes[0].data.prompt = 'after'; history.commit();
-  Object.assign(doc.nodes[0].data, { status: 'done', jobId: 'job', url: 'selected.png', selectedImageAssetId: 'second', imageBatches: [{ jobId: 'job', assets: ['first', 'second'] }] });
+  Object.assign(doc.nodes[0].data, { status: 'done', jobId: 'job', jobTiming: { elapsedMs: 83000, finishedAt: 183000 }, url: 'selected.png', selectedImageAssetId: 'second', imageBatches: [{ jobId: 'job', assets: ['first', 'second'] }] });
   history.commit();
   await history.undo();
-  expect(doc.nodes[0].data).toMatchObject({ prompt: 'before', status: 'done', jobId: 'job', url: 'selected.png', selectedImageAssetId: 'second' });
+  expect(doc.nodes[0].data).toMatchObject({ prompt: 'before', status: 'done', jobId: 'job', jobTiming: { elapsedMs: 83000, finishedAt: 183000 }, url: 'selected.png', selectedImageAssetId: 'second' });
   expect(history.canUndo.value).toBe(false);
   await history.redo(); expect(doc.nodes[0].data.prompt).toBe('after');
   doc.nodes = []; history.commit(); await history.undo();

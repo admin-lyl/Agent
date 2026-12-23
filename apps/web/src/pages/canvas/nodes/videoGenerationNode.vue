@@ -4,12 +4,13 @@
     :data="data"
     :selected="selected"
     node-type="videoGeneration"
-    :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']">
+    :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']"
+    :status-timing="currentTiming" :status-timing-status="currentTimingStatus">
     <div class="generationBody">
       <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
       <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
       <div class="resultArea" :class="{ empty: !data.url }">
-        <videoMedia v-if="data.url" ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata" :generation-duration="Number(reviewVersion?.params.duration || duration)" :request-ratio="String(reviewVersion?.params.ratio || data.params?.ratio || '')" :keep-duration="data.targetDuration || duration" :delivery="data.deliveryOutput" :first-frame-info="reviewVersion ? reviewVersion.firstFrameInfo : data.firstFrameInfo" :fit-mode="data.videoFit" @metadata="rememberMetadata" />
+        <generationTime v-if="data.url" :timing="reviewVersion" status="succeeded"><videoMedia ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata" :generation-duration="Number(reviewVersion?.params.duration || duration)" :request-ratio="String(reviewVersion?.params.ratio || data.params?.ratio || '')" :keep-duration="data.targetDuration || duration" :delivery="data.deliveryOutput" :first-frame-info="reviewVersion ? reviewVersion.firstFrameInfo : data.firstFrameInfo" :fit-mode="data.videoFit" @metadata="rememberMetadata" /></generationTime>
         <template v-else>
           <IconMovie :size="20" aria-hidden="true" />
           <span>生成的视频会显示在这里</span>
@@ -18,13 +19,13 @@
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
       <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion" @open="nodeVideo?.pause()" />
       <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。</div>
-      <div class="summaryRow"><span>下次请求 {{ ratio }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
+      <div class="summaryRow"><span>下次请求 {{ ratio }} · {{ selectedResolution?.label || resolution }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
       <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒 · 请求 {{ duration }} 秒；合成前按实长检查</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
       <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
         <label :for="`version-${id}`">版本</label>
         <el-select :id="`version-${id}`" :model-value="data.selectedVideoVersionId || reviewVersion?.id" :disabled="data.taskControlRunning || data.productionManaged || running" size="small" aria-label="选择最终镜头版本" @change="selectVersion">
-          <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="`V${index + 1} · ${new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(version.createdAt)}${version.id === data.selectedVideoVersionId ? ' · 最终' : ''}`" />
+          <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="`V${index + 1}${version.id === data.selectedVideoVersionId ? ' · 最终' : ''}`" />
         </el-select>
         <el-button v-if="data.shotId" size="small" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button>
       </section>
@@ -83,10 +84,11 @@
       <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
           <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
           <el-select v-model="ratio" size="small" class="paramSelect" aria-label="请求画面比例"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
-          <el-select v-if="isSiliconFlow" v-model="resolution" size="small" class="paramSelect" aria-label="视频分辨率"><el-option label="480p" value="480p" /><el-option label="768p" value="768p" /></el-select>
+          <el-select v-model="resolution" size="small" class="paramSelect resolutionSelect" aria-label="视频分辨率" :title="selectedResolution?.detail || '接入模型后确认可用档位'"><el-option v-for="item in resolutionChoices" :key="item.id" :value="item.id" :disabled="!!model && !item.supported" :title="item.detail" :label="!model || item.supported ? item.label : `${item.label} · ${adapter === 'comfyui-h3-video' && item.detail.includes('像素预算') ? '超出预算' : '不支持'}`" /></el-select>
           <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isH3Public ? 3 : isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow || isH3Public ? 15 : 120" :step="isSiliconFlow || isH3Public ? 1 : 0.1" />
           <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
         </div>
+        <div v-if="adapter === 'comfyui-h3-video'" class="promptSourceHint">{{ selectedResolution?.detail }}。1080p 及以上超出当前工作流推荐像素预算。</div>
         <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
         <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
         <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
@@ -106,6 +108,8 @@ import { IconMovie } from "@tabler/icons-vue";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import type { VideoVersion } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import generationTime from "../../../components/generationTime.vue";
+import type { GenerationTiming } from "../../../../../../shared/generationTiming";
 import videoFramePreview from "../../../components/videoFramePreview.vue";
 import videoMedia from '../../../components/videoMedia.vue';
 import videoFraming from '../../../components/videoFraming.vue';
@@ -118,9 +122,33 @@ import { canvasInputs, generationInputs, referenceError } from "../../../../../.
 import inputReferences from "../components/inputReferences.vue";
 import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
 import { openModelSetup } from "../../../lib/modelSetup";
+import { defaultVideoResolution, supportedVideoResolution, videoResolutionChoices, videoResolutionError } from '../../../../../../shared/resolutionProfiles';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const stopping = ref(false);
+const observedTiming = ref<GenerationTiming>();
+const observedTimingStatus = ref<'running' | 'succeeded' | 'stopped'>('running');
+const failedReworkTiming = computed(() => {
+  if (props.data.status !== 'done' || !['failed', 'cancelled', 'detached', 'submission_unknown'].includes(props.data.reworkStatus || '')) return undefined;
+  const attempt = props.data.reworkTiming;
+  const job = props.data.jobTiming;
+  const latestJobAt = job?.runStartedAt ?? job?.finishedAt ?? 0;
+  return attempt?.finishedAt && attempt.finishedAt > latestJobAt ? attempt : undefined;
+});
+const currentTiming = computed(() => {
+  if (props.data.reviewReworkRunning) return props.data.reworkTiming;
+  if (failedReworkTiming.value) return failedReworkTiming.value;
+  if (props.data.jobTiming) return props.data.jobTiming;
+  if (props.data.productionManaged) return undefined;
+  if (props.data.jobId) return observedTiming.value;
+  return props.data.status === 'running' ? undefined : reviewVersion.value;
+});
+const currentTimingStatus = computed(() => props.data.reviewReworkRunning ? 'running'
+  : failedReworkTiming.value ? 'stopped'
+  : props.data.jobStatus ? props.data.jobStatus === 'succeeded' ? 'succeeded'
+    : ['failed', 'cancelled', 'detached', 'submission_unknown'].includes(props.data.jobStatus) ? 'stopped' : 'running'
+  : props.data.jobTiming ? props.data.status === 'done' ? 'succeeded' : props.data.status === 'failed' ? 'stopped' : 'running'
+  : observedTimingStatus.value);
 const canStopTracking = computed(() => !!props.data.jobId && !props.data.productionManaged && props.data.status !== "done" && !["succeeded", "failed", "cancelled", "detached"].includes(props.data.jobStatus || ""));
 const flow = useVueFlow();
 const production = inject(productionContextKey, undefined);
@@ -263,17 +291,25 @@ const model = computed({
   set: (value: string) => { props.data.modelId = value; props.data.model = value; },
 });
 const isSiliconFlow = computed(() => videoModels.value.find(item => item.id === model.value)?.routes.some(route => route.taskType === "video" && route.adapterType === "siliconflow-video") ?? false);
+const resolutionChoices = computed(() => videoResolutionChoices(selectedModel.value, ratio.value));
+const selectedResolution = computed(() => resolutionChoices.value.find(item => item.id === resolution.value));
 const isH3Public = computed(() => adapter.value === 'h3-public-video');
 const videoRatios = computed(() => isH3Public.value ? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] : ['16:9', '9:16', '1:1']);
 const followsFirstFrame = computed(() => isSiliconFlow.value && !!firstFrame.value);
 const resolution = computed({
-  get: () => String(props.data.params?.resolution || "768p"),
+  get: () => String(props.data.params?.resolution || defaultVideoResolution(selectedModel.value)),
   set: (value: string) => setParam("resolution", value),
 });
 const ratio = computed({
   get: () => videoRatios.value.includes(String(props.data.params?.ratio)) ? String(props.data.params?.ratio) : "16:9",
   set: (value: string) => setParam("ratio", value),
 });
+watch([model, ratio, videoModels], () => {
+  if (!model.value || !selectedModel.value || resolutionChoices.value.some(item => item.id === resolution.value && item.supported)) return;
+  const fallback = supportedVideoResolution(selectedModel.value, resolution.value, ratio.value);
+  setParam('resolution', fallback);
+  ElMessage.info(`当前模型不支持原目标分辨率，已切换为${resolutionChoices.value.find(item => item.id === fallback)?.label || fallback}`);
+}, { deep: true });
 const duration = computed({
   get: () => Number(props.data.params?.duration || props.data.targetDuration || 5),
   set: (value: number) => { setParam("duration", value); props.data.modelDuration = value; },
@@ -315,6 +351,10 @@ function setParam(key: string, value: string | number) {
 }
 
 type Job = {
+  createdAt?: number;
+  runStartedAt?: number;
+  elapsedMs?: number;
+  finishedAt?: number;
   prompt?: string;
   modelId?: string;
   effectiveParams?: Record<string, unknown>;
@@ -361,7 +401,7 @@ function input() {
     ratio: ratio.value,
     duration: duration.value,
     fps: fps.value,
-    params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value, ...(isSiliconFlow.value ? { resolution: resolution.value } : {}) },
+    params: { ...props.data.params, ratio: ratio.value, duration: duration.value, fps: fps.value, resolution: resolution.value },
     useCanvasInputs: true,
     firstFrame: firstFrame.value,
     ...(firstFrame.value ? { firstFrameFraming: framing.value } : {}),
@@ -395,6 +435,9 @@ async function readJob(response: Response): Promise<Job> {
 
 function applyJob(job: Job) {
   if (job.taskControlled || props.data.jobId && props.data.jobId !== job.jobId) return true;
+  observedTiming.value = { createdAt: job.createdAt, runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt };
+  props.data.jobTiming = observedTiming.value;
+  observedTimingStatus.value = job.status === 'succeeded' ? 'succeeded' : ['failed', 'cancelled', 'detached', 'submission_unknown'].includes(job.status) ? 'stopped' : 'running';
   props.data.jobId = job.jobId;
   props.data.jobStatus = job.status;
   if (job.status === "succeeded") {
@@ -404,7 +447,7 @@ function applyJob(job: Job) {
     props.data.status = "done";
     const snapshot = props.data.pendingVideoVersion;
     const version: VideoVersion = {
-      id: job.jobId, url, createdAt: Date.now(), promptId: job.remoteJobId, metadata: job.assets?.find(item => item.url === url)?.metadata, firstFrameInfo: job.firstFrameInfo,
+      id: job.jobId, url, createdAt: Date.now(), runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt, promptId: job.remoteJobId, metadata: job.assets?.find(item => item.url === url)?.metadata, firstFrameInfo: job.firstFrameInfo,
       prompt: snapshot?.prompt ?? prompt.value, effectivePrompt: job.prompt ?? snapshot?.effectivePrompt ?? effectivePromptPreview.value,
       model: job.modelId ?? snapshot?.model ?? model.value, params: Object.fromEntries(Object.entries(job.effectiveParams ?? snapshot?.params ?? { ratio: ratio.value, duration: duration.value, fps: fps.value }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')),
       referenceImageUrl: job.inputReferences?.firstFrame?.url ?? snapshot?.referenceImageUrl, lastFrameImageUrl: job.inputReferences?.lastFrame?.url ?? snapshot?.lastFrameImageUrl, source: "single",
@@ -504,11 +547,15 @@ async function generate() {
   }
   if (!model.value) { openModelSetup("video"); return; }
   if (!videoModels.value.some(item => item.id === model.value)) { ElMessage.warning("所选视频模型不可用，请重新选择或配置模型"); return; }
+  const resolutionError = videoResolutionError(selectedModel.value, resolution.value, ratio.value);
+  if (resolutionError) { ElMessage.warning(resolutionError); return; }
   running.value = true;
   props.data.status = "running";
   props.data.model = model.value;
   props.data.promptId = undefined;
   props.data.jobId = undefined;
+  props.data.jobTiming = undefined;
+  observedTiming.value = undefined;
   props.data.jobStatus = "submitting";
   props.data.clientRequestId = crypto.randomUUID();
   try {

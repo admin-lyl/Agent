@@ -11,8 +11,12 @@ export function syncVideoReworks(nodes: Array<{ id: string; type?: string; data:
   for (const node of nodes) {
     if (node.type !== 'videoGeneration') continue;
     const items = requests.filter(item => item.nodeId === node.id);
-    const running = items.some(item => !['succeeded', 'failed', 'cancelled', 'detached'].includes(item.status));
+    const running = items.some(item => !['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'].includes(item.status));
     if (running || node.data.reviewReworkRunning !== undefined) node.data.reviewReworkRunning = running;
+    const active = items.find(item => !['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'].includes(item.status));
+    const latest = active || items[0];
+    node.data.reworkStatus = latest?.status;
+    node.data.reworkTiming = latest ? { runStartedAt: latest.runStartedAt, elapsedMs: latest.elapsedMs, finishedAt: latest.finishedAt } : undefined;
     for (const item of [...items].reverse()) {
       if (!item.version) continue;
       const versions = [...(node.data.videoVersions || [])];

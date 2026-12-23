@@ -98,6 +98,20 @@ describe("unified media jobs", () => {
     expect(lastWorkflow!['19'].inputs.image).not.toBe(lastWorkflow!['20'].inputs.image);
     expect(job.inputReferences.firstFrame.url).not.toBe(job.inputReferences.lastFrame.url);
   });
+  test('local H3 forwards the selected resolution through the media job', async () => {
+    store.addModel('test-image-provider', { displayName: 'H3', modelKey: 'minimax-h3-local', enabled: true,
+      routes: [{ taskType: 'video', adapterType: 'comfyui-h3-video', params: {}, enabled: true }] }, 'local-resolution');
+    const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }),
+      readReference: async () => ({ name: 'image.png', content: firstFramePng }), writeAsset: async () => 'unused' });
+    const input = { clientRequestId: 'local-resolution-720p', taskType: 'video', modelId: 'local-resolution',
+      projectId: 'project', canvasId: 'canvas', nodeId: 'video', prompt: 'test', params: { ratio: '16:9', resolution: '720p', duration: 5 } };
+    const job = await media.submit(input);
+    expect(job.status).toBe('queued');
+    expect(job.effectiveParams.resolution).toBe('720p');
+    expect(lastWorkflow!['9'].inputs).toMatchObject({ width: 1280, height: 736 });
+    await expect(media.submit({ ...input, clientRequestId: 'local-resolution-1080p', params: { ...input.params, resolution: '1080p' } })).rejects.toThrow('不支持');
+    expect(submitted).toBe(1);
+  });
   test('keeps a frozen mask with its original image and rejects stale mask inputs before generation', async () => {
     store.addModel('test-image-provider', { displayName: 'GPT', modelKey: 'gpt-image-1', enabled: true, routes: [{ taskType: 'image', adapterType: 'openai-images', params: {}, enabled: true }] }, 'gpt-mask');
     const document: any = { nodes: [{ id: 'image', type: 'image', data: { url: '/original.png' } }, { id: 'edit', type: 'imageGeneration', data: { referenceMode: 'live', imageEdit: { sourceUrl: '/original.png', maskUrl: '/mask.png', mode: 'inpaint' } } }], edges: [{ source: 'image', target: 'edit', targetHandle: 'reference', sourceHandle: 'image' }] };

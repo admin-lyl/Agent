@@ -157,6 +157,14 @@ describe("local H3 integration", () => {
     expect(await output.text()).toBe("test");
   });
 
+  test('uses a selected local H3 resolution in the submitted ComfyUI graph', async () => {
+    const { client, submitted } = mockComfy();
+    await client.submitVideo({ prompt: 'resolution check', ratio: '16:9', resolution: '720p' });
+    expect(submitted[0]!.prompt['9'].inputs).toMatchObject({ width: 1280, height: 736 });
+    await expect(client.submitVideo({ prompt: 'too large', ratio: '16:9', resolution: '1080p' })).rejects.toThrow('不支持');
+    expect(submitted).toHaveLength(1);
+  });
+
   test("uploads a stable reference image and passes it to MiniMax H3 as the first frame", async () => {
     const { client, submitted } = mockComfy();
     const firstFrame = await client.uploadImage(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), "人物参考.png");

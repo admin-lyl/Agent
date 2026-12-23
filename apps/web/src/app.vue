@@ -18,6 +18,7 @@
       :text-model-id="draftTextModelId"
       :attachments="draftAttachments"
       :use-attachment-images="draftUseAttachmentImages"
+      :video-resolution="draftVideoResolution"
       :submitting="storyboardSubmitting"
       @cancel="goHome"
       @confirm="createFromStoryboard" />
@@ -88,6 +89,7 @@ const draftTextModelId = ref("");
 const draftSaveDirectory = ref("");
 const draftAttachments = ref<CreationAttachment[]>([]);
 const draftUseAttachmentImages = ref(true);
+const draftVideoResolution = ref('720p');
 const homeRef = ref<InstanceType<typeof homePage>>();
 const storyboardSubmitting = ref(false);
 const settingsVisible = ref(false);
@@ -180,7 +182,7 @@ function syncUrl(projectId?: string, canvasId?: string) {
   window.history.replaceState(null, "", url);
 }
 
-async function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string; saveDirectory?: string; attachments: CreationAttachment[]; useAttachmentImages: boolean }) {
+async function createFromPrompt(payload: { name: string; prompt: string; textMode?: "model" | "rules"; textModelId?: string; saveDirectory?: string; attachments: CreationAttachment[]; useAttachmentImages: boolean; videoResolution?: string }) {
   if (draftSaving.value) return;
   draftSaving.value = true;
   draftPrompt.value = payload.prompt;
@@ -189,8 +191,9 @@ async function createFromPrompt(payload: { name: string; prompt: string; textMod
   draftTextModelId.value = payload.textModelId || "";
   draftAttachments.value = [...payload.attachments];
   draftUseAttachmentImages.value = payload.useAttachmentImages;
+  draftVideoResolution.value = payload.videoResolution || '720p';
   try {
-    await uiStorage.set("h3-creation-draft-v1", { version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value, saveDirectory: draftSaveDirectory.value, attachments: draftAttachments.value, useAttachmentImages: draftUseAttachmentImages.value });
+    await uiStorage.set("h3-creation-draft-v1", { version: 1, draftId: crypto.randomUUID(), prompt: draftPrompt.value, textMode: draftTextMode.value, textModelId: draftTextModelId.value, saveDirectory: draftSaveDirectory.value, attachments: draftAttachments.value, useAttachmentImages: draftUseAttachmentImages.value, videoResolution: draftVideoResolution.value });
     page.value = "storyboard";
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : "草稿保存失败"); }
   finally { draftSaving.value = false; }
@@ -231,7 +234,7 @@ async function createFromStoryboard(plan: StoryboardPlan, options?: { autoGenera
   try {
     await uiStorage.flush();
     const attachmentIds = draftAttachments.value.map(file => file.id);
-    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: plan, autoGenerate: options?.autoGenerate, directory: draftSaveDirectory.value || undefined, attachmentIds });
+    const detail = await createProject(plan.title || draftPrompt.value.slice(0, 40), { originalPrompt: draftPrompt.value, storyboard: { ...plan, videoResolution: plan.videoResolution || draftVideoResolution.value }, autoGenerate: options?.autoGenerate, directory: draftSaveDirectory.value || undefined, attachmentIds });
     try { await uiStorage.set("h3-creation-draft-v1", null); }
     catch { ElMessage.warning("项目已创建，但草稿清理失败；退出时会再次保存，请勿重复创建项目"); }
     try { await homeRef.value?.completeVideoCreation(draftPrompt.value, attachmentIds); }
@@ -386,6 +389,7 @@ async function restoreSession() {
       const draft = await uiStorage.get("h3-creation-draft-v1");
       if (draft?.version === 1 && typeof draft.prompt === "string" && draft.prompt.trim()) {
         draftAttachments.value = draft.attachments || []; draftUseAttachmentImages.value = draft.useAttachmentImages !== false;
+        draftVideoResolution.value = draft.videoResolution || '720p';
         draftPrompt.value = draft.prompt; draftTextMode.value = draft.textMode === "model" ? "model" : "rules"; draftTextModelId.value = String(draft.textModelId || ""); draftSaveDirectory.value = typeof draft.saveDirectory === "string" ? draft.saveDirectory : ""; page.value = "storyboard";
       }
     } catch { /* Ignore obsolete or damaged local drafts. */ }

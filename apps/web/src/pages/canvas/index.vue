@@ -256,7 +256,7 @@ import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
 import { migrateLegacyFrameReference } from "./frameReferences";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
-import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
+import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, listModels, type ModelRecord, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
 import { syncControlledVideos } from '../../../../../shared/generationTaskControls';
 import { reusableInputKind } from '../../../../../shared/canvasInputs';
 import { syncVideoReworks } from "./videoReworkSync";
@@ -476,6 +476,8 @@ const saveQueue = createSaveQueue({
 });
 
 const agentState = ref<AgentState>();
+const agentModels = ref<ModelRecord[]>([]);
+async function loadAgentModels() { try { agentModels.value = await listModels(); } catch { /* Keep saved targets while models are unavailable. */ } }
 const agentBusy = ref(false);
 const agentError = ref('');
 const assistantConversationId = ref('default');
@@ -561,7 +563,7 @@ async function projectFilesChanged(change:{action:string;path:string;oldPath?:st
   }catch(error){ElMessage.error('助手引用来源更新失败：'+(error as Error).message);}
 }
 provide(agentContextKey, {
-  state: agentState, busy: agentBusy, command:agentCommand,
+  state: agentState, models: agentModels, busy: agentBusy, command:agentCommand,
   async switchConversation(conversationId){
     assistantConversationId.value=conversationId;
     await updateAssistantUi(props.projectId,{conversationId});
@@ -607,7 +609,7 @@ provide(canvasNodeActionsKey, {
       const offset = nodes.value.filter(n => n.type === 'image' && n.data.sourceImageJobId && n.position.x === source.position.x + 490).length;
       image = createNode('image', { x: source.position.x + 490, y: source.position.y + offset * 280 });
       image.data = { ...image.data, label: `已采用图片 ${offset + 1}`, mediaName: `生成图片 ${offset + 1}`, status: 'done', url: asset.url,
-        sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourcePrompt: batch.prompt, modelId: batch.modelId,
+        sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourceImageTiming: { elapsedMs: batch.elapsedMs, finishedAt: batch.finishedAt }, sourcePrompt: batch.prompt, modelId: batch.modelId,
         params: Object.fromEntries(Object.entries({ ...batch.params, ...batch.effectiveParams }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')) };
       nodes.value.push(image);
     }
@@ -1007,11 +1009,13 @@ onMounted(async () => {
 let productionTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => { productionTimer = setInterval(() => void refreshProduction(), 3_000); window.addEventListener('video-rework-changed', refreshProduction); });
 onMounted(() => { void refreshProjectCanvases(); });
+onMounted(() => { void loadAgentModels(); window.addEventListener('model-settings-changed', loadAgentModels); });
 
 onBeforeUnmount(() => {
   if (agentLayoutTimer) clearTimeout(agentLayoutTimer);
   agentResizeObserver?.disconnect();
   agentDisposed = true;
+  window.removeEventListener('model-settings-changed', loadAgentModels);
   window.removeEventListener('video-rework-changed', refreshProduction);
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("keyup", onKeyup);
@@ -1633,7 +1637,7 @@ async function onDrop(event: DragEvent) {
       const asset = batch?.assets.find(asset => asset.assetId === value.assetId);
       if (!asset || !batch) return;
       const image = createNode('image', point);
-      image.data = { ...image.data, url: asset.url, mediaName: '生成图片', sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, status: 'done' };
+      image.data = { ...image.data, url: asset.url, mediaName: '生成图片', sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourceImageTiming: { elapsedMs: batch.elapsedMs, finishedAt: batch.finishedAt }, status: 'done' };
       deselectAll(); image.selected = true; flow.addNodes(image);
     } catch { ElMessage.warning('图片结果已变化，请重新拖出'); }
     return;
@@ -1754,7 +1758,7 @@ async function applyAssetToNode(id: string, entry: AssetEntry) {
   if (!assetNodeType(entry)) return void ElMessage.warning("该节点只接受图片或视频素材");
   try {
     const url = await materializeAsset(entry, id);
-    flow.updateNodeData(id, { url, mediaName: entry.name, status: "done" });
+    flow.updateNodeData(id, { url, mediaName: entry.name, status: "done", sourceImageTiming: undefined, sourceImageJobId: undefined, sourceImageAssetId: undefined });
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "素材复制失败");
   }

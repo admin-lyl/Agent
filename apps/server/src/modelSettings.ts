@@ -23,7 +23,7 @@ export function installModelSettings(app: Express, store: ModelStore, tracked: <
       const data=await modelRequest(model,"object_info");const values=data.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0]||[];
       return send(res,values.map((id:string)=>({modelKey:id,displayName:id})));
     }
-    if(model.route.adapterType==="local-qwen-storyboard")return send(res,[],"此服务支持手动添加模型");
+    if(model.route.adapterType==="local-qwen-storyboard" || model.route.adapterType==="custom-image-json")return send(res,[],"此服务支持手动添加模型");
     const data=await modelRequest(model,"models");send(res,(data.data||[]).map((item:any)=>({modelKey:item.id,displayName:item.id})));
   }catch(error){next(error);}}));
   app.post("/api/settings/providers/probe",tracked(async(req,res,next)=>{try{

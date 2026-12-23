@@ -151,6 +151,7 @@
                   </div>
                 </el-popover>
                 <imageSettings v-if="generationType === 'image'" v-model:model-id="imageModelId" v-model:params="imageParams" :models="imageModels" :saved-params="paramsByModel" :disabled="creating || !!imageCreation || !!agentCreation" />
+                <videoResolutionSettings v-if="generationType === 'video'" v-model="videoResolution" :disabled="creating || !!imageCreation || !!agentCreation" />
                 <el-dropdown
                   trigger="click"
                   placement="top-start"
@@ -273,6 +274,7 @@ import projectMediaCard from "./projectMediaCard.vue";
 import { listAssets } from "../../lib/assetApi";
 import { uiStorage, type StudioDraft } from "../../lib/uiStorage";
 import imageSettings from "./imageSettings.vue";
+import videoResolutionSettings from './videoResolutionSettings.vue';
 import canvasCreationCard from './canvasCreationCard.vue';
 import creationAttachments from './creationAttachments.vue';
 import { textModelSupportsImages, type CreationAttachment } from '../../../../../shared/creationAttachments';
@@ -300,7 +302,7 @@ import {
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
 const emit = defineEmits<{
-  create: [payload: { attachments: CreationAttachment[]; useAttachmentImages: boolean; name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string }];
+  create: [payload: { attachments: CreationAttachment[]; useAttachmentImages: boolean; name: string; prompt: string; textMode: "model" | "rules"; textModelId: string; saveDirectory: string; videoResolution: string }];
   open: [project: Pick<Project, "id" | "name">];
   "open-production": [project: Pick<Project, "id" | "name">, canvasId: string];
   "open-created-canvas": [project: Pick<Project, "id" | "name">, canvasId: string, opened: (success: boolean) => void];
@@ -448,7 +450,8 @@ function selectGenerationType(mode: 'video' | 'image' | 'agent') {
 const imageModels = ref<ModelRecord[]>([]);
 const imageModelId = ref('');
 const paramsByModel = ref<Record<string, ImageParams>>({});
-const imageParams = ref<ImageParams>({ ratio: '1:1', resolution: 'standard', count: 1, background: 'auto' });
+const imageParams = ref<ImageParams>({ ratio: '1:1', resolution: '720p', count: 1, background: 'auto' });
+const videoResolution = ref('720p');
 const originalPrompt = ref('');
 const suggestion = ref<StudioDraft['suggestion']>(null);
 const imageCreation = ref<ImageCreationInput | null>(null);
@@ -467,9 +470,9 @@ const suggestionStale = computed(() => !!suggestion.value && suggestion.value.co
 function persistStudio() {
   return uiStorage.set('h3-studio-draft-v1', { version: 1, draftId: studioDraftId, prompt: prompt.value, generationType: generationType.value, textChoice: textChoice.value,
     attachments: attachments.value, useAttachmentImages: useAttachmentImages.value, agentSettings: agentSettings.value, agentCreation: agentCreation.value,
-    imageModelId: imageModelId.value, params: imageParams.value, paramsByModel: paramsByModel.value, originalPrompt: originalPrompt.value, suggestion: suggestion.value, creation: imageCreation.value, optimizationOptions: optimizationOptions.value });
+    imageModelId: imageModelId.value, params: imageParams.value, paramsByModel: paramsByModel.value, videoResolution: videoResolution.value, originalPrompt: originalPrompt.value, suggestion: suggestion.value, creation: imageCreation.value, optimizationOptions: optimizationOptions.value });
 }
-watch([prompt, attachments, useAttachmentImages, generationType, textChoice, imageModelId, imageParams, originalPrompt, suggestion, imageCreation, optimizationOptions, agentSettings, agentCreation], () => {
+watch([prompt, attachments, useAttachmentImages, generationType, textChoice, imageModelId, imageParams, videoResolution, originalPrompt, suggestion, imageCreation, optimizationOptions, agentSettings, agentCreation], () => {
   if (imageModelId.value) paramsByModel.value[imageModelId.value] = { ...imageParams.value };
   if (studioReady) void persistStudio().catch(error => { errorMessage.value = error.message; });
 }, { deep: true });
@@ -560,6 +563,7 @@ onMounted(async () => {
     if (draft?.version === 1 && draft.params) {
       prompt.value = draft.prompt; generationType.value = draft.generationType; textChoice.value = draft.textChoice; scriptChoiceWasPicked = !!draft.textChoice;
       imageModelId.value = draft.imageModelId; imageParams.value = draft.params; originalPrompt.value = draft.originalPrompt; suggestion.value = draft.suggestion; imageCreation.value = draft.creation;
+      videoResolution.value = draft.videoResolution || '720p';
       paramsByModel.value = draft.paramsByModel || {};
       optimizationOptions.value = normalizeOptimizationOptions(draft.optimizationOptions);
       agentSettings.value = { ...defaultAgentSettings(), ...draft.agentSettings }; agentCreation.value = draft.agentCreation || null;
@@ -590,8 +594,8 @@ function openProject(project: Project) {
 }
 
 function openMedia(project: Project) {
-  if (project.agent) { emit('open', project); return; }
   if (project.media?.isFinal) emit("open-player", project);
+  else if (project.agent) emit('open', project);
   else openProductionCanvas(project, project.media?.canvasId || project.production?.canvasId);
 }
 
@@ -809,7 +813,7 @@ async function startCreating() {
   creating.value = true;
   try {
     if (!textChoice.value) { ElMessage.warning("请先选择文本模型或本地规则"); return; }
-    emit("create", { attachments: [...attachments.value], useAttachmentImages: useAttachmentImages.value, name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value, saveDirectory: saveDirectory.value });
+    emit("create", { attachments: [...attachments.value], useAttachmentImages: useAttachmentImages.value, name: description.slice(0, 40), prompt: description, textMode: textChoice.value === "rules" ? "rules" : "model", textModelId: textChoice.value === "rules" ? "" : textChoice.value, saveDirectory: saveDirectory.value, videoResolution: videoResolution.value });
   } finally {
     creating.value = false;
   }

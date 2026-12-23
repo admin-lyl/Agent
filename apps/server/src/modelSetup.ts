@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getSetting, setSetting } from "./workspace";
 import { draftConnection, probeConnection } from "./modelConnections";
 import { connectionPresets, type ConnectionPreset } from "./modelPresets";
-import { modelError, normalizeBaseUrl, type ModelRecord, type ModelStore, type ProviderRecord } from "./modelStore";
+import { customImageJsonAdapter, customImageJsonDefaults, modelError, normalizeBaseUrl, type ModelRecord, type ModelStore, type ProviderRecord } from "./modelStore";
 
 const setupSchema = z.object({
   requestId: z.string().uuid(), presetId: z.string(), taskType: z.enum(["text", "image", "video"]),
@@ -83,7 +83,8 @@ export function installModelSetup(app: Express, store: ModelStore, tracked: <P e
       if (authType !== "none" && !credential) throw modelError("CREDENTIAL_REQUIRED", "请填写 API Key");
       const location = preset.id === "openai-compatible" && ["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseUrl).hostname) ? "local" : preset.location;
       const providerInput = { name: preset.name, providerType: preset.providerType, location, baseUrl, authType,
-        credentialAction: credential ? "replace" : "clear", credential, headers: {}, timeoutMs: 120000, enabled: true };
+        credentialAction: credential ? "replace" : "clear", credential, headers: {},
+        timeoutMs: preset.id === "custom-image-json" ? 3600000 : 120000, enabled: true };
       const requestData = JSON.stringify({ presetId: preset.id, taskType: input.taskType, baseUrl, authType,
         modelKey: input.modelKey, displayName: input.displayName || "", setDefault: input.setDefault });
       const conflict = () => modelError("IDEMPOTENCY_CONFLICT", "此配置已保存或已被修改，请重新打开快速接入后再保存", 409);
@@ -135,7 +136,8 @@ export function installModelSetup(app: Express, store: ModelStore, tracked: <P e
         const oldRoute = oldModel?.routes.find(route => route.taskType === input.taskType);
         const route = { taskType: input.taskType, adapterType: capability.adapterType, enabled: true,
           params: capability.adapterType === "comfyui-checkpoint-image" ? { checkpoint: input.modelKey }
-            : capability.adapterType === "comfyui-h3-video" ? { durations: [5, 10, 15], fps: 24, firstFrame: true } : {} };
+            : capability.adapterType === "comfyui-h3-video" ? { durations: [5, 10, 15], fps: 24, firstFrame: true }
+            : capability.adapterType === customImageJsonAdapter ? structuredClone(customImageJsonDefaults) : {} };
         // Reusing a configured route is read-only, including while a job is running.
         // Adding a capability still goes through the store's configuration lock.
         const model = oldModel && oldRoute ? oldModel : store.addModel(providerId, {

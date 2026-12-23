@@ -1,6 +1,7 @@
 export type ControlledVideoJob = {
+  timing?: { runStartedAt?: number; elapsedMs?: number; finishedAt?: number };
   id: string; previousJobId?: string; nodeId: string; status: string; clientRequestId: string; error?: string;
-  version?: { id: string; url: string; promptId?: string; createdAt: number; prompt: string; effectivePrompt: string;
+  version?: { id: string; url: string; promptId?: string; createdAt: number; elapsedMs?: number; finishedAt?: number; prompt: string; effectivePrompt: string;
     model: string; params: Record<string, string | number>; referenceImageUrl?: string;
   lastFrameImageUrl?: string; source: 'single' };
 };
@@ -14,7 +15,7 @@ export function syncControlledVideos(nodes: Node[], jobs: ControlledVideoJob[]) 
     if (!data) continue;
     const ownsNode = data.jobId === job.id || !!job.previousJobId && data.jobId === job.previousJobId;
     if (ownsNode) {
-      Object.assign(data, { jobId: job.id, jobStatus: job.status, clientRequestId: job.clientRequestId, taskControlRunning: !terminal.has(job.status) });
+      Object.assign(data, { jobId: job.id, jobStatus: job.status, jobTiming: job.timing, clientRequestId: job.clientRequestId, taskControlRunning: !terminal.has(job.status) });
       data.status = !terminal.has(job.status) ? 'running' : job.status === 'succeeded' || data.url ? 'done' : job.status === 'failed' ? 'failed' : 'idle';
       data.message = job.status === 'cancelled' ? '任务已停止，可在生成任务中继续' : job.status === 'detached' ? '已停止跟踪；远端可能仍在执行'
         : job.status === 'succeeded' ? '继续生成的视频已保存' : job.error || (job.status === 'failed' ? '生成失败' : '正在继续生成，进度可在生成任务中查看');

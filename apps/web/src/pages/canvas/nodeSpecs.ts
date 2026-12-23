@@ -17,6 +17,9 @@ export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
 
 export type VideoVersion = {
+  runStartedAt?: number;
+  elapsedMs?: number;
+  finishedAt?: number;
   metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
   firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
   reviewRework?: import("../../../../../shared/videoRework").ReviewReworkOrigin;
@@ -47,10 +50,13 @@ export type PendingVideoVersion = {
 };
 
 export type H3NodeData = {
+  jobTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
+  reworkTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
+  reworkStatus?: string;
   agentSection?: import('../../../../../shared/agentLayout').LayoutSection; scene?: string;
   layoutMode?: 'auto' | 'manual'; layoutVersion?: number; layoutSize?: { width: number; height: number }; layoutCollapsed?: boolean;
   videoFit?: import('../../../../../shared/videoPresentation').VideoFit;
-  cropX?: number; cropY?: number; outputRatio?: string;
+  cropX?: number; cropY?: number; outputRatio?: string; outputResolution?: string;
   mediaMetadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
   firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
   deliveryOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
@@ -70,6 +76,7 @@ export type H3NodeData = {
   videoPendingInput?: Record<string, unknown>;
   sourceImageAssetId?: string;
   sourceImageJobId?: string;
+  sourceImageTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
   label: string;
   modelId?: string;
   jobId?: string;
@@ -253,7 +260,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
       referenceMode: 'live',
       status: "idle",
       prompt: "",
-      params: { ratio: "1:1", resolution: "standard", count: 1, background: "auto" },
+      params: { ratio: "1:1", resolution: "720p", count: 1, background: "auto" },
     }),
     width: 420,
     resizable: false,
@@ -275,7 +282,7 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
       videoFit: 'cover',
       status: "idle",
       prompt: "",
-      params: { ratio: "16:9", duration: 5, fps: 24 },
+      params: { ratio: "16:9", duration: 5, fps: 24, resolution: 'model-default' },
     }),
     width: 300,
     resizable: false,

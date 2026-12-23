@@ -23,9 +23,10 @@
               <div class="formGrid">
                 <label>名称<el-input v-model="form.name" /></label><label>部署位置<el-select v-model="form.location"><el-option label="本地" value="local" /><el-option label="自建服务" value="self-hosted" /><el-option label="云端" value="cloud" /></el-select></label>
                 <label class="wide">API Base URL<el-input v-model="form.baseUrl" placeholder="https://api.siliconflow.cn/v1" /></label>
+                <el-alert v-if="form.providerType === 'custom-image-json' && isInsecureCustomImageUrl" class="wide" title="此接口使用 HTTP，密钥和图片数据在网络传输时未加密。请仅在信任该网络时使用。" type="warning" :closable="false" show-icon />
                 <label>认证方式<el-select v-model="form.authType"><el-option label="无需认证" value="none" /><el-option label="Bearer API Key" value="bearer" /><el-option label="Anthropic API Key" value="anthropic-api-key" /></el-select></label>
                 <label>API Key<el-input v-model="credential" type="password" show-password :placeholder="form.credentialConfigured ? '已保存；不输入则保留' : '输入你的 API Key'" autocomplete="new-password" /></label>
-                <label>超时（秒）<el-input-number v-model="timeoutSeconds" :min="1" :max="1200" /></label><label>连接状态<el-switch v-model="form.enabled" active-text="启用" /></label>
+                <label>超时（秒）<el-input-number v-model="timeoutSeconds" :min="1" :max="3600" /></label><label>连接状态<el-switch v-model="form.enabled" active-text="启用" /></label>
                 <label class="wide">自定义请求头（JSON，可选）<el-input v-model="headersText" type="textarea" :rows="2" placeholder='{"X-Custom-Header":"value"}' /></label>
               </div>
               <el-checkbox v-if="form.credentialConfigured" v-model="clearCredential">清除已保存密钥</el-checkbox>
@@ -50,8 +51,38 @@
     </el-dialog>
     <el-dialog v-model="modelVisible" :title="modelForm.id ? '编辑模型' : '添加模型'" width="min(700px,90vw)" append-to-body :close-on-click-modal="false">
       <div class="formGrid"><label>显示名称<el-input v-model="modelForm.displayName" /></label><label>模型 ID<el-input v-model="modelForm.modelKey" /></label><label>启用<el-switch v-model="modelForm.enabled" /></label></div>
-      <div v-for="route in modelForm.routes" :key="route.taskType" class="routeRow"><label>接口<el-select v-model="route.adapterType"><el-option v-for="adapter in adapters.filter(a => a.taskType === route.taskType)" :key="adapter.id" :label="adapter.label + (adapter.implemented ? '' : '（执行器尚未接入）')" :value="adapter.id" /></el-select></label><label v-if="route.taskType === 'text' && ['openai-chat','anthropic-messages'].includes(route.adapterType)">图片理解能力<el-select :model-value="visionMode(route.paramsText)" aria-label="模型图片理解能力" @change="setVisionMode(route, $event)"><el-option value="auto" label="自动识别" /><el-option value="yes" label="支持图片理解" /><el-option value="no" label="仅处理文字" /></el-select><small class="fieldHint">按模型服务商说明设置。自动识别未覆盖的新模型可手动声明。</small></label><label>参数（JSON）<el-input v-model="route.paramsText" type="textarea" :rows="3" /></label><label>端点覆盖（可选）<el-input v-model="route.baseUrlOverride" /></label></div>
-      <p class="fieldHint">文本可设置 maxTokens；硅基流动可设置 enableThinking 和 thinkingBudget，Qwen3 系列非 Thinking 模型默认关闭思考。视频可设置 durations 和 firstFrame；本地图片设置 checkpoint 文件名。实际能力以适配器和模型共同支持为准。</p>
+      <div v-for="route in modelForm.routes" :key="route.taskType" class="routeRow">
+        <label>接口<el-select v-model="route.adapterType" @change="changeRouteAdapter(route)"><el-option v-for="adapter in adapters.filter(a => a.taskType === route.taskType)" :key="adapter.id" :label="adapter.label + (adapter.implemented ? '' : '（执行器尚未接入）')" :value="adapter.id" /></el-select></label>
+        <label v-if="route.taskType === 'text' && ['openai-chat','anthropic-messages'].includes(route.adapterType)">图片理解能力<el-select :model-value="visionMode(route.paramsText)" aria-label="模型图片理解能力" @change="setVisionMode(route, $event)"><el-option value="auto" label="自动识别" /><el-option value="yes" label="支持图片理解" /><el-option value="no" label="仅处理文字" /></el-select><small class="fieldHint">按模型服务商说明设置。自动识别未覆盖的新模型可手动声明。</small></label>
+        <template v-if="route.adapterType === 'custom-image-json' && route.custom">
+          <div class="customProtocolEditor">
+            <strong>同步 JSON 图片接口</strong>
+            <div class="formGrid">
+              <label>生成路径<el-input v-model="route.custom.endpoint" placeholder="api/generate" /></label>
+              <label>检测路径<el-input v-model="route.custom.probePath" placeholder="health" /></label>
+              <label>提示词字段<el-input v-model="route.custom.promptField" placeholder="prompt" /></label>
+              <label>负面提示词字段<el-input v-model="route.custom.negativePromptField" placeholder="negative_prompt" /></label>
+              <label>宽度字段<el-input v-model="route.custom.widthField" placeholder="width" /></label>
+              <label>高度字段<el-input v-model="route.custom.heightField" placeholder="height" /></label>
+              <label>步数字段<el-input v-model="route.custom.stepsField" placeholder="steps" /></label>
+              <label>引导强度字段<el-input v-model="route.custom.guidanceScaleField" placeholder="guidance_scale" /></label>
+              <label>种子字段<el-input v-model="route.custom.seedField" placeholder="seed" /></label>
+              <label>默认步数<el-input-number v-model="route.custom.defaultSteps" :min="1" :max="100" /></label>
+              <label>默认引导强度<el-input-number v-model="route.custom.defaultGuidanceScale" :min="0" :max="20" :step="0.1" /></label>
+              <label>默认种子<el-input-number v-model="route.custom.defaultSeed" :min="-1" :max="2147483647" /></label>
+              <label class="wide">固定请求参数（JSON）<el-input v-model="route.custom.fixedParamsText" type="textarea" :rows="3" placeholder="固定参数 JSON 对象" /></label>
+              <label>Base64 结果字段<el-input v-model="route.custom.responseBase64Path" placeholder="image_base64" /></label>
+              <label>图片 URL 字段<el-input v-model="route.custom.responseUrlPath" placeholder="url" /></label>
+              <label>图片 MIME 类型<el-input v-model="route.custom.responseMimeType" placeholder="image/png" /></label>
+            </div>
+            <small class="fieldHint">字段可填写 JSON 路径，例如 data.image_base64。留空表示不发送或不读取。</small>
+            <pre class="requestPreview">{{ customPreview(route) }}</pre>
+          </div>
+        </template>
+        <label v-else>参数（JSON）<el-input v-model="route.paramsText" type="textarea" :rows="3" /></label>
+        <label>端点覆盖（可选）<el-input v-model="route.baseUrlOverride" /></label>
+      </div>
+      <p class="fieldHint">文本可设置 maxTokens；硅基流动可设置 enableThinking 和 thinkingBudget，Qwen3 系列非 Thinking 模型默认关闭思考。视频可设置 durations 和 firstFrame；本地图片设置 checkpoint 文件名。自定义同步 JSON 图片可设置 endpoint、probePath、requestFields、fixedParams、responseBase64Path、responseUrlPath 和 responseMimeType。实际能力以适配器和模型共同支持为准。</p>
       <template #footer><el-button @click="modelVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveModel">保存模型</el-button></template>
     </el-dialog>
     <el-dialog v-model="catalogVisible" title="选择要添加的模型" width="min(700px,90vw)" append-to-body><el-input v-model="catalogQuery" placeholder="搜索模型 ID" /><div class="catalogList"><label v-for="item in catalogItems.filter(i => i.modelKey.toLowerCase().includes(catalogQuery.toLowerCase()))" :key="item.modelKey"><el-checkbox v-model="item.selected" :disabled="form.models.some(m => m.modelKey === item.modelKey)" />{{ item.modelKey }}</label></div><template #footer><el-button @click="catalogVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="importCatalog">添加所选模型</el-button></template></el-dialog>
@@ -77,13 +108,16 @@ const addVisible=ref(false),modelVisible=ref(false),catalogVisible=ref(false),al
 const credential=ref(""),clearCredential=ref(false),headersText=ref("{}"),timeoutSeconds=ref(120),probeAdapter=ref("openai-chat"),check=ref<ModelConnectionCheck>();
 const blank=():ModelProvider=>({id:"",name:"",providerType:"custom",location:"cloud",baseUrl:"",authType:"bearer",headers:{},timeoutMs:120000,enabled:true,credentialConfigured:false,credentialMasked:"",models:[]});
 const form=ref<ModelProvider>(blank());
-const modelForm=ref({id:"",displayName:"",modelKey:"",enabled:true,routes:[] as Array<{taskType:ModelTaskType;adapterType:string;enabled:boolean;paramsText:string;baseUrlOverride:string}>});
+type CustomProtocolForm = { endpoint: string; probePath: string; promptField: string; negativePromptField: string; widthField: string; heightField: string; stepsField: string; guidanceScaleField: string; seedField: string; defaultSteps: number; defaultGuidanceScale: number; defaultSeed: number; fixedParamsText: string; responseBase64Path: string; responseUrlPath: string; responseMimeType: string };
+type RouteForm = { taskType: ModelTaskType; adapterType: string; enabled: boolean; paramsText: string; baseUrlOverride: string; custom?: CustomProtocolForm };
+const modelForm=ref({id:"",displayName:"",modelKey:"",enabled:true,routes:[] as RouteForm[]});
 const catalogItems=ref<Array<{modelKey:string;displayName:string;selected:boolean}>>([]),catalogQuery=ref("");
 const filteredProviders=computed(()=>providers.value.filter(p=>!p.models.length||p.models.some(m=>m.routes.some(r=>r.taskType===taskType.value))));
 const selectableModels=computed(()=>providers.value.filter(p=>p.enabled).flatMap(p=>p.models.filter(m=>m.enabled&&m.routes.some(r=>r.taskType===taskType.value&&r.enabled&&adapters.value.some(a=>a.id===r.adapterType&&a.implemented))).map(m=>({...m,providerName:p.name,location:p.location}))));
 const editorModels=computed(()=>form.value.models.filter(m=>allModels.value||m.routes.some(r=>r.taskType===taskType.value)));
-const presets=[{id:"siliconflow",label:"硅基流动",url:"https://api.siliconflow.cn/v1"},{id:"deepseek",label:"DeepSeek",url:"https://api.deepseek.com/v1"},{id:"moonshot",label:"Kimi / Moonshot",url:"https://api.moonshot.cn/v1"},{id:"anthropic",label:"Claude",url:"https://api.anthropic.com/v1"},{id:"openai",label:"OpenAI API",url:"https://api.openai.com/v1"},{id:"xiaomi",label:"Xiaomi MiMo",url:"https://api.xiaomimimo.com/v1"},{id:"local",label:"本地服务",url:"http://127.0.0.1:8188"},{id:"custom",label:"自定义 API",url:""}];
-const availablePresets=computed(()=>presets.filter(p=>taskType.value==="text"||["siliconflow","local","custom",...(taskType.value==="image"?["openai"]:[])].includes(p.id)));
+const isInsecureCustomImageUrl=computed(()=>{try{return new URL(form.value.baseUrl).protocol==='http:';}catch{return false;}});
+const presets=[{id:"siliconflow",label:"硅基流动",url:"https://api.siliconflow.cn/v1"},{id:"deepseek",label:"DeepSeek",url:"https://api.deepseek.com/v1"},{id:"moonshot",label:"Kimi / Moonshot",url:"https://api.moonshot.cn/v1"},{id:"anthropic",label:"Claude",url:"https://api.anthropic.com/v1"},{id:"openai",label:"OpenAI API",url:"https://api.openai.com/v1"},{id:"xiaomi",label:"Xiaomi MiMo",url:"https://api.xiaomimimo.com/v1"},{id:"local",label:"本地服务",url:"http://127.0.0.1:8188"},{id:"custom",label:"自定义 API",url:""},{id:"custom-image-json",label:"自定义同步 JSON 图片",url:""}];
+const availablePresets=computed(()=>presets.filter(p=>taskType.value==="text"||["siliconflow","local","custom",...(taskType.value==="image"?["openai","custom-image-json"]:[])].includes(p.id)));
 function locationLabel(value?:string){return value==="local"?"本地":value==="self-hosted"?"自建":"云端";}
 function modelLabel(model:ModelRecord){return locationLabel(model.location)+" · "+(model.providerName||form.value.name)+" · "+model.displayName;}
 function fail(e:unknown){error.value=e instanceof Error?e.message:"操作失败";ElMessage.error(error.value);}
@@ -92,14 +126,72 @@ async function refresh(notify=true){[providers.value,defaults.value]=await Promi
 function selectCategory(value:Category){category.value=value;editing.value=false;error.value="";}
 function back(){editing.value=false;check.value=undefined;error.value="";}
 function edit(provider:ModelProvider){form.value=JSON.parse(JSON.stringify(provider));credential.value="";clearCredential.value=false;headersText.value=JSON.stringify(provider.headers,null,2);timeoutSeconds.value=provider.timeoutMs/1000;probeAdapter.value=provider.models.flatMap(m=>m.routes).find(r=>r.taskType===taskType.value)?.adapterType||defaultAdapter();editing.value=true;check.value=undefined;error.value="";}
-function defaultAdapter(){if(taskType.value==='video'&&form.value.providerType==='h3-public')return 'h3-public-video';return taskType.value==="text"?(form.value.providerType==="anthropic"?"anthropic-messages":"openai-chat"):form.value.location==="local"?(taskType.value==="image"?"comfyui-checkpoint-image":"comfyui-h3-video"):(taskType.value==="image"?(["openai","custom"].includes(form.value.providerType)?"openai-images":"siliconflow-image"):"siliconflow-video");}
-function newProvider(id:string){const preset=presets.find(p=>p.id===id)!;form.value={...blank(),name:preset.label,providerType:id,baseUrl:preset.url,location:id==="local"?"local":"cloud",authType:id==="local"?"none":id==="anthropic"?"anthropic-api-key":"bearer"};credential.value="";clearCredential.value=false;headersText.value="{}";timeoutSeconds.value=120;probeAdapter.value=defaultAdapter();editing.value=true;addVisible.value=false;check.value=undefined;}
+function defaultAdapter(){if(taskType.value==='video'&&form.value.providerType==='h3-public')return 'h3-public-video';if(taskType.value==='image'&&form.value.providerType==='custom-image-json')return 'custom-image-json';return taskType.value==="text"?(form.value.providerType==="anthropic"?"anthropic-messages":"openai-chat"):form.value.location==="local"?(taskType.value==="image"?"comfyui-checkpoint-image":"comfyui-h3-video"):(taskType.value==="image"?(["openai","custom"].includes(form.value.providerType)?"openai-images":"siliconflow-image"):"siliconflow-video");}
+function newProvider(id:string){const preset=presets.find(p=>p.id===id)!;form.value={...blank(),name:preset.label,providerType:id,baseUrl:preset.url,location:id==="local"?"local":"cloud",authType:id==="local"?"none":id==="anthropic"?"anthropic-api-key":"bearer"};credential.value="";clearCredential.value=false;headersText.value="{}";timeoutSeconds.value=id==="custom-image-json"?3600:120;probeAdapter.value=defaultAdapter();editing.value=true;addVisible.value=false;check.value=undefined;}
 function reuse(id:string){const provider=providers.value.find(p=>p.id===id);if(provider){edit(provider);addVisible.value=false;editModel();}}
 function payload(){return {...form.value,models:undefined,headers:JSON.parse(headersText.value),timeoutMs:timeoutSeconds.value*1000,credentialAction:clearCredential.value?"clear":credential.value?"replace":"keep",credential:credential.value||undefined};}
+function probePayload(){
+  const route = form.value.models.flatMap(model => model.routes).find(item => item.taskType === taskType.value && item.adapterType === probeAdapter.value);
+  const model = form.value.models.find(item => route && item.routes.some(candidate => candidate === route));
+  return { ...(model ? { modelKey: model.modelKey } : {}), ...(route ? { params: route.params } : {}) };
+}
 async function save(){saving.value=true;error.value="";try{const body=payload();form.value=form.value.id?await updateModelProvider(form.value.id,body):await createModelProvider(body);credential.value="";clearCredential.value=false;await refresh();ElMessage.success("连接已保存");}catch(e){fail(e);}finally{saving.value=false;}}
-async function probe(){testing.value=true;check.value=undefined;try{check.value=await probeProvider({providerId:form.value.id||undefined,draft:payload(),adapterType:probeAdapter.value});}catch(e){fail(e);}finally{testing.value=false;}}
+async function probe(){testing.value=true;check.value=undefined;try{check.value=await probeProvider({providerId:form.value.id||undefined,draft:payload(),adapterType:probeAdapter.value,...probePayload()});}catch(e){fail(e);}finally{testing.value=false;}}
 async function catalog(){catalogLoading.value=true;try{const items=await readProviderCatalog({providerId:form.value.id,draft:payload(),adapterType:probeAdapter.value});catalogItems.value=items.map(item=>({...item,selected:false}));if(!items.length)ElMessage.info("服务未提供模型目录，请手动添加");else catalogVisible.value=true;}catch(e){fail(e);}finally{catalogLoading.value=false;}}
-function editModel(model?:ModelRecord){modelForm.value={id:model?.id||"",displayName:model?.displayName||"",modelKey:model?.modelKey||"",enabled:model?.enabled??true,routes:(model?.routes||[{taskType:taskType.value,adapterType:defaultAdapter(),params:{},enabled:true}]).map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,paramsText:JSON.stringify(r.params,null,2),baseUrlOverride:r.baseUrlOverride||""}))};modelVisible.value=true;}
+function customForm(params: Record<string, unknown> = {}): CustomProtocolForm {
+  const fields = (params.requestFields && typeof params.requestFields === 'object' ? params.requestFields : {}) as Record<string, unknown>;
+  const fixed = (params.fixedParams && typeof params.fixedParams === 'object' ? params.fixedParams : {}) as Record<string, unknown>;
+  const defaults = (params.parameterDefaults && typeof params.parameterDefaults === 'object' ? params.parameterDefaults : {}) as Record<string, unknown>;
+  const requestFixed = Object.fromEntries(Object.entries(fixed).filter(([key]) => !['steps', 'guidanceScale', 'seed'].includes(key)));
+  const field = (key: string, fallback: string) => String(Object.hasOwn(fields, key) ? fields[key] ?? '' : fallback);
+  return { endpoint: String(params.endpoint ?? 'api/generate'), probePath: String(params.probePath ?? 'health'),
+    promptField: field('prompt', 'prompt'), negativePromptField: field('negativePrompt', 'negative_prompt'),
+    widthField: field('width', 'width'), heightField: field('height', 'height'), stepsField: field('steps', 'steps'),
+    guidanceScaleField: field('guidanceScale', 'guidance_scale'), seedField: field('seed', 'seed'),
+    defaultSteps: Number(defaults.steps ?? params.steps ?? fixed.steps ?? 40), defaultGuidanceScale: Number(defaults.guidanceScale ?? params.guidanceScale ?? fixed.guidanceScale ?? 4),
+    defaultSeed: Number(defaults.seed ?? params.seed ?? fixed.seed ?? -1), fixedParamsText: JSON.stringify(requestFixed, null, 2),
+    responseBase64Path: String(params.responseBase64Path ?? 'image_base64'), responseUrlPath: String(params.responseUrlPath ?? 'url'), responseMimeType: String(params.responseMimeType ?? 'image/png') };
+}
+function changeRouteAdapter(route: RouteForm) {
+  if (route.adapterType === 'custom-image-json') route.custom = route.custom || customForm();
+  else delete route.custom;
+}
+function routeParams(route: RouteForm) {
+  if (route.adapterType !== 'custom-image-json' || !route.custom) return JSON.parse(route.paramsText || '{}');
+  const custom = route.custom;
+  const fixedParams = JSON.parse(custom.fixedParamsText || '{}');
+  if (!fixedParams || typeof fixedParams !== 'object' || Array.isArray(fixedParams)) throw Error('固定请求参数必须是 JSON 对象');
+  return { endpoint: custom.endpoint.trim(), probePath: custom.probePath.trim(),
+    requestFields: { prompt: custom.promptField.trim(), negativePrompt: custom.negativePromptField.trim(), width: custom.widthField.trim(), height: custom.heightField.trim(), steps: custom.stepsField.trim(), guidanceScale: custom.guidanceScaleField.trim(), seed: custom.seedField.trim() },
+    parameterDefaults: { steps: custom.defaultSteps, guidanceScale: custom.defaultGuidanceScale, seed: custom.defaultSeed }, fixedParams,
+    responseBase64Path: custom.responseBase64Path.trim(), responseUrlPath: custom.responseUrlPath.trim(), responseMimeType: custom.responseMimeType.trim() || 'image/png' };
+}
+function setPreviewPath(target: Record<string, unknown>, path: string, value: unknown) {
+  const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.').map(part => part.trim()).filter(Boolean);
+  if (!parts.length) return;
+  if (parts.some(part => ['__proto__', 'constructor', 'prototype'].includes(part))) throw Error('请求字段路径无效');
+  let current = target;
+  for (const part of parts.slice(0, -1)) {
+    if (!current[part] || typeof current[part] !== 'object' || Array.isArray(current[part])) current[part] = {};
+    current = current[part] as Record<string, unknown>;
+  }
+  current[parts[parts.length - 1]!] = value;
+}
+function customPreview(route: RouteForm) {
+  if (!route.custom) return '';
+  try {
+    const params = routeParams(route);
+    const requestFields = params.requestFields as Record<string, string>;
+    const example: Record<string, unknown> = structuredClone(params.fixedParams as Record<string, unknown>);
+    const defaults = params.parameterDefaults as Record<string, unknown>;
+    const values: Record<string, unknown> = { prompt: '示例提示词', negativePrompt: '', width: 1024, height: 1024, steps: defaults.steps, guidanceScale: defaults.guidanceScale, seed: defaults.seed };
+    for (const [key, path] of Object.entries(requestFields)) if (path) setPreviewPath(example, path, values[key]);
+    return JSON.stringify({ method: 'POST', path: params.endpoint, body: example, result: { base64: params.responseBase64Path, url: params.responseUrlPath } }, null, 2);
+  } catch (error) {
+    return '请求参数 JSON 无效：' + (error instanceof Error ? error.message : String(error));
+  }
+}
+function editModel(model?:ModelRecord){modelForm.value={id:model?.id||"",displayName:model?.displayName||"",modelKey:model?.modelKey||"",enabled:model?.enabled??true,routes:(model?.routes||[{taskType:taskType.value,adapterType:defaultAdapter(),params:{},enabled:true}]).map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,paramsText:JSON.stringify(r.params,null,2),baseUrlOverride:r.baseUrlOverride||"",...(r.adapterType === 'custom-image-json' ? { custom: customForm(r.params) } : {})}))};modelVisible.value=true;}
 function visionMode(paramsText: string) { try { const params = JSON.parse(paramsText || '{}'); return params?.vision === true ? 'yes' : params?.vision === false ? 'no' : 'auto'; } catch { return 'auto'; } }
 function setVisionMode(route: { paramsText: string }, value: string) {
   try {
@@ -109,7 +201,7 @@ function setVisionMode(route: { paramsText: string }, value: string) {
     route.paramsText = JSON.stringify(params, null, 2);
   } catch { ElMessage.error('请先修正参数 JSON，再设置图片理解能力'); }
 }
-async function saveModel(){saving.value=true;try{const data={...modelForm.value,routes:modelForm.value.routes.map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,params:JSON.parse(r.paramsText||"{}"),baseUrlOverride:r.baseUrlOverride||undefined}))};if(modelForm.value.id)await updateModel(modelForm.value.id,data);else await addProviderModel(form.value.id,data);await refresh();modelVisible.value=false;ElMessage.success("模型已保存");}catch(e){fail(e);}finally{saving.value=false;}}
+async function saveModel(){saving.value=true;try{const data={...modelForm.value,routes:modelForm.value.routes.map(r=>({taskType:r.taskType,adapterType:r.adapterType,enabled:r.enabled,params:routeParams(r),baseUrlOverride:r.baseUrlOverride||undefined}))};if(modelForm.value.id)await updateModel(modelForm.value.id,data);else await addProviderModel(form.value.id,data);await refresh();modelVisible.value=false;ElMessage.success("模型已保存");}catch(e){fail(e);}finally{saving.value=false;}}
 async function importCatalog(){saving.value=true;try{for(const item of catalogItems.value.filter(i=>i.selected)){await addProviderModel(form.value.id,{displayName:item.displayName,modelKey:item.modelKey,routes:[{taskType:taskType.value,adapterType:probeAdapter.value,params:probeAdapter.value==="comfyui-checkpoint-image"?{checkpoint:item.modelKey}:{},enabled:true}]});}await refresh();catalogVisible.value=false;}catch(e){fail(e);}finally{saving.value=false;}}
 async function setDefault(){try{defaults.value=await saveModelDefaults({[taskType.value]:defaults.value[taskType.value]});window.dispatchEvent(new Event("model-settings-changed"));}catch(e){fail(e);}}
 async function setModelDefault(model:ModelRecord){try{await saveModelDefaults({[taskType.value]:model.id});await refresh();ElMessage.success("默认模型已保存");}catch(e){fail(e);}}

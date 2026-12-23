@@ -89,6 +89,7 @@ describe("video first-frame reference API", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: "同一个人物起身",
+        ...(withLastFrame ? { resolution: '720p' } : {}),
         firstFrame: uploaded.data,
         ...(withLastFrame ? { lastFrame: uploaded.data } : {}),
         continuity: {
@@ -104,6 +105,7 @@ describe("video first-frame reference API", () => {
     expect(submitted?.prompt["19"]).toEqual({ class_type: "LoadImage", inputs: { image: uploadedName } });
     expect(submitted?.prompt["9"].inputs.first_frame).toEqual(["19", 0]);
     if (withLastFrame) {
+      expect(submitted?.prompt['9'].inputs).toMatchObject({ width: 1280, height: 736 });
       expect(submitted?.prompt['20']).toEqual({ class_type: 'LoadImage', inputs: { image: uploadedName } });
       expect(submitted?.prompt['9'].inputs.last_frame).toEqual(['20', 0]);
     } else expect(submitted?.prompt['9'].inputs.last_frame).toBeUndefined();

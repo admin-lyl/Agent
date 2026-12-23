@@ -15,7 +15,7 @@ export function connectionHeaders(model: ResolvedModel) {
   if (model.provider.authType === "anthropic-api-key" && model.credential) { headers["x-api-key"]=model.credential; headers["anthropic-version"]="2023-06-01"; }
   return headers;
 }
-export async function modelRequest(model: ResolvedModel, path: string, body?: unknown, options: {method?:string;signal?:AbortSignal;timeoutMs?:number;operation?:'text'} = {}) {
+export async function modelRequest(model: ResolvedModel, path: string, body?: unknown, options: {method?:string;signal?:AbortSignal;timeoutMs?:number;operation?:'text'|'media'} = {}) {
   const base = normalizeBaseUrl(model.baseUrl);
   const url = base+"/"+path.replace(/^\/+/,"");
   const timeoutMs = options.timeoutMs ?? model.provider.timeoutMs;
@@ -28,7 +28,7 @@ export async function modelRequest(model: ResolvedModel, path: string, body?: un
   // text replies before their configured deadline. The signal still enforces
   // that deadline and user cancellation, including while reading the body.
   const init: RequestInit = {method,headers,body:body===undefined?undefined:body instanceof FormData ? body : JSON.stringify(body),signal:options.signal?AbortSignal.any([options.signal,controller]):controller,redirect:"error",
-    ...(options.operation === 'text' ? { timeout: false } : {})};
+    ...(options.operation === 'text' || options.operation === 'media' ? { timeout: false } : {})};
   const connectionFailure = (error: unknown) => {
     if (options.operation === 'text') {
       if (options.signal?.aborted) return modelError('TEXT_CANCELLED', '已停止等待本次文本回复', 499);
@@ -74,11 +74,17 @@ export async function modelRequest(model: ResolvedModel, path: string, body?: un
   let text: string;
   try { text = await response.text(); }
   catch (error) { throw connectionFailure(error); }
-  if(text.length>16*1024*1024)throw modelError("RESPONSE_TOO_LARGE","模型响应过大",502);
+  if(text.length>64*1024*1024)throw modelError("RESPONSE_TOO_LARGE","模型响应过大",502);
   let result: Record<string,any>; try { result=JSON.parse(text); } catch { result={message:text}; }
   if (!response.ok) {
     const code = response.status===401||response.status===403?"AUTH_FAILED":response.status===429?"RATE_LIMITED":response.status===402?"INSUFFICIENT_BALANCE":"PROVIDER_ERROR";
-    throw modelError(code,redact("模型服务 HTTP "+response.status+"："+String(result.error?.message||result.message||text.slice(0,500)),[model.credential,...Object.values(model.headers)]),response.status>=500?502:response.status);
+    const htmlErrorPage = /text\/html/i.test(response.headers.get("content-type") || "") || /^\s*(?:<!doctype html|<html)\b/i.test(text);
+    const detail = htmlErrorPage
+      ? /502\s+Bad Gateway/i.test(text)
+        ? "网关无法连接上游服务，请检查公网隧道及后端服务是否在线"
+        : "供应商返回了 HTML 错误页而非 API 响应，请检查服务网关"
+      : String(result.error?.message||result.message||text.slice(0,500));
+    throw modelError(code,redact("模型服务 HTTP "+response.status+"："+detail,[model.credential,...Object.values(model.headers)]),response.status>=500?502:response.status);
   }
   return result;
 }

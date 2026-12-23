@@ -2,7 +2,8 @@ import { textModelSupportsImages } from '../../../shared/creationAttachments';
 import { modelError, type ModelStore, type ResolvedModel, type TaskType } from './modelStore';
 import { prepareMediaInput, type MediaJobInput } from './modelMedia';
 import { createHash } from 'node:crypto';
-import { imageCapability } from '../../../shared/imageGeneration';
+import { imageCapability, supportedImageResolution } from '../../../shared/imageGeneration';
+import { supportedVideoResolution } from '../../../shared/resolutionProfiles';
 
 export function agentModelSignature(model: ResolvedModel) {
   return createHash('sha256').update(JSON.stringify({ provider: model.provider.id, url: model.baseUrl, key: model.model.modelKey, route: model.route })).digest('hex');
@@ -29,6 +30,11 @@ export function selectAgentModel(store: ModelStore, task: TaskType, options: {
       const value = (ratio: string) => { const [w,h] = ratio.split(':').map(Number); return w! / h!; };
       if (capability.sizeFromReference) input.params.ratio = 'source';
       else if (ratios.length && !ratios.includes(requested)) input.params.ratio = ratios.reduce((best, ratio) => Math.abs(value(ratio)-value(requested)) < Math.abs(value(best)-value(requested)) ? ratio : best);
+      if (typeof input.params.resolution === 'string') input.params.resolution = supportedImageResolution({ ...model.model, routes: [model.route] }, input.params.resolution, String(input.params.ratio || '1:1'));
+    }
+    if (input?.taskType === 'video') {
+      const profile = { modelKey: model.model.modelKey, routes: [{ ...model.route, enabled: true }] };
+      input.params.resolution = supportedVideoResolution(profile, String(input.params.resolution || 'model-default'), String(input.params.ratio || '16:9'));
     }
     const targetDuration = Number(input?.params.targetDuration || input?.params.duration);
     if (input?.taskType === 'video' && model.route.adapterType === 'siliconflow-video') input.params.duration = Math.max(5, Math.ceil(targetDuration));

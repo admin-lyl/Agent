@@ -6,7 +6,7 @@
     node-type="image"
     :detail="data.attachmentId ? '创作附件' : data.mediaName ? '已选择' : ''">
     <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent @drop.prevent="dropFile">
-      <img v-if="data.url" :src="data.url" :alt="data.mediaName || '画布图片'" draggable="false" />
+      <generationTime v-if="data.url" :timing="data.sourceImageTiming" status="succeeded"><img :src="data.url" :alt="data.mediaName || '画布图片'" draggable="false" /></generationTime>
       <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">
         <IconPhotoPlus :size="22" aria-hidden="true" />
         <span>上传图片</span>
@@ -47,6 +47,7 @@ import { uploadMedia } from "../canvasApi";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { canvasNodeActionsKey } from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import generationTime from "../../../components/generationTime.vue";
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const actions = inject(canvasNodeActionsKey, undefined);
@@ -83,6 +84,9 @@ async function applyFile(file: File) {
     props.data.url = uploaded.url;
     props.data.mediaName = uploaded.name;
     props.data.status = "done";
+    props.data.sourceImageTiming = undefined;
+    props.data.sourceImageJobId = undefined;
+    props.data.sourceImageAssetId = undefined;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "上传失败");
   } finally {

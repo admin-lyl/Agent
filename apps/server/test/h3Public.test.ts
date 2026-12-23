@@ -84,6 +84,12 @@ test('H3 submits the documented payload once, polls with auth and restores after
   expect(JSON.stringify(done)).not.toContain(secret);
 });
 
+test('H3 maps a selected 1080p target to the closest supported pixel budget', async () => {
+  const result = await media.submit(input('1080p-node', { duration: 5, ratio: '16:9', resolution: '1080p' }));
+  expect(result.status).toBe('queued');
+  expect(requests.at(-1)?.body.settings.megapixels).toBe(2.1);
+});
+
 test.each(['/api/video', '/h3/api/video', 'api/video'])('relative video URL %s preserves the service prefix exactly once', async path => {
   const job = await media.submit(input()); expireInterval(job.jobId);
   status = { status: 'complete', videos: [{ url: path }] };

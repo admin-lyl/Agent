@@ -44,6 +44,7 @@
           </label>
         </div>
         <p v-if="presetId === 'h3-public'" class="setupHint">地址保留服务前缀（例如 /h3），不加 /v1 或 /api/generate。API Key 只填密钥，不加 Bearer。模型由服务端选择，无需填写模型 ID。当前支持文字生成 3～15 秒视频，暂不支持首尾帧；默认 24 fps、0.4 百万像素、无音轨。密钥仅加密保存在本机。</p>
+        <p v-else-if="presetId === 'custom-image-json'" class="setupHint">此入口按同步 JSON 图片服务接入：默认 POST /api/generate，将提示词、尺寸、步数、引导强度和种子映射到图片 API，并从 image_base64 保存 PNG。模型名称仅用于页面标识，默认不会发送 model 字段；默认等待 3600 秒。需要其他字段格式时，可在“设置 → 图片模型 → 编辑模型”的参数中调整。</p>
         <p v-else class="setupHint">{{ mode === 'api' ? '可手动填写模型 ID。目录可能包含多种模型，请选择支持当前用途的模型。密钥仅加密保存在运行 XiaoF Video 的电脑上。' : '支持修改地址和端口。127.0.0.1 指运行 XiaoF Video 的电脑；使用远程网页时，请填写该电脑能访问的模型服务地址。模型文件需要通过对应的运行环境启动后才能连接。' }}</p>
         <el-button v-if="mode === 'local' && taskType === 'video'" text :disabled="busy" @click="enterManaged">查看电脑配置和推荐安装方案</el-button>
         <el-checkbox v-model="setDefault" :disabled="busy">设为默认{{ taskLabel }}模型{{ defaults[taskType] ? '（替换当前默认选择）' : '' }}</el-checkbox>

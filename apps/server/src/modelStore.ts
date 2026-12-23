@@ -6,6 +6,29 @@ import { z } from "zod";
 import { getSetting, setSetting } from "./workspace";
 
 export type TaskType = "text" | "image" | "video";
+export const customImageJsonAdapter = "custom-image-json";
+export const customImageJsonDefaults = {
+  endpoint: "api/generate",
+  probePath: "health",
+  requestFields: {
+    prompt: "prompt",
+    negativePrompt: "negative_prompt",
+    width: "width",
+    height: "height",
+    steps: "steps",
+    guidanceScale: "guidance_scale",
+    seed: "seed",
+  },
+  parameterDefaults: {
+    steps: 40,
+    guidanceScale: 4,
+    seed: -1,
+  },
+  fixedParams: {},
+  responseBase64Path: "image_base64",
+  responseUrlPath: "url",
+  responseMimeType: "image/png",
+} as const;
 export const adapters = [
   { id: "openai-chat", label: "OpenAI Chat Completions", taskType: "text", implemented: true },
   { id: "anthropic-messages", label: "Anthropic Messages", taskType: "text", implemented: true },
@@ -16,6 +39,7 @@ export const adapters = [
   { id: "comfyui-checkpoint-image", label: "ComfyUI · Checkpoint 图片", taskType: "image", implemented: true },
   { id: "siliconflow-image", label: "SiliconFlow 图片", taskType: "image", implemented: true },
   { id: "openai-images", label: "OpenAI Images", taskType: "image", implemented: true },
+  { id: customImageJsonAdapter, label: "自定义同步 JSON 图片", taskType: "image", implemented: true },
 ];
 export function modelError(code: string, message: string, status = 400) {
   return Object.assign(new Error(message), { errorCode: code, status });
@@ -54,7 +78,7 @@ export const providerSchema = z.object({
   credentialAction: z.enum(["keep", "replace", "clear"]).default("keep"),
   credential: z.string().max(8192).optional(),
   headers: z.record(z.string(), z.string().max(8192)).default({}),
-  timeoutMs: z.number().int().min(1000).max(1200000).default(120000),
+  timeoutMs: z.number().int().min(1000).max(3600000).default(120000),
   enabled: z.boolean().default(true),
   models: z.array(modelSchema).max(500).optional(),
 });
@@ -125,6 +149,21 @@ export function createModelStore(db: Database, dataDirectory: string) {
   function addModel(providerId: string, input: unknown, id: string = randomUUID()) {
     provider(providerId); checkLock(providerId);
     const data = modelSchema.parse(input);
+    data.routes = data.routes.map(route => route.adapterType === customImageJsonAdapter && !Object.keys(route.params).length
+      ? { ...route, params: structuredClone(customImageJsonDefaults) } : route);
+    for (const route of data.routes) {
+      if (route.adapterType !== customImageJsonAdapter) continue;
+      const fields = route.params.requestFields;
+      if (fields && (typeof fields !== "object" || Array.isArray(fields) || Object.values(fields).some(path => typeof path !== "string" || path.length > 200))) {
+        throw modelError("INVALID_MAPPING", "自定义图片请求字段映射无效");
+      }
+      for (const name of ["endpoint", "probePath"] as const) {
+        const path = route.params[name];
+        if (path !== undefined && (typeof path !== "string" || !path.trim() || path.startsWith("/") || path.includes("..") || /[?#\\]/.test(path))) {
+          throw modelError("INVALID_PATH", name === "endpoint" ? "生成路径必须是服务地址下的相对路径" : "检测路径必须是服务地址下的相对路径");
+        }
+      }
+    }
     if (models(providerId).some(model => model.id !== id && model.modelKey === data.modelKey)) throw modelError("MODEL_DUPLICATE", "该供应商已存在相同模型 ID");
     data.routes.forEach(route => { if (route.baseUrlOverride) route.baseUrlOverride = normalizeBaseUrl(route.baseUrlOverride); });
     const previous = models(providerId).find(model => model.id === id);
@@ -215,14 +254,34 @@ export function createModelStore(db: Database, dataDirectory: string) {
       return { ...findJob(existing.id)!, reused: true };
     }
     const id = randomUUID();
-    const data = { ...(input.data || {}), createdAt: Date.now() };
+    const now = Date.now();
+    const data = { ...(input.data || {}), createdAt: now, runStartedAt: now, elapsedMs: 0 };
     db.query("INSERT INTO model_jobs(id,clientRequestId,providerId,modelId,nodeId,status,data) VALUES(?,?,?,?,?,?,?)").run(id, input.clientRequestId, input.providerId, input.modelId, input.nodeId || null, "submitting", JSON.stringify(data));
     return { ...findJob(id)!, reused: false };
   }
   function updateJob(id: string, status: string, data: Record<string, unknown> = {}) {
-    const row = db.query("SELECT data FROM model_jobs WHERE id=?").get(id) as { data: string } | null;
+    const row = db.query("SELECT status,data FROM model_jobs WHERE id=?").get(id) as { status: string; data: string } | null;
     if (!row) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
-    const next = { ...JSON.parse(row.data), ...data, updatedAt: Date.now() };
+    const previous = JSON.parse(row.data);
+    const now = Date.now();
+    const settled = new Set(["succeeded", "failed", "cancelled", "detached", "submission_unknown"]);
+    const wasRunning = !settled.has(row.status) && Number.isFinite(previous.runStartedAt ?? previous.createdAt);
+    const isRunning = !settled.has(status);
+    const next = { ...previous, ...data, updatedAt: now };
+    if (wasRunning && !isRunning) {
+      next.elapsedMs = Math.max(0, Number(previous.elapsedMs) || 0) + Math.max(0, now - (previous.runStartedAt ?? previous.createdAt));
+      next.runStartedAt = undefined;
+      next.finishedAt = now;
+    } else if (!wasRunning && isRunning) {
+      next.elapsedMs = Math.max(0, Number(previous.elapsedMs) || 0);
+      next.runStartedAt = now;
+      next.finishedAt = undefined;
+    } else if (!isRunning) {
+      // Repeated terminal updates can add result metadata, but cannot reset timing.
+      next.elapsedMs = Math.max(0, Number(previous.elapsedMs) || 0);
+      next.runStartedAt = undefined;
+      next.finishedAt = previous.finishedAt;
+    }
     db.query("UPDATE model_jobs SET status=?,data=? WHERE id=?").run(status, JSON.stringify(next), id);
     return findJob(id)!;
   }

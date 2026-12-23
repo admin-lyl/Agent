@@ -13,6 +13,7 @@ import { readProjectAsset } from "./projectAssets";
 import { generationInputs, type InputEdge, type ImageReference } from "../../../shared/canvasInputs";
 import { framingFilters, probeMedia } from './mediaMetadata';
 import { defaultVideoOutput, ratioMismatch, type FirstFrameInfo, type MediaMetadata, type VideoFraming, type VideoFit } from '../../../shared/videoPresentation';
+import { targetDimensions } from '../../../shared/resolutionProfiles';
 import { reviewDurations, type DurationReview } from '../../../shared/videoDuration';
 import type { DurationSettings } from '../../../shared/durationPlanning';
 
@@ -26,6 +27,7 @@ export type ProductionShot = {
   nodeId?: string;
   modelId?: string;
   jobId?: string;
+  jobTiming?: { runStartedAt?: number; elapsedMs?: number; finishedAt?: number };
   previousJobIds?: string[];
   abandonedPromptIds?: string[];
   clientRequestId?: string;
@@ -63,6 +65,9 @@ export type ProductionShot = {
 };
 
 export type VideoVersion = {
+  runStartedAt?: number;
+  elapsedMs?: number;
+  finishedAt?: number;
   metadata?: MediaMetadata;
   firstFrameInfo?: FirstFrameInfo;
   reviewRework?: import("../../../shared/videoRework").ReviewReworkOrigin;
@@ -107,6 +112,7 @@ type CanvasDocument = { nodes?: Array<{ id?: string; type?: string; data?: Recor
 type StoryboardMetadata = {
   title?: string;
   ratio?: string;
+  videoResolution?: string;
   storyBible?: Record<string, unknown>;
   shots?: Array<Record<string, unknown>>;
 };
@@ -287,6 +293,7 @@ function videoVersionsFrom(value: unknown): VideoVersion[] {
       id, url,
       ...(typeof record.promptId === "string" ? { promptId: record.promptId } : {}),
       createdAt: Number(record.createdAt) || Date.now(),
+      ...(Number.isFinite(record.elapsedMs) ? { elapsedMs: Number(record.elapsedMs), finishedAt: Number(record.finishedAt) || undefined } : {}),
       prompt: String(record.prompt || ""),
       ...(typeof record.effectivePrompt === "string" ? { effectivePrompt: record.effectivePrompt } : {}),
       model: String(record.model || "minimax-h3-local"),
@@ -302,11 +309,12 @@ function videoVersionsFrom(value: unknown): VideoVersion[] {
   return versions.sort((left, right) => left.createdAt - right.createdAt);
 }
 
-function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["source"] = "production") {
+function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["source"] = "production", timing?: { elapsedMs?: number; finishedAt?: number }) {
   if (!shot.url) return;
   const id = shot.promptId || `output-${createHash("sha256").update(shot.url).digest("hex").slice(0, 16)}`;
   const version: VideoVersion = {
     id, url: shot.url, promptId: shot.promptId, createdAt: Date.now(),
+    ...(timing?.finishedAt ? { elapsedMs: timing.elapsedMs, finishedAt: timing.finishedAt } : {}),
     prompt: shot.basePrompt ?? shot.input.prompt, effectivePrompt: shot.input.prompt, model: shot.modelId || "minimax-h3-local",
     params: { ratio: shot.input.ratio || "16:9", duration: shot.input.duration || 5, fps: shot.input.fps || 24 },
     metadata: shot.metadata, firstFrameInfo: shot.firstFrameInfo,
@@ -358,7 +366,7 @@ export function createProductionManager(options: {
   onVideoReady?: (projectId: string, url: string) => void;
   createClient?: () => ReturnType<typeof createH3Client>;
   media?: ReturnType<typeof createModelMedia>;
-  resolveModel?: (modelId: string | undefined, projectId: string, targetDuration: number, requestedDuration?: number) => { id: string; duration: number };
+  resolveModel?: (modelId: string | undefined, projectId: string, targetDuration: number, requestedDuration?: number, params?: { ratio: string; resolution?: string }) => { id: string; duration: number; resolution?: string };
 }) {
   type Runtime = { controller: AbortController; client: ReturnType<typeof createH3Client>; started: boolean; finished: boolean; submitting: boolean };
   const active = new Map<string, Promise<void>>();
@@ -404,6 +412,7 @@ export function createProductionManager(options: {
         data.status = shot.status === "pending" ? "idle" : shot.status;
         data.promptId = shot.promptId;
         if (shot.jobId) data.jobId = shot.jobId;
+        data.jobTiming = shot.jobTiming;
         if (shot.modelId) data.modelId = shot.modelId;
         data.url = shot.url;
         data.mediaMetadata = shot.metadata;
@@ -644,7 +653,10 @@ export function createProductionManager(options: {
         : cachedEffectivePrompt;
       const targetDuration = Number(shot.targetDuration ?? shot.duration ?? params.duration ?? 5);
       const requestedModelId = typeof shot.modelId === "string" ? shot.modelId : typeof shot.model === "string" ? shot.model : undefined;
-      const selectedModel = options.resolveModel?.(requestedModelId, project.id, targetDuration, Number(params.duration || 0));
+      const selectedModel = options.resolveModel?.(requestedModelId, project.id, targetDuration, Number(params.duration || 0), {
+        ratio: String(params.ratio || storyboard?.ratio || '16:9'),
+        resolution: typeof params.resolution === 'string' ? params.resolution : storyboard?.videoResolution,
+      });
       if ((!regenerateShotId || forceRegenerate) && (!Number.isFinite(targetDuration) || targetDuration < 0.1 || targetDuration > (options.media ? 120 : 15))) {
         throw Object.assign(new Error("镜头 " + (index + 1) + " 的成片时长无效"), { status: 400 });
       }
@@ -657,6 +669,8 @@ export function createProductionManager(options: {
         nodeId: String(shot.generationNodeId || ""),
         modelId: selectedModel?.id || requestedModelId,
         jobId: !forceRegenerate && typeof shot.jobId === "string" && shot.status !== "done" ? shot.jobId : undefined,
+        jobTiming: !forceRegenerate && typeof shot.jobId === "string" && shot.status !== "done" && shot.jobTiming && typeof shot.jobTiming === "object"
+          ? shot.jobTiming as ProductionShot["jobTiming"] : undefined,
         clientRequestId: !forceRegenerate && typeof shot.clientRequestId === "string" && shot.status === "running" ? shot.clientRequestId : undefined,
         continuityFrom: typeof shot.continuityFrom === "string" ? shot.continuityFrom : predecessors.get(String(shot.shotId || shot.id)),
         number: index + 1,
@@ -668,6 +682,7 @@ export function createProductionManager(options: {
         input: {
           prompt: submittedPrompt,
           ratio: String(params.ratio || storyboard?.ratio || "16:9"),
+          resolution: selectedModel?.resolution || (typeof params.resolution === 'string' ? params.resolution : storyboard?.videoResolution),
           duration: selectedModel?.duration ?? [5, 10, 15].reduce((best, value) => Math.abs(value - Number(params.duration || shot.duration || 5)) < Math.abs(best - Number(params.duration || shot.duration || 5)) ? value : best, 5),
           fps: 24,
         },
@@ -715,6 +730,13 @@ export function createProductionManager(options: {
       ...(durationSettings ? { durationSettings } : {}),
       videoFit: assistant?.fit || (ordinaryMerge?.data?.videoFit === 'cover' ? 'cover' : 'contain'),
       ...(!assistant && (ordinaryMerge?.data?.videoFit || durationSettings) ? { agentOutput: defaultVideoOutput(ordinaryMerge?.data?.outputRatio || storyboard?.ratio || shots[0]?.input.ratio) } : {}),
+      ...(!assistant && (typeof ordinaryMerge?.data?.outputResolution === 'string' || typeof storyboard?.videoResolution === 'string') ? { agentOutput: (() => {
+        const resolution = typeof ordinaryMerge?.data?.outputResolution === 'string' ? ordinaryMerge.data.outputResolution : storyboard?.videoResolution;
+        const dimensions = resolution === 'model-default' ? defaultVideoOutput(ordinaryMerge?.data?.outputRatio || storyboard?.ratio || shots[0]?.input.ratio)
+          : targetDimensions(String(resolution), String(ordinaryMerge?.data?.outputRatio || storyboard?.ratio || shots[0]?.input.ratio || '16:9'));
+        if (!dimensions) throw new Error('成片分辨率无效，请重新选择');
+        return { ...dimensions, fps: 24 };
+      })() } : {}),
       ...(!assistant && !hasManagedNodes && document?.meta?.agentProject && ordinaryMerge?.data?.agentOutput ? { agentOutput: (() => {
         const value = ordinaryMerge.data.agentOutput as Record<string, number>;
         if (![value.width, value.height].every(n => Number.isInteger(n) && n! >= 128 && n! <= 4096 && n! % 2 === 0)
@@ -738,7 +760,7 @@ export function createProductionManager(options: {
     let job = shot.jobId ? await options.media.refresh(shot.jobId) : await options.media.submit({
       clientRequestId: shot.clientRequestId ||= `production-${createHash("sha256").update(`${project.id}:${state.createdAt}:${shot.id}`).digest("hex")}`,
       taskType: "video", modelId: shot.modelId, projectId: project.id, canvasId: state.canvasId, nodeId: shot.nodeId || shot.id,
-      prompt: shot.input.prompt, params: { ratio: shot.input.ratio, duration: shot.input.duration, fps: shot.input.fps, seed: shot.input.seed },
+      prompt: shot.input.prompt, params: { ratio: shot.input.ratio, duration: shot.input.duration, fps: shot.input.fps, seed: shot.input.seed, resolution: shot.input.resolution },
       ...(shot.referenceImageUrl && shot.framing?.fitMode ? { firstFrameFraming: { ...shot.framing, fitMode: shot.framing.fitMode } } : {}),
       freezeReferences: true, lastFrame: shot.lastFrame,
       ...(shot.referenceImageUrl ? { firstFrame: { url: shot.referenceImageUrl, name: shot.referenceImageName } } : {}),
@@ -750,6 +772,7 @@ export function createProductionManager(options: {
       return failed;
     });
     shot.jobId = job.jobId;
+    shot.jobTiming = { runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt };
     shot.modelId = job.modelId;
     shot.promptId = job.remoteJobId;
     shot.status = "running";
@@ -760,6 +783,7 @@ export function createProductionManager(options: {
       assertNotStopping(state, runtime.controller.signal);
       await sleep(2_000, runtime.controller.signal);
       job = await options.media.refresh(job.jobId);
+      shot.jobTiming = { runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt };
       shot.promptId = job.remoteJobId;
       if (state.status !== "paused" && job.status === "checking") {
         state.status = "checking";
@@ -781,7 +805,7 @@ export function createProductionManager(options: {
     shot.file = undefined;
     shot.status = "done";
     shot.error = undefined;
-    rememberCompletedVersion(shot);
+    rememberCompletedVersion(shot, "production", job);
     queueVideoFrames(project, shot);
     const completed = state.shots.filter((item) => item.status === "done").length;
     state.progress = Math.round((completed / state.shots.length) * 85);
@@ -1174,6 +1198,7 @@ export function createProductionManager(options: {
       if (shot.jobId && options.media && ["failed", "cancelled", "detached"].includes(options.media.get(shot.jobId).status)) {
         shot.previousJobIds = [...new Set([...(shot.previousJobIds || []), shot.jobId])];
         shot.jobId = undefined;
+        shot.jobTiming = undefined;
         shot.promptId = undefined;
         shot.clientRequestId = `production-retry-${randomUUID()}`;
         shot.submissionUncertain = false;
@@ -1197,7 +1222,7 @@ export function createProductionManager(options: {
         shot.url = result.assets[0].url; shot.status = "done"; shot.error = undefined; return;
       }
       shot.previousJobIds = [...new Set([...(shot.previousJobIds || []), shot.jobId])];
-      shot.jobId = undefined; shot.clientRequestId = undefined; shot.promptId = undefined; shot.status = "pending"; shot.error = undefined;
+      shot.jobId = undefined; shot.jobTiming = undefined; shot.clientRequestId = undefined; shot.promptId = undefined; shot.status = "pending"; shot.error = undefined;
       return;
     }
     const promptId = shot.promptId;

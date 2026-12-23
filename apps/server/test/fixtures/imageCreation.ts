@@ -162,6 +162,8 @@ export async function imageCreationFixture(directory: string, webDirectory?: str
     ['dall-e-3', 'DALL-E 3', 'dall-e-3', 'image', 'openai-images'],
     ['cloud-video', '云端视频模型', 'MiniMaxAI/MiniMax-H3', 'video', 'siliconflow-video'],
   ]) store.addModel('fixture-provider', { displayName: name, modelKey: key, enabled: true, routes: [{ taskType, adapterType, enabled: true, params: {} }] }, id);
+  store.addModel('fixture-provider', { displayName: '本地 MiniMax H3', modelKey: 'minimax-h3-local', enabled: true,
+    routes: [{ taskType: 'video', adapterType: 'comfyui-h3-video', enabled: true, params: { durations: [5, 10, 15], fps: 24, firstFrame: true } }] }, 'local-h3-video');
   store.saveDefaults({ text: 'text-a', image: 'checkpoint', video: '', textMode: 'model' });
   const fixture = { runtime, mock, controls, textRequests, imageRequests, videoRequests, store, async close() {
     for (let i = 0; i < 200 && fixture.runtime.app.locals.hasActiveTasks?.(); i++) await Bun.sleep(20);

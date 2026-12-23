@@ -24,6 +24,7 @@ import { projectFileKind, isProjectSystemPath } from '../../../shared/projectFil
 import { writeProjectAsset } from './projectAssets';
 import { referenceError } from '../../../shared/canvasInputs';
 import { generatedDurationCanCover } from '../../../shared/durationPlanning';
+import { targetDimensions } from '../../../shared/resolutionProfiles';
 
 type Project = { id: string; name: string; directory: string };
 type Canvas = { id: string; projectId: string; name: string; file: string };
@@ -39,6 +40,7 @@ const defaults = defaultAgentSettings();
 export const agentSettingsSchema = z.object({ text: z.string().max(128).default(''), image: z.string().max(128).default(''), video: z.string().max(128).default(''),
   imageUnderstanding: z.enum(['auto','required','off']).default('auto'), textTimeoutSeconds: z.number().int().min(1).max(1200).default(300),
   ratio: z.enum(['16:9','9:16','1:1','4:3','3:4']).default('16:9'), imageRatio: z.enum(['16:9','9:16','1:1','3:2','2:3','4:3','3:4']).default('16:9'),
+  imageResolution: z.enum(['model-default','240p','480p','720p','1080p','1440p','2160p']).default('model-default'), videoResolution: z.enum(['model-default','240p','480p','720p','768p','1080p','1440p','2160p']).default('model-default'),
   videoFit: z.enum(['cover','contain']).default('cover'),
   useImages: z.boolean().default(true), mode: z.enum(['auto','staged']).default('auto'), executionMode: z.enum(['plan','staged','auto']).default('plan'), maxTasks: z.number().int().min(1).max(120).default(48), targetDuration: z.number().min(0).max(600).default(0),
   durationMode: z.enum(['approximate','strict']).default('approximate'), durationMin: z.number().min(0).max(600).default(0), durationMax: z.number().min(0).max(600).default(0) }).refine(value => (!value.durationMin && !value.durationMax) || !!value.targetDuration && value.durationMin > 0 && value.durationMin <= value.targetDuration && value.targetDuration <= value.durationMax,
@@ -576,7 +578,7 @@ export function createAgentProjectManager(d: Dependencies) {
     references=[...new Map(references.map(r=>[r.url,r])).values()];
     const prompt=asset?asset.prompt:[shot!.prompt||shot!.script,`画面：${shot!.script}`,state.artifacts.characters&&`人物：${state.artifacts.characters}`,state.artifacts.setting&&`场景：${state.artifacts.setting}`,state.artifacts.style&&`风格：${state.artifacts.style}`,shot!.camera&&`运镜：${shot!.camera}`,shot!.narration&&`声音：${shot!.narration}`,shot!.subtitle&&'字幕由后期叠加，画面预留安全区，不在图像中生成字幕'].filter(Boolean).join('\n');
     const input:MediaJobInput={clientRequestId:randomUUID(),projectId:state.projectId,canvasId:state.canvasId,nodeId:agentNodeId(kind,targetId),taskType:kind==='video'?'video':'image',prompt,
-      params:kind==='video'?{ratio:state.settings.ratio,duration:previousDuration ?? shot!.duration,fps:state.artifacts.output.fps}:{ratio:state.settings.imageRatio,count:1},freezeReferences:true,
+      params:kind==='video'?{ratio:state.settings.ratio,duration:previousDuration ?? shot!.duration,fps:state.artifacts.output.fps,resolution:shot!.videoResolution || state.settings.videoResolution}:{ratio:state.settings.imageRatio,count:1,...((asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution)!=='model-default'?{resolution:asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution}:{}),background:'auto'},freezeReferences:true,
       ...(kind==='video' && references[0] ? { firstFrameFraming: { ...shot!.framing, fitMode: shot!.framing?.fitMode || state.settings.videoFit || 'cover' } } : {}),
       ...(kind==='video'?{firstFrame:references[0]}:{images:references})};
     const signature=hash({kind,targetId,prompt,references:references.map(r=>r.url),params:input.params,framing:input.firstFrameFraming,model:state.settings[input.taskType]});
@@ -623,6 +625,7 @@ export function createAgentProjectManager(d: Dependencies) {
     }
     while(job){
       state=read(projectId);task=state.tasks.find(t=>t.id===taskId)!;task.jobId=job.jobId;task.status=job.status;task.url=job.assets[0]?.url;task.error=job.error;
+      task.runStartedAt=job.runStartedAt;task.elapsedMs=job.elapsedMs;task.finishedAt=job.finishedAt;
       if (kind === 'video') { task.metadata = job.assets[0]?.metadata; task.firstFrameInfo = job.firstFrameInfo; }
       if(task.status==='succeeded'&&task.url){
         const before=state.selections[`${kind}:${targetId}`];
@@ -688,7 +691,7 @@ export function createAgentProjectManager(d: Dependencies) {
     })};
   }
   function filmSignature(state:AgentState){
-    return hash({output:state.artifacts.output,fit:state.settings.videoFit || 'cover',duration:{mode:state.settings.durationMode,target:state.settings.targetDuration,min:state.settings.durationMin,max:state.settings.durationMax},shots:state.artifacts.shots.map(shot=>({id:shot.id,duration:shot.duration,subtitle:shot.subtitle,framing:shot.framing,video:selectedTask(state,'video',shot.id)?.id}))});
+    return hash({output:state.artifacts.output,resolution:state.settings.videoResolution,fit:state.settings.videoFit || 'cover',duration:{mode:state.settings.durationMode,target:state.settings.targetDuration,min:state.settings.durationMin,max:state.settings.durationMax},shots:state.artifacts.shots.map(shot=>({id:shot.id,duration:shot.duration,subtitle:shot.subtitle,framing:shot.framing,video:selectedTask(state,'video',shot.id)?.id}))});
   }
   async function mergeAgentFilm(projectId:string,signal:AbortSignal){
     const state=read(projectId),signature=filmSignature(state),p=project(projectId),canvas=d.canvas(state.canvasId)!;
@@ -696,7 +699,9 @@ export function createAgentProjectManager(d: Dependencies) {
     const matching=state.run!.filmSignature===signature&&state.run!.filmCreatedAt===production?.createdAt&&production?.canvasId===state.canvasId;
     if(d.production.isActive(projectId)&&!matching)throw modelError('PRODUCTION_BUSY','当前工程已有其他合成任务，请等待完成',409);
     const reusable=matching&&(d.production.isActive(projectId)||production?.status==='done'&&!!d.production.summary(p)?.outputUrl);
-    if(!reusable){production=d.production.remix(p,canvas,{shotIds:state.artifacts.shots.map(shot=>shot.id),mergeNodeId:agentNodeId('film','root'),output:state.artifacts.output,fit:state.settings.videoFit || 'cover',durationSettings:state.settings});state.run!.filmSignature=signature;state.run!.filmCreatedAt=production.createdAt;persist(state);}
+    const dimensions = targetDimensions(state.settings.videoResolution, state.settings.ratio);
+    const filmOutput = dimensions ? { ...dimensions, fps: state.artifacts.output.fps } : state.artifacts.output;
+    if(!reusable){production=d.production.remix(p,canvas,{shotIds:state.artifacts.shots.map(shot=>shot.id),mergeNodeId:agentNodeId('film','root'),output:filmOutput,fit:state.settings.videoFit || 'cover',durationSettings:state.settings});state.run!.filmSignature=signature;state.run!.filmCreatedAt=production.createdAt;persist(state);}
     const syncDurations=()=>{
       if(!production)return;const current=read(projectId);let changed=false;
       for(const shot of production.shots){const task=selectedTask(current,'video',shot.id);if(task&&task.url===shot.url&&shot.metadata&&hash(task.metadata)!==hash(shot.metadata)){task.metadata=shot.metadata;changed=true;}}
@@ -714,17 +719,17 @@ export function createAgentProjectManager(d: Dependencies) {
   }
   function preflight(state:AgentState){
     const projectId=state.projectId;
-      const check=(kind:'image'|'video',count:number,duration=5)=>{
+      const check=(kind:'image'|'video',count:number,duration=5,target:{imageResolution?:string;videoResolution?:string}={})=>{
         const input:MediaJobInput={clientRequestId:'preflight',projectId,canvasId:state.canvasId,nodeId:'preflight',taskType:kind,prompt:'模型能力检查',freezeReferences:true,
-          params:kind==='image'?{ratio:state.settings.imageRatio,count:1}:{ratio:state.settings.ratio,duration,fps:state.artifacts.output.fps},
+          params:kind==='image'?{ratio:state.settings.imageRatio,count:1,...((target.imageResolution || state.settings.imageResolution)!=='model-default'?{resolution:target.imageResolution || state.settings.imageResolution}:{})}:{ratio:state.settings.ratio,duration,fps:state.artifacts.output.fps,resolution:target.videoResolution || state.settings.videoResolution},
           ...(kind==='image'?{images:Array.from({length:count},(_,i)=>({url:'preflight-reference-'+i}))}:count?{firstFrame:{url:'preflight-first-frame'}}:{})};
         selectAgentModel(d.store,kind,{projectId,override:state.settings[kind],input});
       };
-      for(const asset of state.artifacts.assets)if(!asset.adoptedReferenceId&&!asset.locked)check('image',state.settings.useImages?new Set(asset.referenceIds).size+Number(!!asset.parentId):0);
+      for(const asset of state.artifacts.assets)if(!asset.adoptedReferenceId&&!asset.locked)check('image',state.settings.useImages?new Set(asset.referenceIds).size+Number(!!asset.parentId):0,5,asset);
       for(const shot of state.artifacts.shots.filter(s=>!state.run!.scopeShotId||s.id===state.run!.scopeShotId))if(!shot.locked){
         const references=new Set([...shot.referenceIds,...shot.assetIds.map(id=>state.artifacts.assets.find(a=>a.id===id)?.adoptedReferenceId||'asset:'+id)]);
-        check('image',state.settings.useImages?references.size:0);
-        if(state.run!.goal!=='images')check('video',Number(state.settings.useImages),shot.duration);
+        check('image',state.settings.useImages?references.size:0,5,shot);
+        if(state.run!.goal!=='images')check('video',Number(state.settings.useImages),shot.duration,shot);
       }
   }
   function referencePreflight(projectId:string,raw:unknown){
@@ -733,14 +738,14 @@ export function createAgentProjectManager(d: Dependencies) {
     const space:AgentState=input.canvasId===state.canvasId?state:{...state,...(state.workspaces?.[input.canvasId]||emptyWorkspace(projectId,input.canvasId))};
     const useImages=input.useImages??state.settings.useImages;
     const targets=input.kind==='image'?[
-      ...space.artifacts.assets.filter(asset=>!asset.locked&&!asset.adoptedReferenceId).map(asset=>({id:asset.id,title:asset.title,count:useImages?new Set([...asset.referenceIds,...(asset.parentId?['parent:'+asset.parentId]:[])]).size:0})),
-      ...space.artifacts.shots.filter(shot=>!shot.locked).map(shot=>({id:shot.id,title:shot.title,count:useImages?new Set([...shot.referenceIds,...shot.assetIds.map(id=>'asset:'+id)]).size:0}))
-    ]:space.artifacts.shots.filter(shot=>!shot.locked).map(shot=>({id:shot.id,title:shot.title,count:useImages?1:0}));
+      ...space.artifacts.assets.filter(asset=>!asset.locked&&!asset.adoptedReferenceId).map(asset=>({id:asset.id,title:asset.title,resolution:asset.imageResolution || state.settings.imageResolution,count:useImages?new Set([...asset.referenceIds,...(asset.parentId?['parent:'+asset.parentId]:[])]).size:0})),
+      ...space.artifacts.shots.filter(shot=>!shot.locked).map(shot=>({id:shot.id,title:shot.title,resolution:shot.imageResolution || state.settings.imageResolution,count:useImages?new Set([...shot.referenceIds,...shot.assetIds.map(id=>'asset:'+id)]).size:0}))
+    ]:space.artifacts.shots.filter(shot=>!shot.locked).map(shot=>({id:shot.id,title:shot.title,resolution:shot.videoResolution || state.settings.videoResolution,count:useImages?1:0}));
     if(!targets.length)return {warnings:[]};
     const warnings:{targetId:string;title:string;count:number;modelName?:string;error:string}[]=[];
     for(const target of targets){
       const sample:MediaJobInput={clientRequestId:'preflight',projectId,canvasId:input.canvasId,nodeId:'preflight',taskType:input.kind,prompt:'模型参考检查',freezeReferences:true,
-        params:input.kind==='image'?{ratio:state.settings.imageRatio,count:1}:{ratio:state.settings.ratio,duration:5,fps:space.artifacts.output.fps},
+        params:input.kind==='image'?{ratio:state.settings.imageRatio,count:1,...(target.resolution!=='model-default'?{resolution:target.resolution}:{})}:{ratio:state.settings.ratio,duration:5,fps:space.artifacts.output.fps,resolution:target.resolution},
         ...(input.kind==='image'?{images:Array.from({length:target.count},(_,index)=>({url:'preflight-reference-'+index}))}:target.count?{firstFrame:{url:'preflight-first-frame'}}:{})};
       try{
         const selected=selectAgentModel(d.store,input.kind,{projectId,override:input.modelId||state.settings[input.kind],input:sample});
@@ -996,7 +1001,7 @@ export function createAgentProjectManager(d: Dependencies) {
       return {...structuredClone(task),canvasId,targetTitle:task.targetTitle||targetTitle,canvasAvailable,targetAvailable:canvasAvailable&&!!target,targetLocked:!!target?.locked,
         selected:selectedId===task.id,needsUpdate:!!space&&staleTargets({...state,...space}).has(task.kind+':'+task.targetId),
         versions:space?.tasks.filter(candidate=>candidate.kind===task.kind&&candidate.targetId===task.targetId&&candidate.status==='succeeded'&&candidate.url)
-          .map(candidate=>({id:candidate.id,url:candidate.url!,createdAt:candidate.createdAt,params:candidate.params,firstFrameInfo:candidate.firstFrameInfo,metadata:candidate.metadata}))};
+          .map(candidate=>({id:candidate.id,url:candidate.url!,createdAt:candidate.createdAt,elapsedMs:candidate.elapsedMs,finishedAt:candidate.finishedAt,params:candidate.params,firstFrameInfo:candidate.firstFrameInfo,metadata:candidate.metadata}))};
     });
     if(agentRunning(state)){response.activeRun=structuredClone(state.run);response.activeTasks=structuredClone(state.tasks);}
     try{const selected=selectAgentChatModel(d.store,{projectId,override:state.settings.text,imageCount:state.settings.useImages?state.references.filter(ref=>ref.kind==='image'&&!ref.removedAt).length:0,mode:state.settings.imageUnderstanding});response.resolvedTextModel={id:selected.model.model.id,name:selected.model.model.displayName};}

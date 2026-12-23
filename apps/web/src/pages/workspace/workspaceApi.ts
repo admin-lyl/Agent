@@ -81,6 +81,7 @@ export type ProductionState = ProductionSummary & {
   title: string;
   canvasScope?: { shotIds: string[]; mergeNodeId: string };
   shots: Array<{
+    jobTiming?: { runStartedAt?: number; elapsedMs?: number; finishedAt?: number };
     metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
     firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
     id: string;
@@ -91,6 +92,8 @@ export type ProductionState = ProductionSummary & {
     status: "pending" | "running" | "done" | "failed";
     url?: string;
     versions?: Array<{
+      elapsedMs?: number;
+      finishedAt?: number;
       metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
       firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
       id: string;
@@ -190,7 +193,7 @@ export function getModelSetup() { return request<{ completed: boolean; presets: 
 export function completeModelSetup() { return request<{ completed: boolean }>("/api/settings/setup/complete", json({})); }
 export function discoverLocalServices(taskType?: ModelTaskType) { return request<LocalServiceCheck[]>("/api/settings/setup/discover", json({ taskType })); }
 export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults; reusedProvider?: boolean; reusedModel?: boolean }>("/api/settings/setup/connection", json(input)); }
-export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; remoteJobId?: string; effectiveParams?: Record<string, unknown>; imageRequest?: ImageRequestInfo; imageRequests?: ImageRequestInfo[]; imageProgress?: { completed: number; total: number }; canCompleteImages?: boolean; imageResult?: ImageResultInfo; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
+export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; createdAt: number; updatedAt?: number; runStartedAt?: number; elapsedMs?: number; finishedAt?: number; remoteJobId?: string; effectiveParams?: Record<string, unknown>; imageRequest?: ImageRequestInfo; imageRequests?: ImageRequestInfo[]; imageProgress?: { completed: number; total: number }; canCompleteImages?: boolean; imageResult?: ImageResultInfo; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
 export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
 export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }
 export function cancelMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/cancel`, json({})); }
