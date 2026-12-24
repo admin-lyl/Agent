@@ -253,7 +253,10 @@ test('B round media preflight checks each generation target with the selected mo
   const image=fixturePng(1);writeFileSync(join(f.project.directory,'sample.png'),image);
   const ref=(await api(path(f.project.id,'/references/files'),{path:'sample.png'})).data;
   state=(await api(path(f.project.id))).data;
-  const many=Array.from({length:5},(_,index)=>({...ref,id:'ref-'+index}));
+  const many=Array.from({length:5},(_,index)=>{
+    const name='sample-'+index+'.png';writeFileSync(join(f.project.directory,name),fixturePng(index));
+    return {...ref,id:'ref-'+index,url:'/api/projects/'+f.project.id+'/files/content?path='+encodeURIComponent(name)};
+  });
   fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify({...state,references:[...state.references,...many],artifacts:{...state.artifacts,assets:[{...state.artifacts.assets[0],referenceIds:many.map(item=>item.id)}]}}),f.project.id);
   result=await api(path(f.project.id,'/references/preflight'),{canvasId:f.canvasId,kind:'image',modelId:'checkpoint'});
   expect(result.status).toBe(200);expect(result.data.warnings[0]?.count).toBe(5);

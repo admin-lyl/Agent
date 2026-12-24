@@ -187,6 +187,7 @@ try {
   await click('生成视频', nodeSelector(sourceText.id) + ' .textActions');
   const textVideo = await newBranch('videoGeneration', before);
   assert.equal(fixture.videoRequests.length, 0);
+  await evaluate(`document.querySelector('${nodeSelector(textVideo.id)} [aria-label="编辑视频参数"]').click()`);
   await click('生成视频', nodeSelector(textVideo.id) + ' .generationPanel');
   await settleVideo(textVideo.id, 1);
   assert.equal(fixture.videoRequests[0].prompt.match(/蓝色玻璃茶杯/g).length, 1);
@@ -197,12 +198,15 @@ try {
   await click('转视频', nodeSelector(sourceImage.id) + ' .imageTools');
   const imageVideo = await newBranch('videoGeneration', before);
   assert.equal(fixture.videoRequests.length, 1);
+  await evaluate(`document.querySelector('${nodeSelector(imageVideo.id)} [aria-label="编辑视频描述"]').click()`);
   await fillNode(nodeSelector(imageVideo.id) + ' .genPrompt', '保持杯子外观，镜头缓慢推进');
   await click('生成视频', nodeSelector(imageVideo.id) + ' .generationPanel');
   await settleVideo(imageVideo.id, 2);
   assert.equal(fixture.videoRequests[1].images[0].role, 'first_frame');
-  assert.equal(fixture.videoRequests[1].images[0].url, 'data:image/png;base64,' + fixturePng(1).toString('base64'));
-  passed.push('Image attachment quick action reuses the exact project image as the new video first frame');
+  const preparedImageFrame = Buffer.from(fixture.videoRequests[1].images[0].url.split(',')[1], 'base64');
+  assert.deepEqual([preparedImageFrame.readUInt32BE(16), preparedImageFrame.readUInt32BE(20)], [1280, 720]);
+  assert.deepEqual(Buffer.from(await (await fetch(runtime.url + sourceImage.data.url)).arrayBuffer()), fixturePng(1));
+  passed.push('Image attachment quick action preserves the project source and prepares its video first frame for the requested ratio');
 
   before = await savedCanvas();
   await selectSources([sourceImage.id, sourceText.id]);
@@ -212,8 +216,13 @@ try {
   assert.deepEqual(mixedEdges.map((e: any) => e.targetHandle).sort(), ['prompt', 'reference']);
   assert.equal(fixture.imageRequests.length, 1);
   await fillNode(nodeSelector(sourceText.id) + ' textarea', '翠绿陶瓷茶杯，背景纯白。');
+  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]').click()`);
+  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceSection summary').click()`);
   await until(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceList')?.textContent.includes('翠绿陶瓷茶杯')`, 'live text reuse');
   await savedCanvas(); await send('Page.reload'); await Bun.sleep(300);
+  await until(`!!document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]')`, 'image editor restored closed');
+  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]').click()`);
+  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceSection summary').click()`);
   await until(`document.querySelectorAll('${nodeSelector(mixedImage.id)} .referenceList article').length===2`, 'reuse references survive restart');
   await click('生成图片', nodeSelector(mixedImage.id) + ' .nodeFooter');
   await until(`!!document.querySelector('${nodeSelector(mixedImage.id)} .candidate')`, 'mixed reference generation');
@@ -226,8 +235,10 @@ try {
   before = await savedCanvas();
   await selectSources([sourceImage.id, sourceText.id]); await click('生成视频', '.selectionToolbar');
   const mixedVideo = await newBranch('videoGeneration', before);
+  await evaluate(`document.querySelector('${nodeSelector(mixedVideo.id)} [aria-label="编辑视频参数"]').click()`);
   await click('生成视频', nodeSelector(mixedVideo.id) + ' .generationPanel'); await settleVideo(mixedVideo.id, 3);
-  assert.equal(fixture.videoRequests[2].images[0].url, 'data:image/png;base64,' + fixturePng(1).toString('base64'));
+  const preparedMixedFrame = Buffer.from(fixture.videoRequests[2].images[0].url.split(',')[1], 'base64');
+  assert.deepEqual([preparedMixedFrame.readUInt32BE(16), preparedMixedFrame.readUInt32BE(20)], [1280, 720]);
   assert.equal(fixture.videoRequests[2].prompt.match(/翠绿陶瓷茶杯/g).length, 1);
   const reused = await savedCanvas();
   assert.equal(reused.nodes.filter((n: any) => n.data.attachmentId).length, 2, 'Reuse must not duplicate source attachments');

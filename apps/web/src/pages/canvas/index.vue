@@ -225,7 +225,7 @@ import { readAssistantUi, updateAssistantUi } from './agent/assistantUi';
 import toonflowAgentButton from './agent/toonflowAgentButton.vue';
 import { agentContextKey } from './agent/agentContext';
 import { agentRequest } from './agent/agentApi';
-import { agentRunning, type AgentState } from '../../../../../shared/agentProject';
+import { agentNodeId, agentRunning, type AgentState } from '../../../../../shared/agentProject';
 import { agentVisibility, agentLayoutVersion, planAgentLayout, type LayoutNode } from '../../../../../shared/agentLayout';
 import { agentLayoutContextKey } from './agent/layoutContext';
 import assetLibrary from "./components/assetLibrary.vue";
@@ -601,6 +601,30 @@ provide(canvasNodeActionsKey, {
   },
   branchInputs,
   flushSave,
+  prepareShotImage(nodeId) {
+    const source=nodes.value.find(node=>node.id===nodeId);
+    if(!source||source.data.agentManaged)return;
+    history.commit();
+    const shotId=source.data.shotId||'canvas-shot-'+source.id;
+    source.data.shotId=shotId;
+    let image=nodes.value.find(node=>node.type==='imageGeneration'&&node.data.shotId===shotId&&!node.data.agentManaged);
+    if(!image){
+      image=createNode('imageGeneration',{x:source.position.x,y:source.position.y+460});
+      if(source.parentNode)image.parentNode=source.parentNode;
+      Object.assign(image.data,{projectId:props.projectId,canvasId:props.canvasId,shotId,assetIds:[...(source.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(source.data.characterLooks||[])),label:(source.data.label||'本镜')+' · 分镜图',prompt:[source.data.script||source.data.videoPrompt||source.data.prompt,'生成本镜剧情的场景化分镜图，保持所选人物、服装、场景和道具一致。'].filter(Boolean).join('\n'),params:{ratio:agentState.value?.settings.imageRatio||'16:9',count:1}});
+      nodes.value.push(image);
+      const script=nodes.value.find(node=>node.type==='storyboardShot'&&node.data.shotId===shotId);
+      if(script)edges.value.push({id:crypto.randomUUID(),source:script.id,target:image.id,sourceHandle:'text',targetHandle:'prompt'});
+    }
+    const video=nodes.value.find(node=>node.type==='videoGeneration'&&node.data.shotId===shotId&&!node.data.agentManaged);
+    if(video&&!video.data.referenceImageUrl&&!edges.value.some(edge=>edge.target===video.id&&['image','reference'].includes(edge.targetHandle||''))){
+      edges.value.push({id:crypto.randomUUID(),source:image.id,target:video.id,sourceHandle:'image',targetHandle:'image'});video.data.referenceMode='live';
+    }
+    deselectAll();image.selected=true;
+    const targetId=image.id;
+    void nextTick().then(()=>flow.fitView({nodes:[targetId],padding:.5,maxZoom:1,duration:250}));
+    ElMessage.info('已准备本镜分镜图。生成并采用后可作视频首帧；已有首帧和连线会保留。');
+  },
   adoptImage(sourceId, batch, asset, video = false) {
     const source = nodes.value.find(n => n.id === sourceId);
     if (!source) return;
@@ -613,9 +637,24 @@ provide(canvasNodeActionsKey, {
         params: Object.fromEntries(Object.entries({ ...batch.params, ...batch.effectiveParams }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')) };
       nodes.value.push(image);
     }
+    if(source.data.shotId)Object.assign(image.data,{shotId:source.data.shotId,assetBindingSourceNodeId:source.id});
+    if (video && source.data.shotId) {
+      const existing=nodes.value.find(node=>node.type==='videoGeneration'&&!node.data.agentManaged&&node.data.shotId===source.data.shotId);
+      if(existing){
+        if(!existing.data.referenceImageUrl&&!edges.value.some(edge=>edge.target===existing.id&&['image','reference'].includes(edge.targetHandle||''))){
+          edges.value.push({id:crypto.randomUUID(),source:image.id,target:existing.id,sourceHandle:'image',targetHandle:'image'});
+          existing.data.referenceMode='live';
+          ElMessage.success('已将本镜采用图片连接到原视频节点');
+        }else ElMessage.info('本镜已有视频节点和首帧；已保留原连线，请在视频节点核对参考');
+        deselectAll();existing.selected=true;
+        void nextTick().then(()=>flow.fitView({nodes:[existing.id],padding:.5,maxZoom:1,duration:250}));
+        return;
+      }
+    }
     if (video) {
       const node = createNode('videoGeneration', { x: image.position.x + 310, y: image.position.y });
       node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
+      if(source.data.shotId)Object.assign(node.data,{shotId:source.data.shotId,assetIds:[...(source.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(source.data.characterLooks||[]))});
       nodes.value.push(node);
       edges.value.push({ id: crypto.randomUUID(), source: image.id, target: node.id, sourceHandle: 'image', targetHandle: 'image' });
       // Follow the adopted image; submission saves its immutable input snapshot.
@@ -640,12 +679,26 @@ function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration'
     return;
   }
   const ready = sources.filter(source => !!source);
+  if(type==='videoGeneration'){
+    const shotIds=[...new Set(ready.map(source=>source.data?.shotId).filter((id):id is string=>typeof id==='string'&&!!id))];
+    if(shotIds.length===1){
+      const existing=nodes.value.find(node=>node.type==='videoGeneration'&&!node.data.agentManaged&&node.data.shotId===shotIds[0]);
+      if(existing){
+        ElMessage.info('本镜已有视频节点，已定位原节点；请在该节点调整首帧或生成新版本');
+        deselectAll();existing.selected=true;
+        void nextTick().then(()=>flow.fitView({nodes:[existing.id],padding:.5,maxZoom:1,duration:250}));
+        return existing;
+      }
+    }
+  }
   history.commit();
   const node = createNode(type, {
     x: Math.max(...ready.map(source => source.computedPosition.x + (source.dimensions.width || 320))) + 80,
     y: Math.min(...ready.map(source => source.computedPosition.y)),
   });
   node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
+  const boundSource=ready.find(source=>source.data?.shotId&&!source.data.agentManaged);
+  if(boundSource)Object.assign(node.data,{shotId:boundSource.data.shotId,assetIds:[...(boundSource.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(boundSource.data.characterLooks||[]))});
   // Stack branches instead of hiding a prior branch under a new node.
   for (const other of [...flow.getNodes.value].sort((a, b) => a.computedPosition.y - b.computedPosition.y)) {
     if (Math.abs(other.computedPosition.x - node.position.x) < 300 && Math.abs(other.computedPosition.y - node.position.y) < 320) node.position.y = other.computedPosition.y + (other.dimensions.height || 300) + 80;
@@ -1095,6 +1148,10 @@ function openToolbarAddMenu(event: MouseEvent) {
 async function focusDocumentNode(id: string) {
   activeView.value = 'canvas';
   const target = nodes.value.find(node => node.id === id);
+  if(!target){
+    const asset=agentState.value?.artifacts.assets.find(item=>agentNodeId('asset',item.id)===id);
+    if(asset){agentVisible.value=true;await nextTick();assistantPanel.value?.openAsset(asset.id);return;}
+  }
   const parent = nodes.value.find(node => node.id === target?.parentNode);
   if (parent?.data.layoutCollapsed) { parent.data.layoutCollapsed = false; await measureAgentLayout(); }
   if (target?.hidden && onlyProblemNodes.value) onlyProblemNodes.value = false;

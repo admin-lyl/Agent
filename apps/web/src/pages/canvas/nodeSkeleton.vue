@@ -25,6 +25,7 @@
       <span v-if="detail" class="titleDetail" dir="ltr">{{ detail }}</span>
       <span v-if="statusTimingLabel" class="statusTiming" role="note">{{ statusTimingLabel }}</span>
       <div v-if="!data.agentManaged" class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
+        <el-button v-if="$slots.bottom && bottomPanelMode === 'manual'" class="panelToggle" text size="small" :aria-expanded="bottomPanelOpen" :aria-controls="`node-panel-${id}`" :aria-label="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`" :title="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`" @click.stop="bottomPanelOpen = !bottomPanelOpen">{{ bottomPanelOpen ? '收起' : bottomPanelLabel }}</el-button>
         <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本" @click.stop="actions?.duplicateNode(id)" />
         <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)" />
         <el-button text :icon="IconDots" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event)" />
@@ -71,12 +72,18 @@
         @dblclick.stop />
     </div>
     <div
-      v-if="nodeSelected && $slots.bottom"
+      v-if="$slots.bottom && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
+      :id="`node-panel-${id}`"
       class="nodeBottomPanel nodrag nopan nowheel"
       :style="panelStyle"
+      @keydown.esc.stop="bottomPanelMode === 'manual' && (bottomPanelOpen = false)"
       @pointerdown.stop
       @dblclick.stop
       @wheel.stop>
+      <header v-if="bottomPanelMode === 'manual'" class="panelHeading">
+        <strong>{{ data.label }} · {{ bottomPanelLabel }}</strong>
+        <el-button text size="small" aria-label="关闭编辑面板" @click.stop="bottomPanelOpen = false">收起</el-button>
+      </header>
       <slot name="bottom" />
     </div>
   </div>
@@ -90,7 +97,7 @@ import { specOf, type H3NodeData, type NodeType } from "./nodeSpecs";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { generationDurationLabel, type GenerationTiming } from "../../../../../shared/generationTiming";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   id: string;
   data: H3NodeData;
   selected?: boolean;
@@ -98,7 +105,9 @@ const props = defineProps<{
   detail?: string;
   statusTiming?: GenerationTiming;
   statusTimingStatus?: 'running' | 'succeeded' | 'stopped';
-}>();
+  bottomPanelMode?: 'selected' | 'manual';
+  bottomPanelLabel?: string;
+}>(), { bottomPanelMode: 'selected', bottomPanelLabel: '编辑' });
 const timingNow = ref(Date.now());
 let timingClock: ReturnType<typeof setInterval> | undefined;
 watch(() => props.statusTimingStatus === 'running' && !!props.statusTiming?.runStartedAt, active => {
@@ -111,6 +120,15 @@ const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
 const spec = computed(() => specOf(props.nodeType)!);
 const nodeSelected = computed(() => !!props.selected);
+const bottomPanelOpen = defineModel<boolean>('panelOpen', { default: false });
+watch(nodeSelected, selected => { if (!selected) bottomPanelOpen.value = false; });
+watch(bottomPanelOpen, open => {
+  if (!open || props.bottomPanelMode !== 'manual') return;
+  const node = flow.findNode(props.id);
+  if (!node) return;
+  flow.removeSelectedNodes(flow.getSelectedNodes.value.filter(item => item.id !== props.id));
+  flow.addSelectedNodes([node]);
+});
 const panelStyle = computed(() => {
   const node = flow.findNode(props.id);
   if (!node || !nodeSelected.value) return {};
@@ -219,6 +237,21 @@ function finishResize() {
   box-shadow: var(--el-box-shadow-light);
 }
 
+.panelHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -7px -8px 10px 0;
+  font-size: 12px;
+}
+
+.panelHeading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .nodeSkeleton .titleBar {
   position: relative;
   display: grid;
@@ -314,6 +347,13 @@ function finishResize() {
   height: 24px;
   margin: 0;
   padding: 0;
+}
+
+.nodeSkeleton .nodeActions :deep(.panelToggle) {
+  width: auto;
+  min-width: 42px;
+  padding: 0 5px;
+  font-size: 11px;
 }
 
 .nodeSkeleton .cardContainer {

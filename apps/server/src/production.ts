@@ -29,6 +29,7 @@ export type ProductionShot = {
   jobId?: string;
   jobTiming?: { runStartedAt?: number; elapsedMs?: number; finishedAt?: number };
   previousJobIds?: string[];
+  assetBindingSignature?: string;
   abandonedPromptIds?: string[];
   clientRequestId?: string;
   number: number;
@@ -65,6 +66,7 @@ export type ProductionShot = {
 };
 
 export type VideoVersion = {
+  jobId?: string;
   runStartedAt?: number;
   elapsedMs?: number;
   finishedAt?: number;
@@ -291,6 +293,7 @@ function videoVersionsFrom(value: unknown): VideoVersion[] {
     seen.add(id);
     versions.push({
       id, url,
+      ...(typeof record.jobId === 'string' ? { jobId: record.jobId } : {}),
       ...(typeof record.promptId === "string" ? { promptId: record.promptId } : {}),
       createdAt: Number(record.createdAt) || Date.now(),
       ...(Number.isFinite(record.elapsedMs) ? { elapsedMs: Number(record.elapsedMs), finishedAt: Number(record.finishedAt) || undefined } : {}),
@@ -314,6 +317,7 @@ function rememberCompletedVersion(shot: ProductionShot, source: VideoVersion["so
   const id = shot.promptId || `output-${createHash("sha256").update(shot.url).digest("hex").slice(0, 16)}`;
   const version: VideoVersion = {
     id, url: shot.url, promptId: shot.promptId, createdAt: Date.now(),
+    ...(shot.jobId?{jobId:shot.jobId}:{}),
     ...(timing?.finishedAt ? { elapsedMs: timing.elapsedMs, finishedAt: timing.finishedAt } : {}),
     prompt: shot.basePrompt ?? shot.input.prompt, effectivePrompt: shot.input.prompt, model: shot.modelId || "minimax-h3-local",
     params: { ratio: shot.input.ratio || "16:9", duration: shot.input.duration || 5, fps: shot.input.fps || 24 },
@@ -366,6 +370,7 @@ export function createProductionManager(options: {
   onVideoReady?: (projectId: string, url: string) => void;
   createClient?: () => ReturnType<typeof createH3Client>;
   media?: ReturnType<typeof createModelMedia>;
+  validateCanvasVideo?: (projectId:string,canvasId:string,nodeId:string,firstFrameUrl?:string)=>string|undefined;
   resolveModel?: (modelId: string | undefined, projectId: string, targetDuration: number, requestedDuration?: number, params?: { ratio: string; resolution?: string }) => { id: string; duration: number; resolution?: string };
 }) {
   type Runtime = { controller: AbortController; client: ReturnType<typeof createH3Client>; started: boolean; finished: boolean; submitting: boolean };
@@ -640,6 +645,8 @@ export function createProductionManager(options: {
         if (resolved.images.length > 2) throw new Error(`镜头 ${index + 1} 的首尾帧最多使用两张图片`);
         prompt = resolved.prompt; referenceImageUrl = resolved.images[0]?.url; referenceImageName = resolved.images[0]?.name; lastFrame = resolved.images[1];
       }
+      const assetBindingSignature=inputNode&&!inputNode.data?.agentManaged&&(!existingFile&&!existingAsset||forceRegenerate)
+        ? options.validateCanvasVideo?.(project.id,canvas.id,inputNode.id!,referenceImageUrl):undefined;
       const referenceSourceType = referenceImageUrl
         ? (shot.referenceSourceType === "imageNode" || shot.referenceSourceType === "tailFrame" || shot.referenceSourceType === "legacy" ? shot.referenceSourceType : "legacy")
         : undefined;
@@ -661,6 +668,7 @@ export function createProductionManager(options: {
         throw Object.assign(new Error("镜头 " + (index + 1) + " 的成片时长无效"), { status: 400 });
       }
       return {
+        ...(assetBindingSignature?{assetBindingSignature}:{}),
         framing: { fitMode: shot.videoFit === 'contain' ? 'contain' as const : shot.videoFit === 'cover' ? 'cover' as const : assistant?.fit,
           cropX: Number(shot.cropX ?? 0.5), cropY: Number(shot.cropY ?? 0.5) },
         metadata: selectedVersion?.metadata || shot.mediaMetadata as MediaMetadata | undefined, firstFrameInfo: selectedVersion?.firstFrameInfo,
@@ -757,6 +765,10 @@ export function createProductionManager(options: {
 
   async function waitForMedia(project: ProjectRef, state: ProductionState, shot: ProductionShot, runtime: Runtime) {
     if (!options.media) throw new Error("统一媒体任务服务未初始化");
+    if(shot.assetBindingSignature&&!shot.jobId){
+      const current=options.validateCanvasVideo?.(project.id,state.canvasId,shot.nodeId||shot.id,shot.referenceImageUrl);
+      if(current!==shot.assetBindingSignature)throw new Error('普通镜头的资产或分镜图已变化，请重新检查后制作');
+    }
     let job = shot.jobId ? await options.media.refresh(shot.jobId) : await options.media.submit({
       clientRequestId: shot.clientRequestId ||= `production-${createHash("sha256").update(`${project.id}:${state.createdAt}:${shot.id}`).digest("hex")}`,
       taskType: "video", modelId: shot.modelId, projectId: project.id, canvasId: state.canvasId, nodeId: shot.nodeId || shot.id,

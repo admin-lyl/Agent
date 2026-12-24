@@ -37,7 +37,8 @@ export function removeAgentItems(state: AgentState, targets: AgentRemovalTarget[
     throw modelError('TARGET_LOCKED', `资产「${asset.title}」已锁定，请先解锁后再移除相关内容`, 409);
   }
   state.artifacts.shots = state.artifacts.shots.filter(shot => !shots.has(shot.id)).map(shot => ({ ...shot,
-    assetIds: shot.assetIds.filter(id => !assets.has(id)), referenceIds: shot.referenceIds.filter(id => !references.has(id)) }));
+    assetIds: shot.assetIds.filter(id => !assets.has(id)), referenceIds: shot.referenceIds.filter(id => !references.has(id)),
+    characterLooks: shot.characterLooks?.filter(item=>!assets.has(item.characterId)&&!assets.has(item.lookId)).map(item=>({...item,viewIds:item.viewIds?.filter(id=>!assets.has(id))})) }));
   state.artifacts.assets = state.artifacts.assets.filter(asset => !assets.has(asset.id)).map(asset => ({ ...asset,
     parentId: assets.has(asset.parentId || '') ? undefined : asset.parentId,
     adoptedReferenceId: references.has(asset.adoptedReferenceId || '') ? undefined : asset.adoptedReferenceId,

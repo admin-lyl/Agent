@@ -127,7 +127,8 @@ export function createGenerationTaskControls(options: {
     } else {
       if (options.reworks.hasActive(job.projectId)) throw modelError('REWORK_BUSY', '项目有未完成的审片重做，请先等待完成', 409);
       const input = mediaJobInputSchema.parse({ ...job.inputSnapshot, params: job.effectiveParams || job.inputSnapshot?.params, modelId: job.modelId, clientRequestId: `task-continue-${id}`, projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId, taskType: 'video' });
-      const submission = media.submit(input);
+      input.useCanvasInputs=false;input.previewSignature=undefined;
+      const submission = media.submit(input,{sourceJobId:job.id});
       next = media.findByRequestId(input.clientRequestId);
       if (!next) {
         // Preflight failed before a provider was contacted; propagate the useful error.

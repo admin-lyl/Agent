@@ -51,13 +51,14 @@ test('review rework submits both frames from the original job and retains them i
   const f = await fixture();
   f.store.addModel(f.job.providerId, { displayName: 'Cloud frames', modelKey: 'MiniMaxAI/MiniMax-H3', enabled: true, routes: [{ taskType: 'video', adapterType: 'siliconflow-video', enabled: true, params: {} }] }, 'review-frames');
   f.store.updateJob(f.job.id, 'succeeded', { modelId: 'review-frames', inputSnapshot: { prompt: 'original motion', params: { duration: 5 }, firstFrame: { url: '/original-first.png' }, lastFrame: { url: '/original-last.png' } }, effectiveParams: { duration: 5 } });
-  let submitted: any, job: any;
-  const media = { findByRequestId: () => job, submit: async (input: any) => { submitted = input; job = { jobId: 'rework-both', status: 'succeeded', updatedAt: 100, assets: [{ kind: 'video', url: f.source.replace('original.mp4', 'reworked.mp4') }] }; return job; } };
+  let submitted: any, origin: any, job: any;
+  const media = { findByRequestId: () => job, submit: async (input: any, source: any) => { submitted = input; origin = source; job = { jobId: 'rework-both', status: 'succeeded', updatedAt: 100, assets: [{ kind: 'video', url: f.source.replace('original.mp4', 'reworked.mp4') }] }; return job; } };
   const reworks = createVideoReworks({ store: f.store, media: media as never, reviews: createVideoReviews({ db: f.runtime.database, projectExists: () => true, frames: () => f.frames }), findCanvas: () => ({ id: 'fixture-canvas', projectId: f.project.id, file: f.canvasFile }), productionBusy: () => false, touch() {} });
   const preview = reworks.preview(f.project.id, f.frames.id, f.context);
   expect(preview.referenceUrl).toBe('/original-first.png'); expect(preview.lastFrameUrl).toBe('/original-last.png');
   const result = reworks.submit(f.project.id, f.frames.id, { ...f.context, id: crypto.randomUUID(), fingerprint: preview.fingerprint });
   expect(submitted.firstFrame.url).toBe('/original-first.png'); expect(submitted.lastFrame.url).toBe('/original-last.png');
+  expect(origin).toEqual({ sourceJobId: f.job.id });
   expect(result.version).toMatchObject({ referenceImageUrl: '/original-first.png', lastFrameImageUrl: '/original-last.png' });
   expect(result.sourceVersion.lastFrameImageUrl).toBe('/original-last.png');
 }, 30_000);
@@ -157,6 +158,12 @@ test('a historical version supplies its own complete snapshot when the source jo
   expect(preview.params).toMatchObject({ duration: 10, ratio: '1:1' });
   expect(preview.prompt).toStartWith('历史版本完整提示词');
   expect(f.controls.submissions).toBe(0);
+  let submitted: any, origin: unknown = 'not-called', job: any;
+  const media = { findByRequestId: () => job, submit: async (input: any, source: unknown) => { submitted = input; origin = source; job = { jobId: 'legacy-version-rework', status: 'running', assets: [] }; return job; } };
+  const reworks = createVideoReworks({ store: f.store, media: media as never, reviews: createVideoReviews({ db: f.runtime.database, projectExists: () => true, frames: () => f.frames }), findCanvas: () => ({ id: 'fixture-canvas', projectId: f.project.id, file: f.canvasFile }), productionBusy: () => false, touch() {} });
+  reworks.submit(f.project.id, f.frames.id, { ...f.context, id: crypto.randomUUID(), fingerprint: reworks.preview(f.project.id, f.frames.id, f.context).fingerprint });
+  expect(submitted.firstFrame.url).toBe('saved-version-reference.png');
+  expect(origin).toBeUndefined();
 }, 30_000);
 
 test('reworking an older take preserves a different currently displayed take even without a selection ID', async () => {

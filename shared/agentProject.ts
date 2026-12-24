@@ -17,11 +17,21 @@ export type AgentReference = { id: string; name: string; kind: 'image' | 'text';
   assetId?: string; jobId?: string; observed?: boolean; removedAt?: number; sourceCanvasId?: string; sourceNodeId?: string; sourceMissing?: boolean; sourceChanged?: boolean;
   sourcePath?: string; sourceRevision?: string; explicitOnly?: boolean };
 export type AgentReferenceSnapshot = Pick<AgentReference, 'id' | 'name' | 'kind' | 'url' | 'text' | 'mimeType' | 'sourcePath' | 'sourceRevision' | 'sourceCanvasId' | 'sourceNodeId'>;
+export type AgentReview = { status: 'pending' | 'approved' | 'changes_requested'; notes?: string; taskId?: string };
+export type AgentReviewRecord = AgentReview & { kind: 'asset' | 'image' | 'video'; createdAt: number };
 export type AgentAsset = { id: string; kind: 'character' | 'look' | 'view' | 'scene' | 'prop' | 'product'; title: string;
-  prompt: string; referenceIds: string[]; parentId?: string; adoptedReferenceId?: string; imageResolution?: string; locked: boolean };
+  prompt: string; referenceIds: string[]; parentId?: string; adoptedReferenceId?: string; imageResolution?: string; imageRatio?: AgentSettings['imageRatio']; locked: boolean;
+  /** A look belongs to a character; a view belongs to its exact look, character, product, prop, or scene version. */
+  storyPhase?: string; clothing?: string; hairMakeup?: string; accessories?: string; designRationale?: string;
+  viewAngle?: 'front' | 'side' | 'back' | 'face' | 'detail' | 'triptych' | 'other';
+  review?: AgentReview; reviewHistory?: AgentReviewRecord[] };
+export type AgentCharacterLook = { characterId: string; lookId: string; viewIds?: string[] };
 export type AgentShot = { id: string; title: string; scene: string; script: string; prompt: string; duration: number;
   framing?: import('./videoPresentation').VideoFraming; imageResolution?: string; videoResolution?: string;
-  camera: string; narration: string; subtitle: string; assetIds: string[]; referenceIds: string[]; locked: boolean };
+  camera: string; narration: string; subtitle: string; assetIds: string[]; referenceIds: string[]; locked: boolean;
+  characterLooks?: AgentCharacterLook[];
+  /** Storyboard image and video are reviewed against their own adopted versions. */
+  imageReview?: AgentReview; review?: AgentReview; reviewHistory?: AgentReviewRecord[] };
 export type AgentArtifacts = { title: string; script: string; characters: string; setting: string; style: string;
   assets: AgentAsset[]; shots: AgentShot[]; output: { width: number; height: number; fps: number } };
 export type AgentMessage = { id: string; role: 'user' | 'assistant'; text: string; attachmentIds?: string[]; modelName?: string;
@@ -43,6 +53,7 @@ export type AgentRun = { id: string; status: 'queued' | 'planning' | 'running' |
   phase: 'planning' | 'assets' | 'images' | 'video' | 'film'; goal: AgentGoal; message: string; scopeShotId?: string;
   conversationId?: string; canvasId?: string; executionMode?: AgentExecutionMode; settings?: AgentSettings;
   canvasRevision?: string; canvasContext?: AgentCanvasContext;
+  delivery?: 'draft' | 'reviewed';
   attachmentIds?: string[]; referenceIds?: string[]; referenceSnapshots?: AgentReferenceSnapshot[];
   error?: string; errorCode?: string; startedAt: number; attemptStartedAt?: number; finishedAt?: number; taskCount: number; planned: boolean;
   only?: { kind: AgentTask['kind']; targetId: string }; batch?: { kind: 'image' | 'video'; targetIds: string[] }; skillReads?: AgentSkillRead[]; loop?: AgentLoopProgress;
@@ -61,17 +72,17 @@ export type AgentRuntimeEvent = { id: string; runId: string; callId: string; too
 export type AgentRemovalTarget = { kind: 'shot' | 'asset' | 'reference'; id: string };
 export type AgentRemoval = { requestId: string; signature: string; targets: AgentRemovalTarget[]; revision: number; createdAt: number };
 export type AgentCanvasContext = { name: string; nodes: Array<{ id: string; type: string; data: Record<string, unknown> }>; edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle?: string }> };
-export type AgentCanvasPatch = { nodeId: string; changes: Partial<Record<'label' | 'text' | 'script' | 'prompt' | 'camera' | 'transition' | 'storyBeat' | 'action' | 'endState', string>> };
+export type AgentCanvasPatch = { nodeId: string; changes: Partial<Record<'label' | 'text' | 'script' | 'prompt' | 'camera' | 'transition' | 'storyBeat' | 'action' | 'endState', string>> & { assetIds?: string[]; characterLooks?: AgentCharacterLook[] } };
 export type AgentProposalChange = { targetId: string; title: string; field: string; before: string; after: string };
 export type AgentProposal = { id: string; runId: string; conversationId: string; canvasId: string; scopeShotId?: string;
   kind: 'artifacts' | 'canvas'; status: 'pending' | 'applied' | 'discarded'; createdAt: number; appliedAt?: number;
   baseArtifacts: string; canvasRevision: string; settings: AgentSettings; goal: AgentGoal;
   artifacts?: AgentArtifacts; patches?: AgentCanvasPatch[]; changes: AgentProposalChange[];
   requestId?: string; applyMode?: 'apply' | 'staged' | 'auto' };
-export type AgentWorkspace = Pick<AgentState, 'canvasId' | 'artifacts' | 'tasks' | 'selections' | 'run' | 'filmNeedsUpdate' | 'removals' | 'canvasMode' | 'canvasPublished'>;
+export type AgentWorkspace = Pick<AgentState, 'canvasId' | 'artifacts' | 'tasks' | 'selections' | 'run' | 'filmNeedsUpdate' | 'filmDraft' | 'removals' | 'canvasMode' | 'canvasPublished'>;
 export type AgentState = { version: 1; projectId: string; canvasId: string; revision: number; settings: AgentSettings;
   artifacts: AgentArtifacts; references: AgentReference[]; messages: AgentMessage[]; tasks: AgentTask[];
-  selections: Record<string, string>; run?: AgentRun; updatedAt: number; removals?: AgentRemoval[]; filmNeedsUpdate?: boolean;
+  selections: Record<string, string>; run?: AgentRun; updatedAt: number; removals?: AgentRemoval[]; filmNeedsUpdate?: boolean; filmDraft?: boolean;
   runtime?: { version: 1; events: AgentRuntimeEvent[]; droppedEvents: number } } & AssistantStateFields;
 // The active production workspace remains compatible with existing media services.
 // Other canvases are parked here; opening a canvas never switches a running job.

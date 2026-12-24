@@ -15,7 +15,10 @@ function canonical(value: unknown): string {
 }
 export const agentActionHash = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
 export function agentStageSignature(state: AgentState, stage: AgentStage) {
-  return agentActionHash({ stage, goal: state.run?.goal, revision: state.revision, artifacts: state.artifacts,
+  const artifacts = { ...state.artifacts,
+    assets: state.artifacts.assets.map(({ review: _review, reviewHistory: _history, ...asset }) => asset),
+    shots: state.artifacts.shots.map(({ review: _review, imageReview: _imageReview, reviewHistory: _history, ...shot }) => shot) };
+  return agentActionHash({ stage, goal: state.run?.goal, artifacts,
     selections: stage === 'planning' ? undefined : Object.fromEntries(Object.entries(state.selections).filter(([key]) =>
       stage === 'assets' ? key.startsWith('asset:') : stage === 'images' ? !key.startsWith('video:') : true)) });
 }

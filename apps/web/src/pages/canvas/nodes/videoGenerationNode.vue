@@ -4,57 +4,87 @@
     :data="data"
     :selected="selected"
     node-type="videoGeneration"
+    bottom-panel-mode="manual" bottom-panel-label="编辑"
+    v-model:panel-open="panelOpen"
     :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']"
     :status-timing="currentTiming" :status-timing-status="currentTimingStatus">
     <div class="generationBody">
-      <p v-if="prompt" class="promptPreview">{{ prompt }}</p>
-      <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
       <div class="resultArea" :class="{ empty: !data.url }">
-        <generationTime v-if="data.url" :timing="reviewVersion" status="succeeded"><videoMedia ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata" :generation-duration="Number(reviewVersion?.params.duration || duration)" :request-ratio="String(reviewVersion?.params.ratio || data.params?.ratio || '')" :keep-duration="data.targetDuration || duration" :delivery="data.deliveryOutput" :first-frame-info="reviewVersion ? reviewVersion.firstFrameInfo : data.firstFrameInfo" :fit-mode="data.videoFit" @metadata="rememberMetadata" /></generationTime>
+        <generationTime v-if="data.url" :timing="reviewVersion" status="succeeded"><videoMedia ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata" :generation-duration="Number(reviewVersion?.params.duration || duration)" :request-ratio="String(reviewVersion?.params.ratio || data.params?.ratio || '')" :keep-duration="data.targetDuration || duration" :delivery="data.deliveryOutput" :first-frame-info="reviewVersion ? reviewVersion.firstFrameInfo : data.firstFrameInfo" :fit-mode="data.videoFit" compact @metadata="rememberMetadata" /></generationTime>
         <template v-else>
           <IconMovie :size="20" aria-hidden="true" />
           <span>生成的视频会显示在这里</span>
         </template>
       </div>
+      <button type="button" class="promptPreview nodrag nopan" aria-label="编辑视频描述" :title="prompt || '编辑视频描述'" @pointerdown.stop @click.stop="panelOpen = true">{{ prompt || '点击填写视频描述…' }}</button>
+      <button type="button" class="parameterSummary nodrag nopan" aria-label="编辑视频参数" :title="`${modelLabel} · ${ratio} · ${selectedResolution?.label || resolution} · ${duration} 秒 · ${fps} fps`" @pointerdown.stop @click.stop="panelOpen = true">{{ modelLabel }} · {{ ratio }} · {{ selectedResolution?.label || resolution }} · {{ duration }} 秒 · {{ fps }} fps</button>
       <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
+      <div v-if="frameReferenceWarning" class="referenceWarning" role="status">{{ frameReferenceWarning }}</div>
       <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion" @open="nodeVideo?.pause()" />
       <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。</div>
-      <div class="summaryRow"><span>下次请求 {{ ratio }} · {{ selectedResolution?.label || resolution }} · {{ duration }} 秒 · {{ fps }} fps</span><span>{{ firstFrame ? (data.visualContinuity === 'tailFrame' ? '上一镜尾帧' : liveReference ? '跟随图片' : '固定首帧') : '仅文字连续性' }}</span></div>
-      <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒 · 请求 {{ duration }} 秒；合成前按实长检查</div>
+      <div v-if="data.targetDuration && data.targetDuration !== duration" class="trimNotice">成片保留 {{ data.targetDuration }} 秒 · 请求 {{ duration }} 秒</div>
       <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice">脚本已更新，提示词待同步</div>
-      <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
+      <section v-if="versions.length > 1" class="versionPicker nodrag nopan" aria-label="生成版本" @pointerdown.stop>
         <label :for="`version-${id}`">版本</label>
         <el-select :id="`version-${id}`" :model-value="data.selectedVideoVersionId || reviewVersion?.id" :disabled="data.taskControlRunning || data.productionManaged || running" size="small" aria-label="选择最终镜头版本" @change="selectVersion">
           <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="`V${index + 1}${version.id === data.selectedVideoVersionId ? ' · 最终' : ''}`" />
         </el-select>
         <el-button v-if="data.shotId" size="small" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button>
       </section>
+      <section v-if="versions.length === 1 && data.shotId" class="versionPicker compact nodrag nopan" aria-label="生成版本">当前版本 V1<el-button size="small" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending" @click.stop="regenerateVersion">生成新版本</el-button></section>
     </div>
-      <div class="nodeFooter">
-      <span class="footerHint" :title="data.message || connectionHint">{{ data.message || connectionHint }}</span>
+    <div v-if="!panelOpen" class="nodeFooter">
+      <span class="footerHint" :title="data.message || connectionHint">{{ footerStatus }}</span>
+      <details v-if="longError" class="errorDetails nodrag nopan" @pointerdown.stop><summary>查看详情</summary><p>{{ data.message }}</p></details>
       <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
       <el-button type="primary" size="small" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成' }}</el-button>
     </div>
     <template #bottom>
       <section class="generationPanel">
-        <header class="panelHeader">
-          <div><strong>{{ data.label }}</strong><span>所选视频模型</span></div>
-          <span :class="['syncState', data.promptSyncStatus === 'stale' ? 'stale' : 'synced']">{{ data.promptSyncStatus === 'stale' ? '提示词待同步' : '脚本已同步' }}</span>
-        </header>
-        <div v-if="data.script" class="scriptReference">
-          <strong>对应脚本</strong>
-          <p>{{ data.script }}</p>
-          <div v-if="data.promptSyncStatus === 'stale'" class="syncActions">
-            <el-button size="small" type="primary" plain @click.stop="syncScript">按脚本同步</el-button>
-            <el-button size="small" @click.stop="keepPrompt">保留当前提示词</el-button>
+        <details class="editSection" open>
+          <summary>描述与生成参数</summary>
+          <details v-if="data.script" class="scriptReference">
+            <summary>对应分镜脚本{{ data.promptSyncStatus === 'stale' ? ' · 待同步' : '' }}</summary>
+            <p>{{ data.script }}</p>
+            <div v-if="data.promptSyncStatus === 'stale'" class="syncActions">
+              <el-button size="small" type="primary" plain @click.stop="syncScript">按脚本同步</el-button>
+              <el-button size="small" @click.stop="keepPrompt">保留当前提示词</el-button>
+            </div>
+          </details>
+          <label class="promptLabel">基础视频提示词
+            <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="running" @pointerdown.stop @dblclick.stop @wheel.stop />
+          </label>
+          <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
+          <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
+            <el-select v-model="model" size="small" class="paramSelect modelSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
+            <el-select v-model="ratio" size="small" class="paramSelect" aria-label="请求画面比例"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
+            <el-select v-model="resolution" size="small" class="paramSelect resolutionSelect" aria-label="视频分辨率" :title="selectedResolution?.detail || '接入模型后确认可用档位'"><el-option v-for="item in resolutionChoices" :key="item.id" :value="item.id" :disabled="!!model && !item.supported" :title="item.detail" :label="!model || item.supported ? item.label : `${item.label} · ${adapter === 'comfyui-h3-video' && item.detail.includes('像素预算') ? '超出预算' : '不支持'}`" /></el-select>
+            <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isH3Public ? 3 : isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow || isH3Public ? 15 : 120" :step="isSiliconFlow || isH3Public ? 1 : 0.1" />
+            <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
           </div>
-        </div>
-        <label class="promptLabel">基础视频提示词
-          <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="running" @pointerdown.stop @dblclick.stop @wheel.stop />
-        </label>
-        <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
-        <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? firstFrameStatusText : '仅文字连续性' }}</small></div>
-        <div class="storyboardDetails">
+          <div v-if="adapter === 'comfyui-h3-video'" class="promptSourceHint">{{ selectedResolution?.detail }}。1080p 及以上超出当前工作流推荐像素预算。</div>
+        </details>
+        <details class="editSection referenceSection">
+          <summary>引用与构图{{ firstFrame ? ` · ${firstFrame.name}` : '' }}</summary>
+          <small v-if="!references.length && !firstFrame" class="promptSourceHint">{{ isH3Public ? '当前模型仅支持文字生成视频。' : '从图片或文本节点连线以添加输入；两张图片依次用作首帧和尾帧。' }}</small>
+          <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" video :disabled="running" />
+          <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
+          <videoFraming v-model="framing" :ratio="ratio" :image-url="firstFrame?.url" :disabled="running || data.productionManaged" />
+          <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">供应商按首帧确定比例，提交前将按上方目标处理首尾帧；返回视频仍以实测为准。</div>
+          <div v-if="connectedImageSource || tailFrameCandidate || !liveReference" class="referenceActions">
+            <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">固定当前首帧</el-button>
+            <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
+            <el-button v-if="!liveReference" size="small" text type="danger" @click.stop="clearReference">清除锁定</el-button>
+          </div>
+          <div v-if="data.tailFrameUrl || data.tailFrameError" class="tailFrameStatus">
+            <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧候选" />
+            <span><strong>{{ data.tailFrameUrl ? '本镜头尾帧候选已生成' : '尾帧候选暂不可用' }}</strong><small>{{ data.tailFrameError || '可供下一镜确认，不会自动替换下一镜已锁定的首帧。' }}</small></span>
+          </div>
+        </details>
+        <details v-if="data.continuityNotes || data.startState || data.endState || data.subtitle || data.overlayText || data.narration || data.audioCue || data.transition || data.screenText" class="editSection">
+          <summary>分镜连续性与文字</summary>
+          <div v-if="data.continuityNotes" class="continuityReference"><strong>连续性约束已启用</strong><span>{{ data.continuityNotes }}</span><small>{{ firstFrame ? firstFrameStatusText : '仅文字连续性' }}</small></div>
+          <div class="storyboardDetails">
           <div v-if="data.startState || data.endState" class="continuityStates">
             <span><b>{{ data.continuityFrom ? '承接上一镜头结束' : '开始状态' }}</b>{{ data.startState }}</span>
             <span><b>本镜头结束</b>{{ data.endState }}</span>
@@ -65,35 +95,20 @@
           <div v-if="data.audioCue" class="shotNarration audioCue"><strong>音效 / 配音提示</strong><p>{{ data.audioCue }}</p></div>
           <div v-if="data.transition" class="shotNarration transition"><strong>转场</strong><p>{{ data.transition }}</p></div>
           <div v-if="data.screenText" class="shotNarration screenText"><strong>画面内文字</strong><p>{{ data.screenText }}</p></div>
-        </div>
-        <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" video :disabled="running" />
-        <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
-        <div v-else class="frameReference emptyReference">{{ isH3Public ? 'H3 公网接口当前支持文字生成视频，暂不支持首尾帧图片。' : '从图片拉线到左侧输入，自动使用当前图片；支持首尾帧的模型可连接两张图并调整顺序。' }}</div>
-        <div v-if="frameReferenceWarning" class="referenceWarning">{{ frameReferenceWarning }}</div>
-        <videoFraming v-model="framing" :ratio="ratio" :image-url="firstFrame?.url" :disabled="running || data.productionManaged" />
-        <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">供应商按首帧确定比例，提交前将按上方目标处理首尾帧；返回视频仍以实测为准。</div>
-        <div v-if="connectedImageSource || tailFrameCandidate" class="referenceActions">
-          <el-button v-if="connectedImageSource" size="small" :loading="lockingReference" @click.stop="lockCurrentImage">固定当前首帧</el-button>
-          <el-button v-if="tailFrameCandidate" size="small" type="primary" plain :loading="lockingReference" @click.stop="lockTailFrameCandidate">{{ data.visualContinuity === 'tailFrame' ? '重新锁定此尾帧' : '使用上一镜尾帧候选' }}</el-button>
-          <el-button v-if="!liveReference" size="small" text type="danger" @click.stop="clearReference">清除锁定</el-button>
-        </div>
-        <div v-if="data.tailFrameUrl || data.tailFrameError" class="tailFrameStatus">
-          <img v-if="data.tailFrameUrl" :src="data.tailFrameUrl" alt="本镜头尾帧" />
-          <span><strong>{{ data.tailFrameUrl ? '本镜头尾帧候选已生成' : '尾帧候选暂不可用' }}</strong><small>{{ data.tailFrameError || '可供下一镜确认，不会自动替换下一镜已锁定的首帧。' }}</small></span>
-        </div>
-      <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
-          <el-select v-model="model" size="small" class="paramSelect" aria-label="视频模型"><el-option v-for="item in videoModels" :key="item.id" :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id" /></el-select>
-          <el-select v-model="ratio" size="small" class="paramSelect" aria-label="请求画面比例"><el-option v-for="value in videoRatios" :key="value" :label="value" :value="value" /></el-select>
-          <el-select v-model="resolution" size="small" class="paramSelect resolutionSelect" aria-label="视频分辨率" :title="selectedResolution?.detail || '接入模型后确认可用档位'"><el-option v-for="item in resolutionChoices" :key="item.id" :value="item.id" :disabled="!!model && !item.supported" :title="item.detail" :label="!model || item.supported ? item.label : `${item.label} · ${adapter === 'comfyui-h3-video' && item.detail.includes('像素预算') ? '超出预算' : '不支持'}`" /></el-select>
-          <el-input-number v-model="duration" size="small" class="paramSelect" aria-label="视频时长" :min="isH3Public ? 3 : isSiliconFlow ? 5 : 0.1" :max="isSiliconFlow || isH3Public ? 15 : 120" :step="isSiliconFlow || isH3Public ? 1 : 0.1" />
-          <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率"><el-option :value="24" label="24 fps" /></el-select>
-        </div>
-        <div v-if="adapter === 'comfyui-h3-video'" class="promptSourceHint">{{ selectedResolution?.detail }}。1080p 及以上超出当前工作流推荐像素预算。</div>
+          </div>
+        </details>
+        <details class="editSection"><summary>最终提交提示词</summary><pre class="effectivePromptText">{{ effectivePromptPreview }}</pre></details>
         <el-button v-if="!videoModels.length" size="small" text @click.stop="openModelSetup('video')">配置视频模型</el-button>
-        <details class="effectivePrompt"><summary>查看最终提交提示词</summary><pre>{{ effectivePromptPreview }}</pre></details>
-        <footer class="panelFooter"><span>{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : data.message || connectionHint }}</span><el-button type="primary" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '由项目队列控制' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button></footer>
+        <footer class="nodeFooter panelFooter">
+          <span class="footerHint" :title="data.message || connectionHint">{{ data.referenceLockPending ? '正在复制首帧快照，请稍候…' : footerStatus }}</span>
+          <details v-if="longError" class="errorDetails nodrag nopan" @pointerdown.stop><summary>查看详情</summary><p>{{ data.message }}</p></details>
+          <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪</el-button>
+          <el-button type="primary" size="small" :loading="running" :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable" @click.stop="generate">{{ data.referenceLockPending ? '首帧锁定中' : data.productionManaged ? '后台管理' : data.status === 'running' ? '查询结果' : data.url ? '重新生成' : '生成视频' }}</el-button>
+        </footer>
       </section>
     </template>
+    <canvasAssetBinding :id="id" :data="data" :running="running" />
+    <canvasGenerationPreview ref="generationPreview" />
   </nodeSkeleton>
 </template>
 
@@ -122,9 +137,13 @@ import { canvasInputs, generationInputs, referenceError } from "../../../../../.
 import inputReferences from "../components/inputReferences.vue";
 import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
 import { openModelSetup } from "../../../lib/modelSetup";
+import canvasGenerationPreview from '../components/canvasGenerationPreview.vue';
+import canvasAssetBinding from '../components/canvasAssetBinding.vue';
 import { defaultVideoResolution, supportedVideoResolution, videoResolutionChoices, videoResolutionError } from '../../../../../../shared/resolutionProfiles';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
+const panelOpen = ref(false);
+const generationPreview=ref<InstanceType<typeof canvasGenerationPreview>>();
 const stopping = ref(false);
 const observedTiming = ref<GenerationTiming>();
 const observedTimingStatus = ref<'running' | 'succeeded' | 'stopped'>('running');
@@ -168,6 +187,12 @@ onBeforeUnmount(() => {
   window.removeEventListener("model-settings-changed", loadModels);
 });
 const connectionHint = ref("状态按所选视频模型检查");
+const footerStatus = computed(() => {
+  const message = props.data.message || connectionHint.value;
+  if (props.data.status === 'failed' || props.data.jobStatus === 'submission_unknown') return message.length > 70 ? `${message.slice(0, 70)}…` : message;
+  return message;
+});
+const longError = computed(() => !!props.data.message && props.data.message.length > 70 && (props.data.status === 'failed' || props.data.jobStatus === 'submission_unknown'));
 const videoModels = ref<ModelRecord[]>([]);
 function loadModels() {
   void Promise.all([listModels("video", true), getModelDefaults()]).then(([items, defaults]) => {
@@ -218,6 +243,7 @@ const referenceHealth = computed(() => {
 });
 const references = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id));
 const selectedModel = computed(() => videoModels.value.find(item => item.id === model.value));
+const modelLabel = computed(() => selectedModel.value?.displayName || '选择模型');
 const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'video' && route.enabled)?.adapterType || '');
 const liveReference = computed(() => props.data.referenceMode === 'live' || !props.data.referenceImageUrl);
 const firstFrame = computed(() => {
@@ -341,6 +367,7 @@ function selectVersion(id: string) {
 }
 
 async function regenerateVersion() {
+  if(props.data.assetIds?.length||props.data.characterLooks?.length)return generate();
   if (!production || !props.data.shotId || props.data.reviewReworkRunning) return;
   try { await production.regenerate(props.data.shotId); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "生成新版本失败"); }
@@ -426,9 +453,10 @@ function request(url: string, init?: RequestInit) {
 }
 
 async function readJob(response: Response): Promise<Job> {
-  const payload = await response.json().catch(() => undefined) as { data?: Job; message?: string } | undefined;
+  const payload = await response.json().catch(() => undefined) as { data?: Job; message?: string; errorCode?: string } | undefined;
   if (!response.ok || !payload?.data?.jobId) {
-    throw new Error(payload?.message || "请求失败（HTTP " + response.status + "）");
+    const error=Object.assign(new Error(payload?.message || "请求失败（HTTP " + response.status + "）"),{status:response.status,errorCode:payload?.errorCode});
+    throw error;
   }
   return payload.data;
 }
@@ -549,6 +577,16 @@ async function generate() {
   if (!videoModels.value.some(item => item.id === model.value)) { ElMessage.warning("所选视频模型不可用，请重新选择或配置模型"); return; }
   const resolutionError = videoResolutionError(selectedModel.value, resolution.value, ratio.value);
   if (resolutionError) { ElMessage.warning(resolutionError); return; }
+  let previewSignature:string|undefined;
+  if(props.data.assetIds?.length||props.data.characterLooks?.length){
+    running.value=true;
+    try{
+      if(!canvasActions||!await canvasActions.flushSave())throw new Error('画布尚未保存，无法核对实际输入');
+      previewSignature=await generationPreview.value?.confirm({...input(),taskType:'video',modelId:model.value,canvasId:props.data.canvasId,nodeId:props.id,clientRequestId:crypto.randomUUID()});
+      if(!previewSignature)return;
+    }catch(error){ElMessage.warning((error as Error).message);return;}
+    finally{running.value=false;}
+  }
   running.value = true;
   props.data.status = "running";
   props.data.model = model.value;
@@ -570,6 +608,7 @@ async function generate() {
       lastFrameImageUrl: references.value.filter(item => item.kind === "image")[1]?.url,
     };
     props.data.videoPendingInput = { ...submitted, taskType: 'video', modelId: model.value, canvasId: props.data.canvasId, nodeId: props.id, clientRequestId: props.data.clientRequestId };
+    if(previewSignature)props.data.videoPendingInput={...props.data.videoPendingInput,previewSignature};
     if (!canvasActions || !await canvasActions.flushSave()) {
       props.data.status = 'failed'; props.data.jobStatus = 'failed';
       throw new Error("画布保存失败，尚未提交生成");
@@ -585,6 +624,10 @@ async function generate() {
     props.data.promptId = job.remoteJobId;
     await poll(job);
   } catch (error) {
+    if ((error as {status?:number;errorCode?:string}).status===409&&(error as {errorCode?:string}).errorCode==='PREVIEW_STALE') {
+      props.data.status=props.data.url?'done':'failed';props.data.jobStatus='failed';props.data.clientRequestId=undefined;
+      props.data.jobId=undefined;props.data.videoPendingInput=undefined;props.data.pendingVideoVersion=undefined;
+    }
     paused(error);
   } finally {
     running.value = false;
@@ -610,11 +653,21 @@ async function stopTracking() {
 }
 
 .summaryRow { display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--el-text-color-secondary);font-size:10px; }
-.summaryRow span:last-child { color:var(--el-color-warning); }
+.summaryRow span:first-child { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.summaryRow span:last-child { flex-shrink:0;color:var(--el-color-primary); }
+.scriptPreview { display:-webkit-box;margin:0;overflow:hidden;color:var(--el-text-color-secondary);font-size:10px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-box-orient:vertical;-webkit-line-clamp:2; }
 .staleNotice { padding:6px 8px;border-radius:var(--el-border-radius-small);background:var(--el-color-warning-light-9);color:var(--el-color-warning-dark-2);font-size:10px; }
-.promptPreview { display:-webkit-box;margin:0;overflow:hidden;color:var(--el-text-color-secondary);font-size:10px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-box-orient:vertical;-webkit-line-clamp:3; }
+.promptPreview { display:-webkit-box;width:100%;margin:0;padding:0;border:0;background:none;text-align:left;overflow:hidden;color:var(--el-text-color-secondary);font:inherit;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-word;-webkit-box-orient:vertical;-webkit-line-clamp:2;cursor:pointer; }
+.parameterSummary { width:100%;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light);padding:6px 8px;color:var(--el-text-color-secondary);font:inherit;font-size:10px;line-height:1.5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer; }
+.promptPreview:hover,.parameterSummary:hover { color:var(--el-color-primary); }
+.promptPreview:focus-visible,.parameterSummary:focus-visible { outline:2px solid var(--el-color-primary);outline-offset:2px; }
 .promptSourceHint { color:var(--el-color-primary);font-size:10px;line-height:1.5; }
 .generationPanel { display:grid;gap:12px; }
+.editSection { border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-fill-color-lighter);padding:0 10px 9px;min-width:0; }
+.editSection>summary { padding:9px 0;font-size:11px;color:var(--el-text-color-primary);cursor:pointer; }
+.editSection:not([open]) { padding-bottom:0; }
+.editSection[open] { display:grid;gap:10px; }
+.editSection .paramRow { min-width:0; }
 .panelHeader,.panelFooter { display:flex;align-items:center;justify-content:space-between;gap:12px; }
 .panelHeader>div { display:grid;gap:2px; }
 .panelHeader strong { font-size:14px; }
@@ -626,8 +679,12 @@ async function stopTracking() {
 .promptLabel { display:grid;gap:6px;color:var(--el-text-color-secondary);font-size:10px; }
 .generationPanel .genPrompt { min-height:100px;max-height:260px; }
 .generationPanel .genPrompt:disabled { cursor:not-allowed;opacity:.72; }
-.generationPanel .paramRow { display:grid;grid-template-columns:2fr 1fr 1fr 1fr; }
-.generationPanel .paramRow.cloudParams { grid-template-columns:2fr 1fr 1fr 1fr 1fr; }
+.generationPanel .paramRow { display:grid;grid-template-columns:minmax(120px,2fr) repeat(2,minmax(75px,1fr)) minmax(80px,1fr) minmax(70px,1fr);gap:5px; }
+.generationPanel .paramRow.cloudParams { grid-template-columns:minmax(120px,2fr) repeat(2,minmax(75px,1fr)) minmax(80px,1fr) minmax(70px,1fr); }
+.generationPanel .paramRow :deep(.el-select),.generationPanel .paramRow :deep(.el-input-number) { min-width:0;width:100%; }
+.generationPanel .paramRow :deep(.el-input-number .el-input__wrapper) { padding:0 24px; }
+.generationPanel .paramRow :deep(.el-select__selected-item) { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+@media (max-width: 660px) { .generationPanel .paramRow,.generationPanel .paramRow.cloudParams { grid-template-columns:repeat(2,minmax(0,1fr)); }.generationPanel .paramRow .modelSelect { grid-column:1 / -1; } }
 .continuityReference small { color:var(--el-color-warning); }
 .frameReference { display:flex;align-items:center;gap:9px;padding:8px;border:1px solid var(--el-color-primary-light-7);border-radius:var(--el-border-radius-small);background:var(--el-color-primary-light-9);color:var(--el-text-color-secondary);font-size:10px; }
 .frameReference img { width:72px;height:44px;flex:0 0 auto;border-radius:4px;background:#111;object-fit:cover; }
@@ -644,10 +701,8 @@ async function stopTracking() {
 .tailFrameStatus span { display:grid;min-width:0;gap:2px;color:var(--el-text-color-secondary);font-size:10px;line-height:1.45; }
 .tailFrameStatus strong { color:var(--el-text-color-regular);font-size:11px; }
 .tailFrameStatus small { white-space:normal;word-break:break-word; }
-.effectivePrompt { border:1px solid var(--el-border-color-lighter);border-radius:var(--el-border-radius-small);background:var(--el-fill-color-lighter); }
-.effectivePrompt summary { padding:8px 10px;color:var(--el-text-color-secondary);font-size:11px;cursor:pointer; }
-.effectivePrompt pre { max-height:220px;margin:0;padding:10px;overflow:auto;border-top:1px solid var(--el-border-color-lighter);color:var(--el-text-color-regular);font:11px/1.65 system-ui;white-space:pre-wrap;word-break:break-word; }
-.panelFooter { padding-top:2px; }
+.effectivePromptText { max-height:220px;margin:0;padding:0 0 8px;overflow:auto;color:var(--el-text-color-regular);font:11px/1.65 system-ui;white-space:pre-wrap;word-break:break-word; }
+.panelFooter { position:sticky;bottom:-14px;margin:0 -10px -9px;padding:10px;background:var(--el-bg-color-overlay);border-top:1px solid var(--el-border-color-lighter); }.panelFooter>span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 
 .scriptReference {
   padding: 7px 8px;
@@ -660,6 +715,23 @@ async function stopTracking() {
   color: var(--el-text-color-secondary);
   font-size: 10px;
 }
+
+.scriptReference summary {
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.errorDetails {
+  padding: 6px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--el-border-radius-small);
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+}
+
+.errorDetails summary { cursor: pointer; }
+.errorDetails p { margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 
 .scriptReference button {
   float: right;

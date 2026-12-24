@@ -54,7 +54,7 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
     const adopted = state.references.find(ref => ref.id === asset.adoptedReferenceId);
     const id = agentNodeId('asset', asset.id);
     node(id, 'imageGeneration', -320, index * 450, { ...taskData('asset', asset.id), label: asset.title, prompt: asset.prompt, assetKind: asset.kind,
-      locked: asset.locked, ...(adopted ? { url: adopted.url, status: 'done', taskStatus: 'adopted' } : {}) }, assetGroup);
+      locked: asset.locked, storyPhase: asset.storyPhase, viewAngle: asset.viewAngle, review: asset.review, ...(adopted ? { url: adopted.url, status: 'done', taskStatus: 'adopted' } : {}) }, assetGroup);
     for (const refId of [...(state.settings.useImages?asset.referenceIds:[]), ...(asset.adoptedReferenceId ? [asset.adoptedReferenceId] : [])]) edge(refNode(refId), id, 'image', 'reference', 'imageInput');
     if (state.settings.useImages && asset.parentId) edge(agentNodeId('asset', asset.parentId), id, 'image', 'reference', 'imageInput');
   });
@@ -69,13 +69,13 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
       const scriptId = agentNodeId('shot', shot.id), imageId = agentNodeId('image', shot.id), videoId = agentNodeId('video', shot.id);
       node(scriptId, 'storyboardShot', 30, 60 + index * 500, { agentKind: 'shot', targetId: shot.id, shotId: shot.id, shotNumber,
         label: shot.title, text: shot.script, script: shot.script, prompt: shot.prompt, camera: shot.camera, duration: shot.duration, targetDuration: shot.duration, videoFit: shot.framing?.fitMode || state.settings.videoFit || 'cover', cropX: shot.framing?.cropX, cropY: shot.framing?.cropY,
-        narration: shot.narration, subtitle: shot.subtitle, locked: shot.locked, status: 'done', storyBible: common }, groupId);
-      node(imageId, 'imageGeneration', 410, 60 + index * 500, { ...taskData('image', shot.id), label: `${shot.title} · 分镜图`, prompt: shot.prompt, shotId: shot.id, shotNumber, targetDuration: shot.duration }, groupId);
+        narration: shot.narration, subtitle: shot.subtitle, locked: shot.locked, status: 'done', storyBible: common, characterLooks: shot.characterLooks, review: shot.review }, groupId);
+      node(imageId, 'imageGeneration', 410, 60 + index * 500, { ...taskData('image', shot.id), label: `${shot.title} · 分镜图`, prompt: shot.prompt, shotId: shot.id, shotNumber, targetDuration: shot.duration, review: shot.imageReview }, groupId);
       const video = selectedTask(state, 'video', shot.id);
       node(videoId, 'videoGeneration', 790, 60 + index * 500, { ...taskData('video', shot.id), label: `${shot.title} · 视频`, prompt: shot.prompt,
         shotId: shot.id, shotNumber, script: shot.script, videoPrompt: shot.prompt, narration: shot.narration, subtitle: shot.subtitle,
         targetDuration: shot.duration, duration: video?.params.duration || shot.duration, storyBible: common, videoFit: shot.framing?.fitMode || state.settings.videoFit || 'cover', cropX: shot.framing?.cropX, cropY: shot.framing?.cropY,
-        selectedVideoVersionId: video?.id, videoVersions: state.tasks.filter(t => t.kind === 'video' && t.targetId === shot.id && t.url && t.status === 'succeeded').map(t => ({ id: t.id, url: t.url, createdAt: t.createdAt, elapsedMs: t.elapsedMs, finishedAt: t.finishedAt, prompt: t.prompt, model: t.modelId, params: t.params, metadata: t.metadata, firstFrameInfo: t.firstFrameInfo, source: 'single' })) }, groupId);
+        review: shot.review, selectedVideoVersionId: video?.id, videoVersions: state.tasks.filter(t => t.kind === 'video' && t.targetId === shot.id && t.url && t.status === 'succeeded').map(t => ({ id: t.id, url: t.url, createdAt: t.createdAt, elapsedMs: t.elapsedMs, finishedAt: t.finishedAt, prompt: t.prompt, model: t.modelId, params: t.params, metadata: t.metadata, firstFrameInfo: t.firstFrameInfo, source: 'single' })) }, groupId);
       edge(scriptId, imageId, 'text', 'prompt', 'textInput');
       if(state.settings.useImages){
         for (const assetId of shot.assetIds) edge(agentNodeId('asset', assetId), imageId, 'image', 'reference', 'imageInput');
@@ -88,7 +88,7 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
     sceneY += shots.length * 500 + 200;
   }
   node(filmGroup, 'canvasGroup', 1450, 0, { label: '04 成片', agentSection: 'film' });
-  node(agentNodeId('film', 'root'), 'videoMerge', 40, 76, { agentKind: 'film', label: '草稿成片', needsUpdate:stale.has('film:root'), status: film?.status === 'done' ? 'done' : 'idle',
+  node(agentNodeId('film', 'root'), 'videoMerge', 40, 76, { agentKind: 'film', label: state.filmDraft===false?'确认版成片':'草稿成片', filmDraft:state.filmDraft!==false, needsUpdate:stale.has('film:root'), status: film?.status === 'done' ? 'done' : 'idle',
     url: film?.outputUrl, message: film?.error, totalShots: state.artifacts.shots.length, shotOrder: state.artifacts.shots.map(shot => shot.id),
     agentOutput: { ...state.artifacts.output, ...targetDimensions(state.settings.videoResolution, state.settings.ratio) }, timelineTargetDuration: state.settings.targetDuration || state.artifacts.shots.reduce((sum, shot) => sum + shot.duration, 0),
     timelineDurationMode: state.settings.durationMode || 'approximate', timelineDurationMin: state.settings.durationMin || 0, timelineDurationMax: state.settings.durationMax || 0,

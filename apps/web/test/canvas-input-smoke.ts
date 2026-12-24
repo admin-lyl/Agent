@@ -66,7 +66,7 @@ async function drag(from: string, to: string | {x:number;y:number}) {
 const node=(id:string)=>`.vue-flow__node[data-id="${id}"]`;
 const source=(id:string)=>node(id)+' .nodeHandle.source';
 const target=(id:string,port:string)=>node(id)+` .nodeHandle.target[data-handleid="${port}"]`;
-async function saved() { await until("document.querySelector('.saveState')?.textContent==='已保存'",'canvas saved');await Bun.sleep(200);return storedCanvas(); }
+async function saved() { await until("document.querySelector('.saveState')?.getAttribute('title')==='已保存'",'canvas saved');await Bun.sleep(200);return storedCanvas(); }
 async function chooseModel(selector: string, label: string) { await pointerClick(selector); await until(`[...document.querySelectorAll('.el-select-dropdown__item')].some(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)}))`,'model option'); await evaluate(`[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)})).click()`); }
 try {
   const portFile = join(profile, 'DevToolsActivePort');
@@ -98,6 +98,9 @@ try {
   await drag(source('A'),target('V','image'));await drag(source('B'),target('V','image'));await drag(source('A'),target('G','reference'));
   let doc=await saved(); assert.equal(doc.edges.length,3,'fan-out preserves both prior links');
   await pointerClick(node('V')+' .titleBar');
+  assert.equal(await evaluate(`!!document.querySelector('${node('V')} .nodeBottomPanel')`),false,'selection keeps generation editor closed');
+  await pointerClick(node('V')+' [aria-label="编辑视频参数"]');
+  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
   await until(`document.querySelectorAll('${node('V')} .referenceList article').length===2`,'two input cards');
   assert((await evaluate(`document.querySelector('${node('V')} .inputReferences').textContent`)).includes('尚未就绪'));
   const dom=await send('DOM.getDocument');const input=await send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:node('A')+' input[type=file]'});
@@ -105,18 +108,21 @@ try {
   await until(`!!document.querySelector('${node('A')} .mediaArea img')`,'upload after connection');
   await until(`!document.querySelector('${node('V')} .inputReferences .referenceError')`,'live input updates');
   await screenshot('live-multiple-references');
-  await click('生成',node('V'));for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
+  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
+  await click('生成视频',node('V'));for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests.length,1);assert.equal(fixture.videoRequests[0].images.length,2);
   assert.equal(fixture.videoRequests[0].images[0].url,'data:image/png;base64,'+aBytes.toString('base64'));
   assert.equal(fixture.videoRequests[0].images[1].url,'data:image/png;base64,'+bBytes.toString('base64'));
   fixture.controls.videoStatus='Failed';
-  await until(`!document.querySelector('${node('V')} .nodeFooter .el-button--primary').classList.contains('is-loading')`,'video settles');
+  await until(`!document.querySelector('${node('V')} .generationPanel .el-button--primary').classList.contains('is-loading')`,'video settles');
   passed.push('Real pointer connections retain fan-out and multiple inputs; uploading after connecting submits both exact image byte streams');
+  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
   await evaluate(`document.querySelectorAll('${node('V')} .referenceList button[title="向前移动引用"]')[1].click()`);
-  await click('生成',node('V'));for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
+  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
+  await click('生成视频',node('V'));for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests[1].images[0].url,'data:image/png;base64,'+bBytes.toString('base64'));
   assert.equal(fixture.videoRequests[1].images[0].role,'first_frame');assert.equal(fixture.videoRequests[1].images[1].role,'last_frame');
-  await until(`!document.querySelector('${node('V')} .nodeFooter .el-button--primary').classList.contains('is-loading')`,'second video settles');
+  await until(`!document.querySelector('${node('V')} .generationPanel .el-button--primary').classList.contains('is-loading')`,'second video settles');
   passed.push('Reordering reference cards changes first/last roles in the actual provider request');
   await click('生成图片',node('G'));
   await until(`document.querySelectorAll('${node('G')} .candidate').length===2`,'two edited images');
@@ -143,6 +149,7 @@ try {
   passed.push('Dragging the selection handle into empty space opens a compatible node menu and creates a connected branch from the chosen candidate');
 
 
+  await pointerClick(node(branch.id)+' [aria-label="编辑视频参数"]');
   await until(`!!document.querySelector('${node(branch.id)} .generationPanel')`,'new branch settings');
   await chooseModel(node(branch.id)+' .generationPanel .paramRow .el-select__wrapper','云端视频模型');
   await fill(node(branch.id)+' textarea','让选中的候选画面动起来');
@@ -150,7 +157,7 @@ try {
   for(let i=0;i<100&&fixture.videoRequests.length<3;i++)await Bun.sleep(100);
   const outputBytes=Buffer.from(await (await fetch(fixture.runtime.url+output)).arrayBuffer());
   assert.equal(fixture.videoRequests[2].images[0].url,'data:image/png;base64,'+outputBytes.toString('base64'));
-  await until(`!document.querySelector('${node(branch.id)} .nodeFooter .el-button--primary').classList.contains('is-loading')`,'branch settles');
+  await until(`!document.querySelector('${node(branch.id)} .generationPanel .el-button--primary').classList.contains('is-loading')`,'branch settles');
   passed.push('The newly branched video submits candidate two as its actual first frame after reload');
   await evaluate(`document.querySelector('${node('G')} button[aria-label="图片参数"]').click()`);
   await fill('.imageSettings select','qwen-image','change');await evaluate("document.body.click()");

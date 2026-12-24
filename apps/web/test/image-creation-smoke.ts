@@ -129,11 +129,13 @@ try {
 
   fixture.controls.imageDelay = 4000;
   await click('生成图片', '.promptComposer');
-  await until("!!document.querySelector('.canvasPage .genPrompt')", 'canvas entry');
+  await until("!!document.querySelector('.canvasPage .promptSummary')", 'canvas entry');
+  assert.equal(await evaluate("document.querySelector('.vue-flow__node-imageGeneration .nodeBottomPanel') !== null"), false, 'image editor starts closed');
   await screenshot('image-generating');
   await reload();
   await until("document.querySelectorAll('.candidate').length===4", 'four generated candidates');
   assert.equal(fixture.imageRequests.length, 1);
+  assert(await evaluate("(()=>{const cards=[...document.querySelectorAll('.candidate')];return cards.every(e=>Math.abs(e.getBoundingClientRect().top-cards[0].getBoundingClientRect().top)<2)&&document.querySelector('.imageCandidates').scrollWidth>document.querySelector('.imageCandidates').clientWidth})()"), 'multiple image candidates stay in one scrollable row');
   await screenshot('image-candidates');
   passed.push('Generation opens the canvas immediately; reload tracks the same task and displays four images');
 
@@ -144,7 +146,9 @@ try {
   const adopted = (await storedCanvas()).nodes.find((n: any) => n.type === 'image'); assert(adopted?.data.url);
   const firstUrl = adopted.data.url;
   fixture.controls.imageDelay = 100;
+  await evaluate("document.querySelector('.vue-flow__node-imageGeneration [aria-label=\"编辑图片描述\"]').click()");
   await fill('.canvasPage .genPrompt', '第二批白猫图片');
+  await click('收起', '.vue-flow__node-imageGeneration .panelHeading');
   await click('再生成一批', '.nodeFooter');
   await until("document.querySelector('select[aria-label=\"图片历史批次\"]')?.options.length===2", 'second batch');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'second batch save');
@@ -162,7 +166,15 @@ try {
   passed.push('Adopted images stay immutable; batch history survives reload; image-to-video creates a node without submitting video');
 
   await evaluate("document.querySelector('.vue-flow__node-videoGeneration').click()");
+  assert.equal(await evaluate("document.querySelector('.generationPanel') !== null"), false, 'selecting a video does not open its editor');
+  assert(await evaluate("document.querySelector('.vue-flow__node-videoGeneration .promptPreview') && document.querySelector('.vue-flow__node-videoGeneration .parameterSummary') && document.querySelector('.vue-flow__node-videoGeneration .nodeFooter .el-button--primary')"), 'video default card shows a prompt summary, parameter summary, and generation action');
+  await evaluate("document.querySelector('.vue-flow__node-videoGeneration [aria-label=\"编辑视频参数\"]').click()");
   await until(`!!(${visible('.generationPanel')})`, 'video parameters');
+  assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node-videoGeneration .nodeFooter .el-button--primary').length"), 1, 'video exposes one primary generation action');
+  assert.equal(await evaluate("document.querySelectorAll('.generationPanel .editSection[open]').length"), 1, 'only description and parameters start expanded');
+  assert.equal(await evaluate("document.querySelector('.generationPanel .referenceSection').open"), false);
+  assert.equal(await evaluate("document.querySelector('.generationPanel .scriptReference')?.open || false"), false, 'storyboard script is folded beside the editable prompt');
+  await screenshot('video-compact-editor');
   await evaluate("document.querySelector('.generationPanel .paramRow .el-select__wrapper').click()");
   const localOption = "[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes('本地 MiniMax H3'))";
   await until(`!!(${localOption})`, 'local H3 model choice'); await evaluate(`(${localOption}).click()`);
@@ -208,6 +220,9 @@ try {
   fixture.controls.videoStatus = 'Failed';
   await until("document.querySelector('.vue-flow__node-videoGeneration .footerHint')?.textContent.includes('fixture video failure')", 'cloud failure recovery');
   await evaluate("document.querySelector('.vue-flow__node-videoGeneration').click()");
+  await evaluate("document.querySelector('.vue-flow__node-videoGeneration [aria-label=\"编辑视频参数\"]').click()");
+  await until("!!document.querySelector('.generationPanel .referenceSection')", 'video reference editor');
+  await evaluate("document.querySelector('.generationPanel .referenceSection summary').click()");
   await evaluate("document.querySelector('.generationPanel .inputReferences button[title=\"移除引用\"]').click()");
   await until("!document.querySelector('.cloudFrameHint')", 'text-only mode restored');
   await click('生成视频', '.generationPanel');
@@ -311,7 +326,9 @@ try {
   fixture.controls.failImageAt = fixture.imageRequests.length + 2;
   await openParameters(); await click('2张', '.imageSettings');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
+  await evaluate("document.querySelector('.vue-flow__node-imageGeneration [aria-label=\"编辑图片描述\"]').click()");
   await fill('.canvasPage .genPrompt', '模拟第二张失败后补齐');
+  await click('收起', '.vue-flow__node-imageGeneration .panelHeading');
   await click('再生成一批', '.nodeFooter');
   await until("document.querySelector('.jobMessage')?.textContent.includes('fixture image failure') && document.querySelectorAll('.candidate').length===1", 'partial failure preserves first image');
   assert.equal(await evaluate("document.querySelectorAll('.candidate').length"), 1);

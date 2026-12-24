@@ -632,6 +632,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   const videoReviews = createVideoReviews({ db: database, projectExists: id => !!findProject.get(id), frames: videoFrames.get });
   const modelMedia = createModelMedia({
     store: modelStore,
+    resolveCanvasMedia: (input, document) => agentProjects.resolveCanvasMedia(input, document as any),
     readCanvas: (projectId, canvasId) => {
       const canvas = findCanvas.get(canvasId);
       if (!canvas || canvas.projectId !== projectId) throw modelError('CANVAS_NOT_FOUND', '画布不存在或不属于当前项目', 404);
@@ -644,6 +645,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   });
 
   production = createProductionManager({
+    validateCanvasVideo: (projectId,canvasId,nodeId,firstFrameUrl) => agentProjects.validateCanvasVideo(projectId,canvasId,nodeId,firstFrameUrl),
     findProject: (id) => findProject.get(id) ?? null,
     findCanvas: (id) => findCanvas.get(id) ?? null,
     touch: (projectId, canvasId, now) => { touchProject.run(now, projectId); touchCanvas.run(now, canvasId); },
@@ -1683,6 +1685,10 @@ export function createApp(database: Database, options: { dataDirectory: string; 
       res.status(202).json({ code: 202, data: modelMedia.get(accepted!.id), message: '图片任务已开始' });
     } catch (error) { next(error); }
   }));
+  app.post('/api/model/jobs/preview', (req, res, next) => {
+    try { res.json({code:200,data:modelMedia.preview({...req.body,prompt:req.body.taskType==='video'?composeVideoPrompt(req.body):req.body.prompt}),message:'成功'}); }
+    catch(error){next(error);}
+  });
   app.post("/api/model/jobs", tracked(async (req, res, next) => {
     try {
       const canvas = findCanvas.get(String(req.body.canvasId || ""));

@@ -8,6 +8,7 @@ import {agentNodeId,defaultAgentSettings,type AgentState} from '../../../shared/
 import {startServer} from '../src/runtime';
 import {selectAgentModel} from '../src/agentModels';
 import {targetDimensions} from '../../../shared/resolutionProfiles';
+import {assetWorkflowIssues} from '../../../shared/assetWorkflow';
 let dir:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;
 beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'h3-agent-'));fixture=await attachmentFixture(dir);fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});});
 afterEach(async()=>{await fixture.close();if(dirname(dir)!==resolve(tmpdir()))throw Error('Unexpected test path');rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
@@ -21,6 +22,100 @@ async function create(ids:string[]=[],settings={}){const input={requestId:crypto
 async function wait(id:string,status=['done','failed','paused']){for(let i=0;i<1200;i++){const state=(await api(endpoint(id))).data as AgentState;if(status.includes(state.run!.status))return state;await Bun.sleep(25);}throw Error('Agent did not settle');}
 async function fixtureVideo(){const path=join(dir,'source.mp4'),wsl=process.platform==='win32'&&!process.env.FFMPEG_PATH;const target=wsl?'/mnt/'+path[0]!.toLowerCase()+path.slice(2).replaceAll('\\','/'):path;
   const child=Bun.spawn([...(wsl?['wsl.exe','--exec','ffmpeg']:[process.env.FFMPEG_PATH||'ffmpeg']),'-y','-loglevel','error','-f','lavfi','-i','testsrc2=size=160x288:rate=24','-t','5','-c:v','libx264','-pix_fmt','yuv420p',target],{stdout:'pipe',stderr:'pipe'});const error=await new Response(child.stderr).text();expect(await child.exited,error).toBe(0);fixture.controls.videoBytes=readFileSync(path);fixture.controls.videoStatus='Succeed';}
+
+test('one character can wear two looks while views stay bound to the correct look',async()=>{
+ const artifacts=plan() as any;
+ artifacts.assets=[
+  {id:'person',kind:'character',title:'小林',prompt:'固定面容',referenceIds:[],locked:false},
+  {id:'casual',kind:'look',title:'便装',prompt:'日常',parentId:'person',clothing:'蓝色外套',referenceIds:[],locked:false},
+  {id:'uniform',kind:'look',title:'制服',prompt:'工作',parentId:'person',clothing:'黑色制服',referenceIds:[],locked:false},
+  {id:'casual-front',kind:'view',title:'便装正面',prompt:'正面',parentId:'casual',viewAngle:'front',referenceIds:[],locked:false},
+  {id:'uniform-back',kind:'view',title:'制服背面',prompt:'背面',parentId:'uniform',viewAngle:'back',referenceIds:[],locked:false},
+ ];
+ artifacts.shots[0].assetIds=['person','casual','casual-front'];artifacts.shots[0].characterLooks=[{characterId:'person',lookId:'casual',viewIds:['casual-front']}];
+ artifacts.shots[1].assetIds=['person','uniform','uniform-back'];artifacts.shots[1].characterLooks=[{characterId:'person',lookId:'uniform',viewIds:['uniform-back']}];
+ expect(assetWorkflowIssues(artifacts)).toEqual([]);
+ fixture.controls.rewrite={reply:'两套造型',goal:'images',artifacts};const {detail}=await create();const state=await wait(detail.id);
+ expect(state.run?.status,state.run?.error).toBe('done');
+ expect(state.tasks.filter(task=>task.kind==='asset').map(task=>task.targetId)).toEqual(['person','casual','uniform','casual-front','uniform-back']);
+ const first=state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-1')!,second=state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-2')!;
+ expect(first.prompt).toContain('蓝色外套');expect(first.prompt).not.toContain('黑色制服');
+ expect(second.prompt).toContain('黑色制服');expect(second.prompt).not.toContain('蓝色外套');
+ expect(first.references.map(ref=>ref.assetId)).toEqual(['person','casual','casual-front']);
+ expect(second.references.map(ref=>ref.assetId)).toEqual(['person','uniform','uniform-back']);
+ expect(state.tasks.find(task=>task.targetId==='casual-front')?.references[0]?.assetId).toBe('casual');
+ const preview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'image',targetId:'shot-1'})).data;
+ expect(preview.references.map((ref:any)=>ref.assetId)).toEqual(['person','casual','casual-front']);expect(preview.issues).toEqual([]);
+ const wrong=structuredClone(state.artifacts);wrong.shots[0].assetIds.push('uniform-back');
+ expect((await api(endpoint(detail.id),{revision:state.revision,artifacts:wrong},'PUT')).errorCode).toBe('REFERENCE_INVALID');
+});
+
+test('production preview shows every use of a shared source image while submitting it once',async()=>{
+ const source=await upload('person-and-look.png',fixturePng(2));
+ const artifacts=plan() as any;
+ artifacts.assets=[
+  {id:'person',kind:'character',title:'小林',prompt:'固定面容',referenceIds:[],adoptedReferenceId:source.id,locked:false},
+  {id:'casual',kind:'look',title:'便装',prompt:'蓝色外套',parentId:'person',referenceIds:[],adoptedReferenceId:source.id,locked:false},
+ ];
+ artifacts.shots[0].assetIds=['person','casual'];
+ artifacts.shots[0].characterLooks=[{characterId:'person',lookId:'casual',viewIds:[]}];
+ artifacts.shots.splice(1);
+ fixture.controls.rewrite={reply:'共用原图',goal:'images',artifacts};
+ const {detail}=await create([source.id]);
+ const state=await wait(detail.id);
+ expect(state.run?.status,state.run?.error).toBe('done');
+ const preview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'image',targetId:'shot-1'})).data;
+ expect(preview.references).toHaveLength(1);
+ expect(preview.references[0].role).toBe('人物身份、服装造型');
+ expect(state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-1')?.references).toHaveLength(1);
+ expect(fixture.imageRequests).toHaveLength(1);
+ expect(fixture.imageRequests[0].references).toHaveLength(1);
+ const preflight=(await api(endpoint(detail.id,'/references/preflight'),{canvasId:state.canvasId,kind:'image',modelId:'checkpoint'})).data;
+ expect(preflight.warnings).toEqual([]);
+});
+
+test('reviewing the adopted image or generated shot marks only affected media for redo',async()=>{
+ const image=await upload('source.png',fixturePng(2));const artifacts=plan(image.id);
+ fixture.controls.rewrite={reply:'审查样片',goal:'images',artifacts};const {detail}=await create([image.id]);let state=await wait(detail.id);
+ const imageTask=state.tasks.find(task=>task.kind==='image'&&task.targetId==='shot-1')!;
+ let reviewed=await api(endpoint(detail.id,'/review'),{revision:state.revision,canvasId:state.canvasId,kind:'image',targetId:'shot-1',status:'changes_requested',notes:'服装颜色错误',taskId:imageTask.id});
+ expect(reviewed.status).toBe(200);state=reviewed.data;
+ expect(state.artifacts.shots[0]?.imageReview).toMatchObject({status:'changes_requested',taskId:imageTask.id});
+ expect((await api(endpoint(detail.id))).data.staleTargets).toContain('image:shot-1');
+ expect((await api(endpoint(detail.id,'/batch/preview'),{revision:state.revision,canvasId:state.canvasId,kind:'image',targetIds:['shot-1','shot-2']})).data.targets.map((item:any)=>item.action)).toEqual(['generate','reuse']);
+ expect((await api(endpoint(detail.id,'/film'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID()})).errorCode).toBe('FILM_INCOMPLETE');
+ await api(endpoint(detail.id,'/batch/regenerate'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),kind:'image',targetIds:['shot-1']});state=await wait(detail.id);
+ expect(state.tasks.filter(task=>task.kind==='image'&&task.targetId==='shot-1')).toHaveLength(2);
+ expect(state.artifacts.shots[0]?.imageReview).toEqual({status:'pending'});
+ expect(state.tasks.filter(task=>task.kind==='image'&&task.targetId==='shot-2')).toHaveLength(1);
+ reviewed=await api(endpoint(detail.id,'/review'),{revision:state.revision,canvasId:state.canvasId,kind:'asset',targetId:'product',status:'changes_requested',notes:'原图文字有误',taskId:'adopted:'+image.id});
+ expect(reviewed.status).toBe(200);state=reviewed.data;
+ expect((await api(endpoint(detail.id))).data.staleTargets).toContain('asset:product');
+ expect((await api(endpoint(detail.id,'/batch/preview'),{revision:state.revision,canvasId:state.canvasId,kind:'image',targetIds:['shot-1']})).data.targets[0].action).toBe('blocked');
+});
+
+test('review history survives edits and a reviewed film requires current video approvals',async()=>{
+ await fixtureVideo();fixture.controls.rewrite={reply:'制作两镜成片',goal:'film',artifacts:plan()};
+ const {detail}=await create();let state=await wait(detail.id);expect(state.run?.status,state.run?.error).toBe('done');
+ expect(state.filmDraft).toBe(true);
+ expect((await api(endpoint(detail.id,'/film'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),delivery:'reviewed'})).errorCode).toBe('FILM_REVIEW_REQUIRED');
+ const first=state.tasks.find(task=>task.kind==='video'&&task.targetId==='shot-1')!;
+ state=(await api(endpoint(detail.id,'/review'),{revision:state.revision,canvasId:state.canvasId,kind:'video',targetId:'shot-1',status:'changes_requested',notes:'人物衣服不一致',taskId:first.id})).data;
+ expect(state.artifacts.shots[0]?.reviewHistory?.[0]).toMatchObject({taskId:first.id,notes:'人物衣服不一致'});
+ expect((await api(endpoint(detail.id,'/film'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),delivery:'draft'})).errorCode).toBe('FILM_INCOMPLETE');
+ await api(endpoint(detail.id,'/regenerate'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),kind:'video',targetId:'shot-1'});state=await wait(detail.id);
+ expect(state.artifacts.shots[0]?.review).toEqual({status:'pending'});
+ const second=state.tasks.find(task=>task.kind==='video'&&task.targetId==='shot-2')!;
+ for(const shotId of ['shot-1','shot-2']){
+  const task=state.tasks.filter(item=>item.kind==='video'&&item.targetId===shotId).at(-1)!;
+  const response=await api(endpoint(detail.id,'/review'),{revision:state.revision,canvasId:state.canvasId,kind:'video',targetId:shotId,status:'approved',taskId:task.id});
+  expect(response.status).toBe(200);state=response.data;
+ }
+ expect(state.artifacts.shots[0]?.reviewHistory).toHaveLength(2);
+ expect((await api(endpoint(detail.id,'/film'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),delivery:'reviewed'})).status).toBe(200);
+ state=await wait(detail.id);expect(state.run?.status,state.run?.error).toBe('done');expect(state.filmDraft).toBe(false);
+ expect(second.id).toBe(state.selections['video:shot-2']);
+},30000);
 
 test('creation enters one durable canvas, automatically sends once, and persists JSON across later turns',async()=>{
  const json='{"facts":["orange handle"],"shots":2}',file=await upload('product.json',json),image=await upload('product.png',fixturePng(1));

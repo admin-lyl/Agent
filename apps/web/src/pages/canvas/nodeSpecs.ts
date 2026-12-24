@@ -62,6 +62,15 @@ export type H3NodeData = {
   deliveryOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
   agentOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
   needsUpdate?: boolean;
+  locked?: boolean;
+  /** Shared assistant assets used by this ordinary shot or image generator. */
+  assetIds?: string[];
+  characterLooks?: import('../../../../../shared/agentProject').AgentCharacterLook[];
+  /** Image/video versions retain the asset selection used at submission. */
+  assetBindingSignature?: string;
+  assetBindingSourceNodeId?: string;
+  assetNeedsUpdate?: boolean;
+  assetBindingIssues?: string[];
   agentManaged?: boolean; agentKind?: string; targetId?: string; taskStatus?: string; readStatus?: string; selectedTaskId?: string; modelName?: string; versions?: {id:string;url:string;createdAt:number}[];
   attachmentId?: string;
   attachmentUrl?: string;

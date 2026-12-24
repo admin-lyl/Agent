@@ -12,6 +12,7 @@ import { videoResolutionChoices, videoResolutionError, defaultVideoResolution } 
 import { inspectFrame, probeMedia } from './mediaMetadata';
 import { readProjectAsset } from './projectAssets';
 import type { MediaMetadata, FirstFrameInfo } from '../../../shared/videoPresentation';
+import type { CanvasAssetSnapshot } from '../../../shared/canvasAssets';
 
 const imageReferenceSchema = z.object({ url: z.string().trim().min(1).max(4096), name: z.string().trim().max(255).optional(), sourceNodeId: z.string().optional() });
 
@@ -30,14 +31,16 @@ export const mediaJobInputSchema = z.object({
   mask: imageReferenceSchema.optional(),
   useCanvasInputs: z.boolean().optional(),
   freezeReferences: z.boolean().optional(),
+  previewSignature: z.string().max(128).optional(),
   firstFrameFraming: z.object({ fitMode: z.enum(['cover', 'contain']), cropX: z.number().min(0).max(1).optional(), cropY: z.number().min(0).max(1).optional() }).optional(),
 }).refine(input => !!input.prompt || input.useCanvasInputs, '请填写生成提示词');
-export type MediaJobInput = z.infer<typeof mediaJobInputSchema>;
+export type MediaJobInput = z.infer<typeof mediaJobInputSchema> & { assetBindingSnapshot?: CanvasAssetSnapshot };
 
 type Project = { id: string; directory: string };
 type StoredJob = ReturnType<ModelStore["findJob"]> & Record<string, any>;
 type MediaOptions = {
   readCanvas?: (projectId: string, canvasId: string) => { nodes: InputNode[]; edges: InputEdge[] };
+  resolveCanvasMedia?: (input: MediaJobInput, document: { nodes: InputNode[]; edges: InputEdge[] }) => MediaJobInput;
   store: ModelStore;
   findProject: (id: string) => Project | null;
   readReference: (projectId: string, reference: { url: string; name?: string }) => Promise<{ content: Buffer; name: string }>;
@@ -88,7 +91,7 @@ export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): M
       if ((params.size !== undefined && params.size !== size) || (params.width !== undefined && params.width !== width) || (params.height !== undefined && params.height !== height)) throw modelError("PARAMETER_UNSUPPORTED", "图片尺寸与所选比例、分辨率不一致");
       Object.assign(params, selected, { size, width, height });
     }
-    if (model.route.adapterType === "comfyui-checkpoint-image" && params.seed === undefined) params.seed = Math.floor(Math.random() * 0xffffffff);
+    if (model.route.adapterType === "comfyui-checkpoint-image" && params.seed === undefined) params.seed = Number.parseInt(createHash('sha256').update(input.clientRequestId).digest('hex').slice(0,8),16);
   }
   if (input.taskType === "video") {
     const profile = { modelKey: model.model.modelKey, routes: [{ ...model.route, enabled: true }] };
@@ -246,6 +249,7 @@ function publicJob(job: StoredJob) {
     createdAt: job.createdAt, updatedAt: job.updatedAt, runStartedAt: job.runStartedAt, elapsedMs: job.elapsedMs, finishedAt: job.finishedAt,
     prompt: job.inputSnapshot?.prompt, params: job.inputSnapshot?.params, taskControlled: job.taskControlled === true,
     inputReferences: { images: job.inputSnapshot?.images || [], firstFrame: job.inputSnapshot?.firstFrame, lastFrame: job.inputSnapshot?.lastFrame },
+    assetBindingSnapshot: job.inputSnapshot?.assetBindingSnapshot as CanvasAssetSnapshot | undefined,
     firstFrameInfo: job.firstFrameInfo as FirstFrameInfo | undefined,
     ...(job.imageRequest ? { imageRequest: job.imageRequest } : {}),
     ...(imageResult ? { imageResult } : {}),
@@ -470,7 +474,33 @@ export function createModelMedia(options: MediaOptions) {
     return publicJob(readJob(id));
   }
 
-  async function submit(inputValue: unknown) {
+  function resolveInput(input:MediaJobInput):MediaJobInput {
+    const document=options.readCanvas?.(input.projectId,input.canvasId);
+    if(input.useCanvasInputs){
+      if(!document)throw modelError('CANVAS_UNAVAILABLE','无法读取当前画布');
+      const node=document.nodes.find(node=>node.id===input.nodeId);
+      if(!node||node.type!==(input.taskType==='image'?'imageGeneration':'videoGeneration'))throw modelError('NODE_NOT_FOUND','生成节点不存在，请重新打开画布');
+      let resolved;
+      try{resolved=generationInputs(document.nodes,document.edges,input.nodeId,input.prompt);}
+      catch(error){throw modelError('REFERENCE_NOT_READY',(error as Error).message);}
+      input={...input,prompt:resolved.prompt,...(input.taskType==='image'?{images:resolved.images,mask:resolved.mask}:{firstFrame:resolved.images[0],lastFrame:resolved.images[1]})};
+      if(!input.prompt)throw modelError('PROMPT_REQUIRED','请填写生成提示词或连接文本节点');
+      if(input.taskType==='video'&&resolved.images.length>2)throw modelError('REFERENCE_UNSUPPORTED','视频首尾帧最多使用两张图片，请调整引用');
+    }
+    return document&&options.resolveCanvasMedia?options.resolveCanvasMedia(input,document):input;
+  }
+  const previewSignature=(input:MediaJobInput,model:ResolvedModel)=>createHash('sha256').update(JSON.stringify({input:{...input,clientRequestId:'preview',previewSignature:undefined},modelId:model.model.id,modelKey:model.model.modelKey,route:model.route})).digest('hex');
+  function preview(inputValue:unknown){
+    const input=resolveInput(mediaJobInputSchema.parse(inputValue));
+    if(!options.findProject(input.projectId))throw modelError('PROJECT_NOT_FOUND','项目不存在',404);
+    const model=options.store.resolve(input.modelId,input.taskType,input.projectId),effective=prepareMediaInput(input,model);
+    const references=(input.taskType==='image'?input.images||[]:[input.firstFrame,input.lastFrame].filter((ref):ref is NonNullable<typeof ref>=>!!ref)).map((ref,index)=>({
+      ...ref,role:input.taskType==='video'?(index===0?'视频首帧':'视频尾帧'):input.assetBindingSnapshot?.references.find(item=>item.url===ref.url)?.role||'画布图片参考'
+    }));
+    return {signature:previewSignature(input,model),taskType:input.taskType,modelId:model.model.id,modelName:model.model.displayName,prompt:input.prompt,params:effective.params,references,
+      assetBindingSnapshot:input.assetBindingSnapshot,videoReferenceNote:input.taskType==='video'&&input.assetBindingSnapshot?'视频仅提交本镜采用的分镜图首帧和可选尾帧；人物、造型与视图通过分镜图间接参与。':undefined};
+  }
+  async function submit(inputValue: unknown, origin?: { sourceJobId?: string }) {
     const requestInput = mediaJobInputSchema.parse(inputValue);
     let input = requestInput;
     const project = options.findProject(input.projectId);
@@ -483,18 +513,17 @@ export function createModelMedia(options: MediaOptions) {
       return publicJob(existing);
     }
     const model = options.store.resolve(input.modelId, input.taskType, input.projectId);
-    if (input.useCanvasInputs) {
-      if (!options.readCanvas) throw modelError('CANVAS_UNAVAILABLE', '无法读取当前画布');
-      const document = options.readCanvas(input.projectId, input.canvasId);
-      const node = document.nodes.find(node => node.id === input.nodeId);
-      if (!node || node.type !== (input.taskType === 'image' ? 'imageGeneration' : 'videoGeneration')) throw modelError('NODE_NOT_FOUND', '生成节点不存在，请重新打开画布');
-      let resolved;
-      try { resolved = generationInputs(document.nodes, document.edges, input.nodeId, input.prompt); }
-      catch (error) { throw modelError('REFERENCE_NOT_READY', (error as Error).message); }
-      input = { ...input, prompt: resolved.prompt, ...(input.taskType === 'image' ? { images: resolved.images, mask: resolved.mask } : { firstFrame: resolved.images[0], lastFrame: resolved.images[1] }) };
-      if (!input.prompt) throw modelError('PROMPT_REQUIRED', '请填写生成提示词或连接文本节点');
-      if (input.taskType === 'video' && resolved.images.length > 2) throw modelError('REFERENCE_UNSUPPORTED', '视频首尾帧最多使用两张图片，请调整引用');
-    }
+    if(origin?.sourceJobId){
+      // Only internal history/review actions may reuse a job's frozen inputs.
+      // HTTP requests cannot supply this second argument.
+      const source=readJob(origin.sourceJobId),snapshot=source?.inputSnapshot;
+      if(!source||source.projectId!==input.projectId||source.canvasId!==input.canvasId||source.nodeId!==input.nodeId||source.taskType!==input.taskType||input.useCanvasInputs
+        ||snapshot?.firstFrame?.url!==input.firstFrame?.url||snapshot?.lastFrame?.url!==input.lastFrame?.url)
+        throw modelError('HISTORY_INPUT_CHANGED','历史任务引用不匹配，请重新准备重做',409);
+      input={...input,freezeReferences:true};
+      (input as MediaJobInput).assetBindingSnapshot=snapshot?.assetBindingSnapshot;
+    }else input=resolveInput(input);
+    if(input.previewSignature&&input.previewSignature!==previewSignature(input,model))throw modelError('PREVIEW_STALE','生成输入或资产版本已变化，请重新检查提交计划',409);
     const effectiveInput = prepareMediaInput(input, model);
     if (model.route.adapterType === 'h3-public-video') {
       const busy = options.store.db.query(`SELECT count(*) AS count FROM model_jobs
@@ -801,7 +830,8 @@ export function createModelMedia(options: MediaOptions) {
     return publicJob(update(id, "detached", { error: "供应商不支持可靠取消，应用已停止跟踪；远端任务可能仍会执行或计费" }));
   }
   return {
-    submit: (input: unknown) => track(() => submit(input)),
+    preview,
+    submit: (input: unknown, origin?: { sourceJobId?: string }) => track(() => submit(input,origin)),
     refresh: (id: string) => track(() => refresh(id)),
     cancel: (id: string, control?: { allowDetach?: boolean; detach?: boolean }) => track(() => cancel(id, control)),
     completeImages,

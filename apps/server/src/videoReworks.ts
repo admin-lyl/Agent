@@ -11,7 +11,7 @@ import type { ReviewReworkVersion, VideoRework, VideoReworkPreview } from "../..
 
 type Canvas = { id: string; projectId: string; file: string };
 type Document = { nodes?: Array<{ id?: string; type?: string; data?: Record<string, any> }>; [key: string]: unknown };
-type Stored = VideoReworkPreview & { id: string; createdAt: number; submissionError?: string };
+type Stored = VideoReworkPreview & { id: string; createdAt: number; submissionError?: string; sourceJobId?: string };
 const settled = new Set(["succeeded", "failed", "cancelled", "detached"]);
 const requestId = (id: string) => `review-rework-${id}`;
 
@@ -100,6 +100,7 @@ export function createVideoReworks(options: {
       prompt, params: useJobSnapshot ? sourceJob!.effectiveParams || sourceJob!.inputSnapshot.params || {} : sourceVersion?.params || {},
       ...(referenceUrl ? { firstFrame: { url: referenceUrl } } : {}), ...(lastFrameUrl ? { lastFrame: { url: lastFrameUrl } } : {}) }), selected);
     const result = { projectId, frameSetId, canvasId: canvas.id, nodeId: context.nodeId, title: String(data.label || data.title || "当前镜头"),
+      ...(useJobSnapshot ? { sourceJobId: sourceJob!.id } : {}),
       sourceUrl: review.sourceUrl, sourceVersionId: sourceVersion?.id || sourceJob?.id || `review-source-${frameSetId}`, sourceCreatedAt: sourceVersion?.createdAt || sourceJob?.createdAt || review.updatedAt || 0, basePrompt: String(basePrompt), modelId: selected.model.id,
       modelName: `${selected.provider.name} · ${selected.model.displayName}`, prompt, params: input.params, referenceUrl, lastFrameUrl, review };
     const fingerprint = createHash("sha256").update(JSON.stringify({ ...result, route: selected.route, providerId: selected.provider.id, baseUrl: selected.baseUrl, modelKey: selected.model.modelKey,
@@ -124,7 +125,7 @@ export function createVideoReworks(options: {
     submitting.add(row.id);
     // Media jobs persist their idempotency key before contacting any provider. Recovery only queries it.
     void media.submit({ clientRequestId: requestId(row.id), taskType: "video", projectId, canvasId: row.canvasId, nodeId: row.nodeId,
-      modelId: row.modelId, prompt: row.prompt, params: row.params, ...(row.referenceUrl ? { firstFrame: { url: row.referenceUrl } } : {}), ...(row.lastFrameUrl ? { lastFrame: { url: row.lastFrameUrl } } : {}) })
+      modelId: row.modelId, prompt: row.prompt, params: row.params, ...(row.referenceUrl ? { firstFrame: { url: row.referenceUrl } } : {}), ...(row.lastFrameUrl ? { lastFrame: { url: row.lastFrameUrl } } : {}) }, row.sourceJobId ? { sourceJobId: row.sourceJobId } : undefined)
       .catch(error => { row.submissionError = error instanceof Error ? error.message : "提交失败";
         db.query("UPDATE video_reworks SET data=? WHERE id=?").run(JSON.stringify(row), row.id); })
       .finally(() => { submitting.delete(row.id); });

@@ -86,6 +86,20 @@ test('stage fingerprints exclude later selections and film delivery requires rea
   expect(result).toMatchObject({outputUrl:'/actual-film',finished:true});expect(f.read().run?.status).toBe('done');
 });
 
+test('review notes do not invalidate stage confirmation but production edits do',()=>{
+  const f=setup(true);f.write();
+  f.actions.deliver({operationId:'plan',revision:1,stage:'planning',summary:'检查方案'},f.context);
+  const reviewed=f.read();
+  reviewed.artifacts.shots[0]!.imageReview={status:'changes_requested',notes:'服装颜色待调整',taskId:'image-1'};
+  reviewed.artifacts.shots[0]!.reviewHistory=[{kind:'image',status:'changes_requested',notes:'服装颜色待调整',taskId:'image-1',createdAt:1}];
+  reviewed.revision++;
+  expect(agentStageSignature(reviewed,'planning')).toBe(reviewed.run!.checkpoints![0]!.signature);
+  confirmAgentStage(reviewed);
+  expect(reviewed.run!.checkpoints![0]!.status).toBe('confirmed');
+  reviewed.artifacts.shots[0]!.prompt='镜头画面和服装改变';
+  expect(agentStageSignature(reviewed,'planning')).not.toBe(reviewed.run!.checkpoints![0]!.signature);
+});
+
 test('runtime enforces reads and schema before any write or arbitrary media arguments',async()=>{
   const f=setup(),runtime=createProjectAgentRuntime({...f.context,actions:f.actions,readProject:f.read,record:()=>{}});
   const input={operationId:'write',revision:0,goal:'film',artifacts:f.read().artifacts};

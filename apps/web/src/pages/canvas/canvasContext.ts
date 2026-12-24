@@ -5,6 +5,7 @@ export type CanvasNodeActions = {
   editImage: (id: string) => void;
   branchInputs: (ids: string[], type: 'imageGeneration' | 'videoGeneration') => void;
   flushSave: () => Promise<boolean>;
+  prepareShotImage?: (nodeId: string) => void;
   adoptImage: (sourceId: string, batch: ImageBatch, asset: ImageBatch['assets'][number], video?: boolean) => void;
   duplicateNode: (id: string) => void;
   removeNode: (id: string) => void;

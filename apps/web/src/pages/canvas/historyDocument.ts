@@ -4,7 +4,7 @@ import type { StoredNode, StoredEdge } from './canvasModel';
 const taskFields = new Set(['status', 'message', 'progress', 'jobId', 'jobStatus', 'clientRequestId', 'promptId',
   'url', 'resultAssets', 'imageBatches', 'imagePendingInput', 'videoPendingInput', 'selectedImageAssetId', 'videoVersions',
   'selectedVideoVersionId', 'pendingVideoVersion', 'productionManaged', 'productionUpdatedAt', 'jobTiming', 'reworkTiming',
-  'taskControlRunning', 'reviewReworkRunning', 'referenceLockPending', 'tailFrameUrl', 'tailFrameCreatedAt',
+  'taskControlRunning', 'reviewReworkRunning', 'referenceLockPending', 'assetBindingSignature', 'assetNeedsUpdate', 'assetBindingIssues', 'tailFrameUrl', 'tailFrameCreatedAt',
   'tailFrameSourceUrl', 'tailFrameError', 'tailFrameCandidateUrl', 'tailFrameCandidateName',
   'tailFrameCandidateFromShotId', 'tailFrameCandidateFromShotNumber', 'tailFrameCandidateCreatedAt', 'tailFrameCandidateError', 'reworkStatus']);
 const generated = (node: StoredNode) => ['imageGeneration', 'videoGeneration', 'videoMerge'].includes(node.type);

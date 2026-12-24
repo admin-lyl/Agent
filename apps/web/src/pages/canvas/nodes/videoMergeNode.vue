@@ -4,6 +4,7 @@
       <videoMedia v-if="data.url" :src="data.url" :final="true" :delivery="data.deliveryOutput" />
       <div v-else class="mergePlaceholder"><IconMovie :size="29" /><strong>{{ data.label || '成片输出' }}</strong><span>{{ data.totalShots || 0 }} 个镜头 · {{ data.totalShots === 1 ? '直接输出视频' : '按脚本顺序合并' }}</span></div>
       <p>{{ data.message || (data.totalShots === 1 ? '镜头生成完成后将直接输出视频。' : '全部镜头完成后会自动合并，也可以手动开始制作。') }}</p>
+      <p v-if="data.assetNeedsUpdate" class="timelineError" role="status">镜头所用素材或分镜图已变化，相关镜头和成片待更新。当前成片保留，导出旧版本前请核对。</p>
       <small v-if="(data.totalShots || 0) > 1" class="mergeCapability">当前仅按顺序拼接各镜头，不会自动混音、烧录字幕/文案或执行转场；已识别的声音、字幕与转场内容会作为后期剪辑方案保留。</small>
       <div v-if="data.audioPlan && (data.audioPlan.bgm || data.audioPlan.ambience || data.audioPlan.voice || data.audioPlan.subtitleStyle)" class="audioPlan">
         <strong>全片声音与字幕方案</strong>

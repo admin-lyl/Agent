@@ -24,7 +24,7 @@
       <span class="canvasContext"><i aria-hidden="true" />{{ canvasName }}</span>
     </div>
     <div v-if="loadError" class="assistantError" role="alert">{{ loadError }}<button @click="$emit('retry')">重新连接</button></div>
-    <nav v-if="state?.messages.length||state?.artifacts.shots.length||sourceReferences.length" class="views"><button v-for="item in ['对话','资产','分镜']" :key="item" :class="{active:tab===item}" @click="tab=item">{{ item }}</button></nav>
+    <nav v-if="state?.messages.length||displayShots.length||state?.artifacts.assets.length||sourceReferences.length" class="views"><button v-for="item in ['对话','资产','分镜']" :key="item" :class="{active:tab===item}" @click="tab=item">{{ item }}</button></nav>
     <div v-if="tab==='对话'" class="conversationViewport">
       <div ref="messagesEl" class="messages" tabindex="0" aria-label="助手对话记录" @scroll="onMessagesScroll" @wheel.passive="onScrollIntent" @touchmove.passive="onScrollIntent" @keydown="onMessagesKeydown" @pointerdown="onMessagesPointerDown">
        <div ref="messagesContentEl" class="messageContent" @load.capture="onMediaLoad">
@@ -46,8 +46,8 @@
       </div>
       <button v-if="hasNewContent" class="latestNotice" type="button" aria-label="有新内容，回到最新" @click="jumpToLatest">有新内容 · 回到最新</button>
     </div>
-    <div v-else-if="tab==='资产'" class="messages assetList"><button v-for="asset in state?.artifacts.assets" :key="asset.id" @click="ctx.focus(agentNodeId('asset',asset.id))"><span>{{ asset.title }}</span><small>{{ asset.locked?'已锁定':'定位画布' }}</small></button><p v-if="!state?.artifacts.assets.length">采用方案后，角色、场景和商品资产会显示在这里。</p><strong v-if="sourceReferences.length">项目资料</strong><button v-for="reference in sourceReferences" :key="reference.id" @click="previewReference(reference.id)"><span>{{ reference.name }}</span><small>{{ reference.kind==='text'?'查看正文':reference.observed?'已理解':'参考图片' }}</small></button></div>
-    <div v-else-if="tab==='分镜'" class="messages assetList"><button v-for="(shot,index) in state?.artifacts.shots" :key="shot.id" @click="ctx.focus(agentNodeId('shot',shot.id))"><span>{{ index+1 }} · {{ shot.title }}</span><small>{{ shot.duration }} 秒</small></button><p v-if="!state?.artifacts.shots.length">选择画布中的镜头，可以在同一对话里精修。</p></div>
+    <div v-else-if="tab==='资产'" class="messages assetList"><div v-for="asset in state?.artifacts.assets" :key="asset.id" class="assetEntry"><button @click="ctx.focus(agentNodeId('asset',asset.id))"><span>{{ asset.title }}</span><small>{{ assetKindName(asset.kind) }}{{ asset.locked?' · 已锁定':'' }}{{ asset.viewAngle?' · '+viewName(asset.viewAngle):'' }}</small></button><small v-if="asset.parentId">来源：<button @click="ctx.focus(agentNodeId('asset',asset.parentId!))">{{ assetName(asset.parentId) }}</button></small><small v-if="asset.storyPhase">剧情阶段：{{ asset.storyPhase }}</small><small v-if="asset.clothing">服装：{{ asset.clothing }}</small><small v-if="asset.designRationale">设定依据：{{ asset.designRationale }}</small><small v-if="usedByShots(asset.id).length">使用镜头：<button v-for="shot in usedByShots(asset.id)" :key="shot.id" @click="ctx.focus(shotNodeId(shot.id))">{{ shot.title }}</button></small></div><p v-if="!state?.artifacts.assets.length">采用方案后，角色、场景和商品资产会显示在这里。</p><strong v-if="sourceReferences.length">项目资料</strong><button v-for="reference in sourceReferences" :key="reference.id" @click="previewReference(reference.id)"><span>{{ reference.name }}</span><small>{{ reference.kind==='text'?'查看正文':reference.observed?'已理解':'参考图片' }}</small></button></div>
+    <div v-else-if="tab==='分镜'" class="messages assetList"><div v-for="(shot,index) in displayShots" :key="shot.id" class="assetEntry"><button @click="ctx.focus(shotNodeId(shot.id))"><span>{{ index+1 }} · {{ shot.title }}</span><small>{{ shot.duration }} 秒</small></button><small v-for="binding in shot.characterLooks||[]" :key="binding.characterId">{{ assetName(binding.characterId) }} → <button @click="ctx.focus(agentNodeId('asset',binding.lookId))">{{ assetName(binding.lookId) }}</button>{{ binding.viewIds?.length?' · '+binding.viewIds.map(assetName).join('、'):'' }}</small></div><p v-if="!displayShots.length">选择画布中的镜头，可以在同一对话里精修。</p></div>
     <div v-else class="messages executionHistory" aria-label="执行进度"><p v-if="!run">开始任务后，这里显示实际执行进度。</p><ol v-if="run?.checkpoints?.length"><li v-for="checkpoint in run.checkpoints" :key="checkpoint.stage"><strong>{{ agentStageNames[checkpoint.stage] }}</strong><small>{{ {awaiting_confirmation:'等待确认',confirmed:'已确认',delivered:'已交付'}[checkpoint.status] }}</small><p>{{ checkpoint.summary }}</p></li></ol><ol><li v-for="activity in activities.slice(-40)" :key="activity.id" :class="activity.status"><span>{{ activity.title }}</span><small>{{ activityStatus[activity.status] }}</small></li></ol><p v-if="!activities.length&&run">当前没有工具执行记录。</p></div>
     <div v-if="run&&(running||['paused','failed'].includes(run.status))" class="taskStatus"><button class="statusTitle" @click="tab='进度'">{{ stageLabel }}<span v-if="currentTasks.length">{{ completed }}/{{ currentTasks.length }}</span></button><small v-if="run.canvasId&&run.canvasId!==canvasId">任务正在另一张画布执行 <button @click="ctx.focus('',run.canvasId)">前往 ↗</button></small><p v-if="run.error">{{ run.error }}</p><button v-if="['paused','failed'].includes(run.status)" class="continue" :disabled="busy||running" @click="ctx.command('resume',{canvasId:run.canvasId||canvasId})"><IconPlayerPlay :size="14" />{{ awaitingConfirmation?'确认并继续':'继续处理' }}</button></div>
     <div v-if="!state?.resolvedTextModel&&!settings.text&&state" class="modelNotice">先选择文字模型，即可开始创作。<button @click="openModelSetup('text')">配置模型 ↗</button></div>
@@ -111,6 +111,8 @@ import assistantProposal from './assistantProposal.vue';
 import videoMedia from '../../../components/videoMedia.vue';
 import generationTime from '../../../components/generationTime.vue';
 import { useAgentPanelResize } from './useAgentPanelResize';
+import { useVueFlow } from '@vue-flow/core';
+import { nodeAssetBinding } from '../../../../../../shared/canvasAssets';
 const props=defineProps<{projectId:string;canvasId:string;canvasName:string;selectedShot?:AssistantShot;shotIds?:string[];selectionCount:number;loadError?:string}>();
 defineEmits<{close:[];retry:[]}>();
 const ctx=inject(agentContextKey)!,{state,busy}=ctx;
@@ -121,6 +123,20 @@ const messagesContentEl=ref<HTMLElement>(),hasNewContent=ref(false);
 const {panelStyle,resizing,startResize,moveResize,finishResize,resetSize,resizeWithKeys}=useAgentPanelResize(panel,props.projectId);
 const resizeHandles=[{axis:'width',className:'resizeLeft',label:'调整助手宽度'},{axis:'height',className:'resizeTop',label:'调整助手高度'},{axis:'both',className:'resizeCorner',label:'调整助手大小'}] as const;
 const running=computed(()=>agentRunning(state.value)),run=computed(()=>state.value?.activeRun||state.value?.run),sourceReferences=computed(()=>state.value?state.value.references.filter(ref=>!ref.removedAt):[]);
+const assetName=(id:string)=>state.value?.artifacts.assets.find(item=>item.id===id)?.title||id;
+const assetKindName=(kind:string)=>({character:'人物',look:'造型',view:'视图',scene:'场景',prop:'道具',product:'商品'} as Record<string,string>)[kind]||kind;
+const viewName=(angle:string)=>({front:'正面',side:'侧面',back:'背面',face:'脸部',detail:'细节',triptych:'三视图',other:'其他'} as Record<string,string>)[angle]||angle;
+const flow=useVueFlow();
+const ordinaryShots=computed(()=>{
+  const candidates=flow.getNodes.value.filter(node=>!node.data.agentManaged&&node.data.shotId&&['storyboardShot','videoGeneration'].includes(node.type||''));
+  return [...new Set(candidates.map(node=>String(node.data.shotId)))].map(id=>{
+    const node=candidates.find(item=>item.type==='storyboardShot'&&item.data.shotId===id)||candidates.find(item=>item.data.shotId===id)!;
+    return {id,title:String(node.data.label||'普通镜头'),duration:Number(node.data.targetDuration||node.data.duration||5),...nodeAssetBinding(flow.getNodes.value,node.id)};
+  });
+});
+const displayShots=computed(()=>[...(state.value?.artifacts.shots||[]),...ordinaryShots.value]);
+const usedByShots=(id:string)=>displayShots.value.filter(shot=>shot.assetIds.includes(id));
+const shotNodeId=(id:string)=>flow.getNodes.value.find(node=>!node.data.agentManaged&&node.data.shotId===id&&node.type==='storyboardShot')?.id||flow.getNodes.value.find(node=>!node.data.agentManaged&&node.data.shotId===id)?.id||agentNodeId('shot',id);
 const pickableReferences=computed(()=>sourceReferences.value.filter(ref=>!ref.sourceCanvasId||ref.sourceCanvasId===draftCanvasId.value));
 const conversationId=ref(state.value?.conversation?.id||'default'),currentConversation=computed(()=>state.value?.conversations?.find(item=>item.id===conversationId.value));
 const conversationMenuOpen=ref(false);
@@ -249,7 +265,11 @@ async function toggleReference(ref:AgentReference,checked:boolean){
   }catch(e){error.value='加入引用失败：'+(e as Error).message;}
 }
 function removeDraftReference(id:string){referenceIds.value=referenceIds.value.filter(value=>value!==id);const next={...referenceVersions.value};delete next[id];referenceVersions.value=next;}
-defineExpose({editShot,addReference,checkReferences:checkFileReferences});
+function openAsset(id:string){
+  tab.value='资产';
+  void nextTick().then(()=>{const asset=state.value?.artifacts.assets.find(item=>item.id===id);const button=[...(panel.value?.querySelectorAll('.assetEntry>button')||[])].find(item=>item.querySelector('span')?.textContent===asset?.title);button?.scrollIntoView({block:'nearest'});(button as HTMLButtonElement|undefined)?.focus();});
+}
+defineExpose({editShot,addReference,openAsset,checkReferences:checkFileReferences});
 let draftId:string=crypto.randomUUID(),pendingContent='',disposed=false,loadedSettings=false;
 let followLatest=true,positionLatestOnNextMount=true,savedScrollTop=0,savedPositionValid=false,userScrollIntent=false,scrollEpoch=0,scrollFrame:number|undefined,scrollResizeObserver:ResizeObserver|undefined;
 const content=computed(()=>JSON.stringify([draft.value,attachments.value.map(file=>file.id),referenceIds.value,referenceVersions.value,draftCanvasId.value,scopeShotId.value,Object.fromEntries(Object.entries(settings.value).sort(([a],[b])=>a.localeCompare(b)))]));
@@ -336,6 +356,7 @@ onBeforeUnmount(()=>{disposed=true;scrollEpoch++;cancelScrollFrame();scrollResiz
 .executionModeRow .executionModeTrigger{display:inline-flex;align-items:center;gap:6px;min-height:27px;padding:4px 7px;border:1px solid var(--h3-border);border-radius:8px;background:var(--h3-surface-raised);color:var(--h3-text-secondary);font-size:10px;line-height:1}
 .executionModeRow .executionModeTrigger:hover,.executionModeRow .executionModeTrigger[aria-expanded="true"]{border-color:var(--h3-accent-border);background:var(--h3-surface-hover);color:var(--h3-text)}
 .executionModeDot{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:var(--h3-accent)}
+.assetEntry{display:grid;gap:5px;padding:9px;border:1px solid var(--h3-border);border-radius:8px;background:var(--h3-surface-raised)}.assetEntry>button{display:flex;justify-content:space-between;text-align:left}.assetEntry>small{line-height:1.5}.assetEntry>small button{padding:1px 3px;color:var(--h3-accent)}
 
 </style>
 <style>

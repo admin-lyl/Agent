@@ -195,6 +195,9 @@ export function discoverLocalServices(taskType?: ModelTaskType) { return request
 export function saveSetupConnection(input: Record<string, unknown>) { return request<{ provider: ModelProvider; model: ModelRecord; defaults: ModelDefaults; reusedProvider?: boolean; reusedModel?: boolean }>("/api/settings/setup/connection", json(input)); }
 export type MediaJob = { jobId: string; clientRequestId: string; taskType: "image" | "video"; modelId: string; status: string; createdAt: number; updatedAt?: number; runStartedAt?: number; elapsedMs?: number; finishedAt?: number; remoteJobId?: string; effectiveParams?: Record<string, unknown>; imageRequest?: ImageRequestInfo; imageRequests?: ImageRequestInfo[]; imageProgress?: { completed: number; total: number }; canCompleteImages?: boolean; imageResult?: ImageResultInfo; assets: Array<{ assetId: string; kind: string; url: string; mimeType: string; size: number }>; errorCode?: string; error?: string };
 export function submitMediaJob(input: Record<string, unknown>) { return request<MediaJob>("/api/model/jobs", json(input)); }
+export type CanvasMediaPreview = { signature: string; taskType: 'image'|'video'; modelName: string; prompt: string; params: Record<string,unknown>;
+  references: Array<{url:string;name?:string;role:string}>; assetBindingSnapshot?: import('../../../../../shared/canvasAssets').CanvasAssetSnapshot; videoReferenceNote?: string };
+export function previewCanvasMedia(input:Record<string,unknown>){return request<CanvasMediaPreview>('/api/model/jobs/preview',json(input));}
 export function readMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}`); }
 export function cancelMediaJob(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/cancel`, json({})); }
 export function completeImageBatch(id: string) { return request<MediaJob>(`/api/model/jobs/${encodeURIComponent(id)}/complete-images`, json({})); }

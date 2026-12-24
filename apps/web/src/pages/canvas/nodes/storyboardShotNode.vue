@@ -10,6 +10,7 @@
         <span v-if="data.narration">含{{ data.voiceType || '旁白' }}</span>
       </div>
       <label>脚本正文<textarea v-model="script" aria-label="镜头脚本正文" /></label>
+      <canvasAssetBinding :id="id" :data="data" />
       <div v-if="data.startState || data.endState" class="stateFlow">
         <span><b>{{ data.continuityFrom ? '承接上一镜头结束' : '开始状态' }}</b>{{ data.startState }}</span>
         <i>→</i>
@@ -30,6 +31,7 @@ import { computed } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import type { H3NodeData } from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import canvasAssetBinding from '../components/canvasAssetBinding.vue';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const flow = useVueFlow();
