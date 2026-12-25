@@ -1,5 +1,18 @@
 <template>
-  <nodeSkeleton :id="id" :data="data" :selected="selected" :node-type="nodeType" :detail="detail" :status-timing="currentTask" :status-timing-status="currentTaskStatus">
+  <nodeSkeleton :id="id" :data="data" :selected="selected" :node-type="nodeType" :detail="detail" :status-timing="currentTask" :status-timing-status="currentTaskStatus" :media-bleed="mediaKind" :media-adaptive="mediaKind">
+    <div v-if="mediaKind" class="agentMedia" :class="{ failed: data.status === 'failed' || data.taskStatus === 'failed' }">
+      <videoResultPreview v-if="data.url && (kind === 'video' || kind === 'film')" :source-url="data.url" :project-id="data.projectId" :label="data.label + '预览'" :active="!!selected" />
+      <img v-else-if="data.url" :src="data.url" :alt="data.label" draggable="false" />
+      <div v-else class="agentMediaEmpty"><IconMovie v-if="kind === 'video' || kind === 'film'" :size="26" /><IconPhoto v-else :size="26" /><span>{{ detail }}</span></div>
+      <span v-if="kind === 'film' && data.url" class="agentMediaBadge">{{ state?.filmDraft === false ? '确认版' : '草稿' }}</span>
+    </div>
+    <div v-else class="agentSummary">
+      <strong v-if="kind === 'shot'">镜头 {{ String(data.shotNumber || 1).padStart(2, '0') }} · {{ shot?.title || data.label }}</strong>
+      <strong v-else>{{ data.label }}</strong>
+      <p>{{ kind === 'shot' ? shot?.script || '选择镜头，填写脚本…' : data.text || data.readStatus || detail }}</p>
+      <small v-if="kind === 'shot'">{{ shot?.duration || data.targetDuration || 5 }} 秒 · {{ shot?.locked ? '已锁定' : '可编辑' }}</small>
+    </div>
+    <template #bottom>
     <div class="agentCard nodrag nopan nowheel" @pointerdown.stop @wheel.stop>
       <small v-if="data.shotNumber" class="shotIdentity">镜头 {{ String(data.shotNumber).padStart(2,'0') }} · {{ data.targetDuration }} 秒 · {{ kind === 'shot' ? '脚本' : kind === 'image' ? '来自本镜脚本与参考资产' : '来自本镜分镜图' }}</small>
       <template v-if="kind==='reference' || kind==='brief'">
@@ -47,6 +60,18 @@
         <div class="cardActions"><select v-if="versions.length" :value="data.selectedTaskId" :disabled="running||busy" aria-label="Agent 采用版本" @change="choose(($event.target as HTMLSelectElement).value)"><option v-for="(version,i) in versions" :key="version.id" :value="version.id">版本 {{ i+1 }}{{ version.id===data.selectedTaskId?' · 当前采用':'' }}</option></select><button v-if="kind!=='film'" :disabled="running||busy||!!asset?.locked||!!shot?.locked" @click="openProductionPreview"><IconRefresh :size="14" />{{ data.url?'重新生成':'生成' }}</button><a v-if="data.url" :href="data.url" target="_blank" rel="noopener" download>下载</a><button v-if="kind==='film' && state?.artifacts.shots.length" :disabled="running||busy" @click="ctx.command('film',{requestId:crypto.randomUUID(),delivery:'draft'})">合成草稿</button><button v-if="kind==='film' && state?.artifacts.shots.length" :disabled="running||busy||!allVideoApproved" @click="ctx.command('film',{requestId:crypto.randomUUID(),delivery:'reviewed'})">导出确认版</button></div>
       </template>
     </div>
+    </template>
+    <template #detail>
+      <section class="agentDetail">
+        <p v-if="data.message" :class="{ taskError: ['failed', 'submission_unknown'].includes(String(data.taskStatus)) }">{{ data.message }}</p>
+        <p v-if="data.needsUpdate" class="taskError">引用、设定或审查已变化，继续制作时更新；当前版本仍保留。</p>
+        <p v-if="kind === 'shot' && shot?.subtitle">字幕：{{ shot.subtitle }}</p>
+        <p v-if="kind === 'shot' && shot?.prompt">生成描述：{{ shot.prompt }}</p>
+        <p v-if="kind === 'asset' && asset">{{ assetKindLabel }}{{ assetParent ? ' · 来源：' + assetParent.title : '' }}{{ asset.storyPhase ? ' · ' + asset.storyPhase : '' }}</p>
+        <durationReview v-if="kind === 'film' && state" :clips="durationClips" :fps="state.artifacts.output.fps" :settings="state.settings" :disabled="running || busy" @adjust="adjustDurations" @regenerate="regenerateDurationShot" />
+        <div v-if="reviewHistory.length" class="reviewHistory"><strong>审查记录 · {{ reviewHistory.length }}</strong><p v-for="(record, index) in reviewHistory" :key="index">{{ record.status === 'approved' ? '通过' : '需修改' }} · {{ record.notes || '已人工核对' }} · {{ record.taskId?.slice(-8) }}</p></div>
+      </section>
+    </template>
   </nodeSkeleton>
   <el-dialog v-model="productionDialog" title="生成前确认" width="min(680px,92vw)" append-to-body><div v-if="productionPlan" class="productionPlan"><p><strong>{{ productionPlan.title }}</strong> · {{ productionPlan.modelName||productionPlan.modelId||'未选择模型' }}</p><small>参数：{{ JSON.stringify(productionPlan.params||{}) }}</small><p v-if="productionPlan.videoReferenceNote">{{ productionPlan.videoReferenceNote }}</p><p v-for="issue in productionPlan.issues" :key="issue" class="taskError">{{ issue }}</p><strong>实际提交参考（{{ productionPlan.references.length }}）</strong><div v-for="item in productionPlan.references" :key="item.id" class="planReference"><img :src="item.url" :alt="item.name" /><span>{{ item.name }} · {{ item.role }}</span></div><p v-if="!productionPlan.references.length">文字描述生成，无图片参考。</p><details><summary>查看提交提示词</summary><pre>{{ productionPlan.prompt }}</pre></details><button :disabled="busy||running||!!productionPlan.issues.length" @click="confirmRegenerate">确认提交生成</button></div></el-dialog>
 </template>
@@ -56,6 +81,7 @@ import { IconArrowUp,IconArrowDown,IconLock,IconLockOpen,IconRefresh,IconPhoto,I
 import nodeSkeleton from '../nodeSkeleton.vue';
 import generationTime from '../../../components/generationTime.vue';
 import videoMedia from '../../../components/videoMedia.vue';
+import videoResultPreview from '../components/videoResultPreview.vue';
 import videoFraming from '../../../components/videoFraming.vue';
 import durationReview from '../../../components/durationReview.vue';
 import type { H3NodeData, NodeType } from '../nodeSpecs';
@@ -68,6 +94,7 @@ import { useVueFlow } from '@vue-flow/core';
 import { nodeAssetBinding } from '../../../../../../shared/canvasAssets';
 const props=defineProps<{id:string;data:H3NodeData;selected?:boolean;nodeType:NodeType}>();
 const ctx=inject(agentContextKey)!,{state,busy,models}=ctx,kind=computed(()=>props.data.agentKind),targetId=computed(()=>String(props.data.targetId||''));
+const mediaKind=computed(()=>['asset', 'image', 'video', 'film'].includes(kind.value || '') || kind.value === 'reference' && props.nodeType === 'image');
 const shot=computed(()=>state.value?.artifacts.shots.find(s=>s.id===targetId.value)),asset=computed(()=>state.value?.artifacts.assets.find(s=>s.id===targetId.value));
 const characters=computed(()=>state.value?.artifacts.assets.filter(item=>item.kind==='character')||[]);
 const otherAssets=computed(()=>state.value?.artifacts.assets.filter(item=>item.kind==='scene'||item.kind==='prop'||item.kind==='product'||item.kind==='look'&&!item.parentId||item.kind==='view'&&!characters.value.some(character=>assetBelongsTo(state.value!.artifacts.assets,item.id,character.id)))||[]);
@@ -205,4 +232,5 @@ const crypto = window.crypto;
 .agentCard{display:grid;gap:10px;padding:13px;color:var(--h3-text);font-size:12px}.agentCard video,.agentCard :deep(.el-image){width:100%;height:180px;border-radius:7px;background:var(--h3-surface-input);object-fit:contain}.agentCard pre{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:inherit;line-height:1.7;margin:0}.agentCard small{color:var(--h3-text-muted);font-size:10px}.agentCard textarea{box-sizing:border-box;width:100%;min-height:84px;resize:vertical;line-height:1.65}.agentCard textarea,.agentCard input,.agentCard select{border:1px solid var(--h3-border);border-radius:6px;background:var(--h3-surface-input);color:var(--h3-text);padding:6px;font:inherit}.agentCard button{border:1px solid var(--h3-accent-border);background:var(--h3-accent-soft);color:var(--h3-accent);border-radius:5px;padding:5px 7px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}.agentCard button:disabled{opacity:.45;cursor:default}.shotFields,.cardActions{display:flex;align-items:center;gap:7px}.shotFields input{width:46px}.shotFields label{margin-right:auto;display:flex;align-items:center;gap:4px}.agentCard summary{cursor:pointer;color:var(--h3-text-secondary)}.agentCard details label{display:flex;gap:5px;margin-top:9px;align-items:center}.agentCard details label:not(.check){flex-direction:column;align-items:stretch}.shotComposer{display:flex;gap:6px}.shotComposer input{min-width:0;flex:1}.waiting{display:grid;place-items:center;gap:12px;height:170px;background:var(--h3-surface-raised);border:1px dashed var(--h3-border-strong);border-radius:8px;color:var(--h3-text-muted)}.taskError{color:var(--h3-danger);line-height:1.6;margin:0}.cardActions{flex-wrap:wrap}.cardActions select{max-width:150px}.cardActions a{color:var(--h3-accent);margin-left:auto}.assetDescription{display:grid;gap:5px}.agentCard>label>select{max-width:100%;margin-top:5px}
 .lookBinding,.assetIdentity,.reviewActions{display:grid;gap:6px;padding:7px;border:1px solid var(--h3-border);border-radius:7px}.lookBinding select{width:100%}.lookBinding .viewChoices{display:flex;flex-wrap:wrap;gap:7px}.assetIdentity p{margin:0;line-height:1.5}.assetIdentity small button{padding:2px 5px}.reviewActions{display:flex;align-items:center;flex-wrap:wrap}.reviewActions small{flex:1}.productionPlan{display:grid;gap:9px;max-height:70vh;overflow:auto;color:var(--h3-text)}.productionPlan p{margin:0;line-height:1.6}.productionPlan small{color:var(--h3-text-secondary)}.productionPlan pre{white-space:pre-wrap;overflow-wrap:anywhere}.productionPlan button{justify-self:start;padding:7px 10px;border:1px solid var(--h3-accent-border);border-radius:6px;background:var(--h3-accent-soft);color:var(--h3-accent);cursor:pointer}.productionPlan button:disabled{opacity:.45}.planReference{display:flex;align-items:center;gap:8px}.planReference img{width:65px;height:65px;object-fit:contain;background:var(--h3-surface-input)}
 .reviewHistory p,.deliveryStatus{margin:5px 0;color:var(--h3-text-secondary);font-size:10px;line-height:1.5}
+.agentMedia{position:relative;overflow:hidden;background:#111720}.agentMedia.failed{outline:1px solid var(--el-color-danger)}.agentMedia>img,.agentMedia :deep(.videoResultPreview>img),.agentMedia :deep(.videoResultPreview>video){display:block;width:auto;height:auto;max-width:min(100%,160px);max-height:min(48vh,130px);object-fit:contain}.agentMediaEmpty{display:grid;place-content:center;justify-items:center;gap:8px;min-width:180px;min-height:118px;color:var(--h3-text-muted);font-size:11px}.agentMediaBadge{position:absolute;left:8px;bottom:8px;padding:3px 6px;border-radius:5px;background:#080c11dd;color:#fff;font-size:10px}.agentSummary{min-height:110px;display:grid;align-content:space-between;gap:6px;padding:10px}.agentSummary strong{font-size:11px}.agentSummary p{display:-webkit-box;overflow:hidden;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3;color:var(--h3-text-secondary);font-size:11px;line-height:1.6}.agentSummary small{color:var(--h3-text-muted);font-size:10px}.agentDetail{display:grid;gap:8px;font-size:11px;line-height:1.6;color:var(--h3-text-secondary)}.agentDetail p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>

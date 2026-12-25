@@ -37,6 +37,62 @@ test('55-node-scale Agent projection places measured cards in sections without o
   expect(canvas.edges.length).toBeGreaterThan(40);
 });
 
+test('twelve Agent assets use a three-column by four-row grid and stay stable on refresh', () => {
+  const model = state(1);
+  model.artifacts.assets = Array.from({ length: 12 }, (_, i) => ({ id: 'asset-' + i, kind: 'prop', title: 'asset ' + i, prompt: '', referenceIds: [], locked: false }));
+  const canvas = agentCanvas(model, empty);
+  const assets = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset');
+  const xs = [...new Set(assets.map((node: any) => node.position.x))].sort((a: number, b: number) => a - b);
+  const ys = [...new Set(assets.map((node: any) => node.position.y))].sort((a: number, b: number) => a - b);
+  expect(xs).toHaveLength(3);
+  expect(ys).toHaveLength(4);
+  expect(ys.map(y => assets.filter((node: any) => node.position.y === y).length)).toEqual([3, 3, 3, 3]);
+  expect(canvas.nodes.find((node: any) => node.data.agentSection === 'assets').data.height).toBeLessThan(1200);
+  expect(agentCanvas(model, canvas).nodes.filter((node: any) => node.data.agentKind === 'asset').map((node: any) => [node.id, node.position]))
+    .toEqual(assets.map((node: any) => [node.id, node.position]));
+});
+
+test('measured asset previews repack into a compact grid', () => {
+  const model = state(1);
+  model.artifacts.assets = Array.from({ length: 12 }, (_, i) => ({ id: 'asset-' + i, kind: 'prop', title: 'asset ' + i, prompt: '', referenceIds: [], locked: false }));
+  const initial = agentCanvas(model, empty);
+  for (const asset of initial.nodes.filter((node: any) => node.data.agentKind === 'asset')) asset.data.layoutSize = { width: 170, height: 140 };
+  const measured = agentCanvas(model, initial);
+  const group = measured.nodes.find((node: any) => node.data.agentSection === 'assets');
+  expect(group.data.width).toBeLessThan(800);
+  expect(group.data.height).toBeLessThan(800);
+});
+
+test('existing single-column assets migrate to the compact grid', () => {
+  const model = state(1);
+  model.artifacts.assets = Array.from({ length: 12 }, (_, i) => ({ id: 'asset-' + i, kind: 'prop', title: 'asset ' + i, prompt: '', referenceIds: [], locked: false }));
+  const old = agentCanvas(model, empty);
+  old.nodes.filter((node: any) => node.data.agentKind === 'asset').forEach((node: any, index: number) => {
+    node.position = { x: 40, y: 76 + index * 652 };
+    node.data.layoutVersion = 1;
+    node.data.layoutSize = { width: 170, height: 140 };
+  });
+  const migrated = agentCanvas(model, old);
+  const assets = migrated.nodes.filter((node: any) => node.data.agentKind === 'asset');
+  expect(new Set(assets.map((node: any) => node.position.x)).size).toBe(3);
+  expect(new Set(assets.map((node: any) => node.position.y)).size).toBe(4);
+  expect(migrated.nodes.find((node: any) => node.data.agentSection === 'assets').data.height).toBeLessThan(800);
+});
+
+test('manually positioned Agent assets stay pinned when their peers form a grid', () => {
+  const model = state(1);
+  model.artifacts.assets = Array.from({ length: 4 }, (_, i) => ({ id: 'asset-' + i, kind: 'prop', title: 'asset ' + i, prompt: '', referenceIds: [], locked: false }));
+  const initial = agentCanvas(model, empty);
+  const pinned = initial.nodes.find((node: any) => node.data.agentKind === 'asset');
+  pinned.position = { x: 930, y: 1250 };
+  pinned.data.layoutMode = 'manual';
+  const canvas = agentCanvas(model, initial);
+  expect(canvas.nodes.find((node: any) => node.id === pinned.id).position).toEqual({ x: 930, y: 1250 });
+  const automatic = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset' && node.id !== pinned.id);
+  expect(automatic.map((node: any) => node.position.x)).toEqual([252, 464, 40]);
+  expect(automatic.map((node: any) => node.position.y)).toEqual([76, 76, 288]);
+});
+
 test('manual positions survive regeneration, new nodes find space, and local arrangement leaves other scenes alone', () => {
   const model = state(4); let canvas = agentCanvas(model,empty);
   const manual = canvas.nodes.find((node: any) => node.data.agentKind === 'shot');

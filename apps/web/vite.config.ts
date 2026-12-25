@@ -9,6 +9,9 @@ export default defineConfig({
     strictPort: true,
     allowedHosts: ["123.56.23.79"],
     // Preserve the browser's Host so the API can compare it with Origin.
-    proxy: { "/api": { target: "http://localhost:3100", changeOrigin: false } },
+    proxy: {
+      "/api": { target: "http://localhost:3100", changeOrigin: false },
+      "/uploads": { target: "http://localhost:3100", changeOrigin: false },
+    },
   },
 });

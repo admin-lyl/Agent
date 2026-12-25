@@ -18,6 +18,11 @@
             <IconSitemap :size="18" />
           </el-button>
         </el-tooltip>
+        <el-tooltip content="整理为紧凑节点（可撤销）" placement="top" :show-arrow="false" :hide-after="0">
+          <el-button class="toolButton" text aria-label="整理为紧凑节点" @click="emit('compact')">
+            <IconArrowsMinimize :size="18" />
+          </el-button>
+        </el-tooltip>
         <el-tooltip :content="showMap ? '隐藏地图' : '显示地图'" placement="top" :show-arrow="false" :hide-after="0">
           <el-button class="toolButton" text :type="showMap ? 'primary' : 'default'" :aria-pressed="showMap" aria-label="显示或隐藏地图" @click="showMap = !showMap">
             <IconMap :size="18" />
@@ -105,6 +110,7 @@ import { Panel, useVueFlow } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
 import {
   IconArrowGuide,
+  IconArrowsMinimize,
   IconFocusCentered,
   IconHandMove,
   IconMap,
@@ -119,7 +125,7 @@ import {
 
 export type CanvasPointerTool = "move" | "hand" | "select";
 
-const emit = defineEmits<{ arrange: []; search: []; upload: []; add: [event: MouseEvent] }>();
+const emit = defineEmits<{ arrange: []; compact: []; search: []; upload: []; add: [event: MouseEvent] }>();
 const tool = defineModel<CanvasPointerTool>("tool", { required: true });
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });

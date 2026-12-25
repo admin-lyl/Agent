@@ -3,25 +3,21 @@
     :id="id"
     :data="data"
     :selected="selected"
-    node-type="video"
+    node-type="video" media-bleed media-adaptive
     :detail="data.mediaName ? '已选择' : ''">
-    <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent @drop.prevent="dropFile">
+    <div class="assetMedia" :class="{ empty: !data.url }" @dragover.prevent.stop @drop.prevent.stop="dropFile">
+      <video v-if="data.url" :src="data.url" controls muted playsinline preload="metadata" aria-label="视频素材预览" />
+      <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">＋ 上传视频 / 从素材库选择</button>
+    </div>
+    <template #bottom>
+    <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent.stop @drop.prevent.stop="dropFile">
       <videoMedia v-if="data.url" :src="data.url" />
-      <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">
-        <IconVideoPlus :size="22" aria-hidden="true" />
-        <span>上传视频</span>
-        <small>支持拖入 MP4 / WEBM / MOV</small>
-      </button>
-      <div v-if="!data.url" class="libraryEntry">
+      <div v-if="data.url" class="assetComposer"><el-input v-model="data.mediaName" class="fileName nodrag nopan" size="small" placeholder="视频名称" aria-label="视频名称" @pointerdown.stop /></div>
+      <div v-else class="emptyAssetActions">
+        <el-button type="primary" size="small" :icon="IconVideoPlus" @click.stop="pick">上传视频</el-button>
         <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
+        <small>也可以拖入 MP4 / WEBM / MOV</small>
       </div>
-      <el-input
-        v-if="data.url"
-        v-model="data.mediaName"
-        class="fileName nodrag nopan"
-        size="small"
-        placeholder="视频名称"
-        @pointerdown.stop />
     </div>
     <div class="nodeFooter">
       <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
@@ -30,6 +26,7 @@
         <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
       </div>
     </div>
+    </template>
     <input ref="fileInput" class="hiddenInput" type="file" accept="video/*" @change="onFileChange" />
   </nodeSkeleton>
 </template>
@@ -64,6 +61,7 @@ async function onFileChange(event: Event) {
 }
 
 async function dropFile(event: DragEvent) {
+  event.stopPropagation();
   const file = event.dataTransfer?.files?.[0];
   if (!file) return;
   if (!file.type.startsWith("video/")) return ElMessage.warning("请拖入视频文件");
@@ -91,6 +89,8 @@ async function applyFile(file: File) {
   flex-direction: column;
   gap: 6px;
 }
+.assetComposer{display:grid;gap:8px;min-height:36px}.emptyAssetActions{display:flex;align-items:center;flex-wrap:wrap;gap:4px}.emptyAssetActions small{color:var(--el-text-color-secondary);font-size:10px}
+.assetMedia{overflow:hidden;background:var(--el-fill-color-darker)}.assetMedia video{display:block;width:auto;height:auto;max-width:min(100%,160px);max-height:min(48vh,130px);object-fit:contain}.assetMedia.empty{display:grid;place-items:center;min-width:min(180px,60vw);min-height:118px}.assetMedia .uploadPlaceholder{height:100%;border:0}
 
 .mediaArea video {
   display: block;

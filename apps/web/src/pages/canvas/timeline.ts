@@ -22,7 +22,6 @@ export function timelineShots(nodes: ShotNode[], order?: string[], fps = 24) {
     const rate = Number.isFinite(fps) && fps >= 12 && fps <= 60 ? fps : 24;
     const exportDuration = Math.max(1, Math.round(duration * rate)) / rate;
     return { shotId: node.data.shotId!, title: script?.data.label || node.data.label, duration, available, generated, url: node.data.url,
-      posterUrl: selectedVersion ? selectedVersion.firstFrameInfo?.sourceUrl : node.data.firstFrameInfo?.sourceUrl || node.data.referenceImageUrl,
       version: versionIndex >= 0 ? "V" + (versionIndex + 1) : node.data.url ? "当前结果" : "待生成",
       actual,
       transition: node.data.transition || "", error: !Number.isFinite(duration) || duration < 0.1 || duration > 15

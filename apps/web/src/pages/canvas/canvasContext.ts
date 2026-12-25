@@ -14,6 +14,8 @@ export type CanvasNodeActions = {
   pickAssetForNode: (id: string) => void;
   /** 把节点当前的图片 / 视频输出保存进素材库。 */
   saveNodeToAssets: (id: string) => void;
+  /** 触发普通媒体节点现有的本地上传入口。 */
+  replaceNodeMedia: (id: string) => void;
 };
 
 /** 节点组件通过注入调用画布级操作，避免在 Vue Flow 插槽里逐级转发事件。 */

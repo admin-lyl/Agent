@@ -81,10 +81,21 @@ try {
   assert(await evaluate("new URLSearchParams(location.search).has('project')&&new URLSearchParams(location.search).has('canvas')"));
   await click('.emptyActions .emptyAction'); await fill('.nodeTextArea', '空白画布的第一段内容');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'node saved');
-  await reload(); await until("document.querySelector('.nodeTextArea')?.value==='空白画布的第一段内容'", 'saved node reload');
+  await reload(); await click('.vue-flow__node-text');
+  await until("document.querySelector('.nodeComposer:not([style*=\"display: none\"]) .nodeTextArea')?.value==='空白画布的第一段内容'", 'saved node reload');
+  let placement = await evaluate("(()=>{const node=document.querySelector('.vue-flow__node-text').getBoundingClientRect(),composer=document.querySelector('.nodeComposer').getBoundingClientRect();return {node:{left:node.left,top:node.top,bottom:node.bottom},composer:{left:composer.left,top:composer.top,right:composer.right,bottom:composer.bottom},viewport:{width:innerWidth,height:innerHeight}}})()");
+  assert(placement.composer.left >= 0 && placement.composer.right <= placement.viewport.width + 1 && placement.composer.bottom <= placement.viewport.height + 1);
+  await send('Emulation.setDeviceMetricsOverride', { width: 720, height: 680, deviceScaleFactor: 1, mobile: false });
+  await until("document.querySelector('.nodeComposer').getBoundingClientRect().right<=innerWidth+1", 'narrow composer bound');
+  placement = await evaluate("(()=>{const r=document.querySelector('.nodeComposer').getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight}})()");
+  assert(placement.left >= 0 && placement.right <= placement.width + 1 && placement.bottom <= placement.height + 1);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await click('.canvasViewSwitcher button:nth-child(2)');
+  await until("document.querySelector('.nodeComposer')?.style.display==='none'", 'composer closes in project files');
+  await click('.canvasViewSwitcher button:first-child');
   await back();
   assert.equal(await evaluate("document.querySelector('.canvasEntryCard strong').textContent"), '新建画布');
-  passed.push('Cancelling directory selection creates nothing; choosing a directory opens an editable empty canvas without models; nodes and deep links survive reload');
+  passed.push('Cancelling directory selection creates nothing; choosing a directory opens an editable empty canvas without models; saved nodes, composer bounds and project-file switching work after reload');
 
   await evaluate(`(()=>{const original=window.fetch;window.fetch=async(...args)=>{if(String(args[0])==='/api/canvas-projects'){window.fetch=original;await original(...args);throw new Error('fixture lost creation response');}return original(...args);};})()`);
   await evaluate("document.querySelector('.canvasEntryCard').click();document.querySelector('.canvasEntryCard').click()");

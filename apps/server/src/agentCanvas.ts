@@ -16,8 +16,12 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
   function node(id: string, type: string, x: number, y: number, data: Record<string, any>, parentNode?: string) {
     const before = previous.get(id);
     const sameParent = before?.parentNode === parentNode;
+    const adaptiveMedia = !!data.agentKind && (type === 'image' || ['imageGeneration', 'videoGeneration', 'videoMerge'].includes(type));
+    const previousStyle = adaptiveMedia && before?.style
+      ? Object.fromEntries(Object.entries(before.style).filter(([key]) => key !== 'width' && key !== 'height'))
+      : before?.style;
     nodes.push({ id, type, position: sameParent && before?.position ? before.position : { x, y }, ...(parentNode ? { parentNode } : {}),
-      ...(before?.style ? { style: before.style } : {}), data: { ...data,
+      ...(previousStyle && Object.keys(previousStyle).length ? { style: previousStyle } : {}), data: { ...data,
         ...(sameParent ? { layoutMode: before?.data?.layoutMode, layoutVersion: before?.data?.layoutVersion } : {}),
         layoutSize: before?.data?.layoutSize, layoutCollapsed: before?.data?.layoutCollapsed ?? data.layoutCollapsed ?? false,
         projectId: state.projectId, canvasId: state.canvasId, agentManaged: true } });

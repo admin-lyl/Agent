@@ -55,18 +55,66 @@ export type NodeLike = {
 
 export function createNode(type: NodeType, position: { x: number; y: number }): CanvasNode {
   const spec = nodeSpecs[type];
+  const mediaTypes: NodeType[] = ["image", "video", "imageGeneration", "videoGeneration", "videoMerge"];
   return {
     id: crypto.randomUUID(),
     type,
     position: { ...position },
-    style: { width: `${spec.width}px` },
+    // New media cards measure their result; existing saved widths stay intact.
+    ...(mediaTypes.includes(type) ? {} : { style: { width: `${spec.width}px` } }),
     data: spec.defaults(),
   };
 }
 
+/** Preserve saved node sizes until the user explicitly compacts a canvas. */
+export function storedNodeWidth(node: Pick<CanvasNode, 'type' | 'data' | 'style'>): number {
+  const dataWidth = Number(node.data.width);
+  if (Number.isFinite(dataWidth) && dataWidth > 0) return dataWidth;
+  const styleWidth = Number.parseFloat(String(node.style?.width ?? ''));
+  if (Number.isFinite(styleWidth) && styleWidth > 0) return styleWidth;
+  return specOf(node.type)?.width ?? nodeSpecs.unknown.width;
+}
+
+export function compactNodeWidth(node: Pick<CanvasNode, 'type' | 'data' | 'style'>): number | undefined {
+  if (node.data.agentKind || node.data.agentManaged || node.type === 'unknown' || node.type === 'canvasGroup') return;
+  return specOf(node.type)?.width;
+}
+
+const legacyMediaWidths: Partial<Record<NodeType, number>> = {
+  image: 240, video: 260, imageGeneration: 420, videoGeneration: 300, videoMerge: 320,
+};
+
+export function legacyMediaTemplateWidth(type?: string): number | undefined {
+  return type ? legacyMediaWidths[type as NodeType] : undefined;
+}
+
 /** 把不认识的节点类型换成只读的外部节点，避免 Vue Flow 因缺少组件而不渲染。 */
 export function normalizeCanvasNode(node: CanvasNode): CanvasNode {
-  if (specOf(node.type)) return node;
+  if (specOf(node.type)) {
+    const legacyWidth = legacyMediaTemplateWidth(node.type);
+    const storedDataWidth = Number(node.data?.width);
+    const storedDataHeight = Number(node.data?.height);
+    const styleWidth = Number.parseFloat(String(node.style?.width ?? ''));
+    // Old releases stored the media template width on Vue Flow's outer node.
+    // It was not a user resize unless an explicit data width was also saved.
+    const defaultWidths = [legacyWidth, specOf(node.type)?.width];
+    const compactWidth = compactNodeWidth(node);
+    const hasDataWidth = Number.isFinite(storedDataWidth) && storedDataWidth > 0;
+    const implicitDataWidth = hasDataWidth && !(Number.isFinite(storedDataHeight) && storedDataHeight > 0)
+      && defaultWidths.some(width => width && Math.abs(storedDataWidth - width) <= 1)
+      && !(compactWidth && Math.abs(storedDataWidth - compactWidth) <= 1
+        && (legacyWidth === undefined || Math.abs(storedDataWidth - legacyWidth) > 1));
+    if (!node.data?.agentManaged && legacyWidth && (!hasDataWidth || implicitDataWidth)
+      && defaultWidths.some(width => width && Math.abs(styleWidth - width) <= 1)) {
+      const { width: _legacyWidth, ...style } = node.style ?? {};
+      node = { ...node, ...(Object.keys(style).length ? { style } : { style: undefined }) };
+    }
+    if (!node.data?.agentManaged && legacyWidth && implicitDataWidth) {
+      const { width: _legacyWidth, ...data } = node.data;
+      return { ...node, data };
+    }
+    return node;
+  }
   return {
     ...node,
     type: "unknown",

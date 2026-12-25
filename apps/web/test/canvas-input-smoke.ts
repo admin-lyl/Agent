@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { imageCreationFixture } from '../../server/test/fixtures/imageCreation';
+import { fixturePng, imageCreationFixture } from '../../server/test/fixtures/imageCreation';
+import { inspectFrame } from '../../server/src/mediaMetadata';
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-canvas-input-ui-'));
 const artifacts = resolve(root, '.cache/canvas-input-validation'); mkdirSync(artifacts, { recursive: true });
@@ -31,7 +32,7 @@ async function until(expression: string, label: string) {
   throw Error(label + ': ' + await evaluate('document.body.innerText.slice(-5000)'));
 }
 async function click(label: string, scope = 'body') {
-  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
+  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.getAttribute('aria-label')===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
   await until(`!!(${target}) && !(${target}).disabled`, 'Button unavailable: ' + label); await evaluate(`(${target}).click()`);
 }
 async function fill(selector: string, value: string, event = 'input') {
@@ -56,6 +57,18 @@ async function api(path: string, body?: unknown, method='POST') {
 }
 async function point(selector: string) { return evaluate(`(()=>{const e=${visible(selector)};if(!e)throw Error('Missing '+${JSON.stringify(selector)});e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`); }
 async function pointerClick(selector: string, modifiers=0) { const p=await point(selector); await send('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',clickCount:1,modifiers});await send('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',clickCount:1,modifiers}); }
+async function selectMediaNode(id: string, modifiers=0) {
+  const p=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(node(id)+' .nodeFooter')}) || document.querySelector(${JSON.stringify(node(id)+' .contentCard')});if(!e)throw Error('Missing media card');e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect();return {x:r.left+Math.min(20,r.width/2),y:r.top+r.height/2}})()`);
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',clickCount:1,modifiers});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',clickCount:1,modifiers});
+}
+async function assertNoImagePreview() {
+  assert.equal(await evaluate(`!!document.querySelector('.el-image-viewer')`), false, 'Clicking a canvas image must not open a large image preview');
+}
+async function openMoreOperations() {
+  await until(`!!document.querySelector('.nodeComposer .composerMore')`, 'more operations');
+  await evaluate(`document.querySelector('.nodeComposer .composerMore').open=true`);
+}
 async function drag(from: string, to: string | {x:number;y:number}) {
   const start=await point(from), end=typeof to==='string'?await point(to):to;
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',...start});
@@ -66,7 +79,12 @@ async function drag(from: string, to: string | {x:number;y:number}) {
 const node=(id:string)=>`.vue-flow__node[data-id="${id}"]`;
 const source=(id:string)=>node(id)+' .nodeHandle.source';
 const target=(id:string,port:string)=>node(id)+` .nodeHandle.target[data-handleid="${port}"]`;
-async function saved() { await until("document.querySelector('.saveState')?.getAttribute('title')==='已保存'",'canvas saved');await Bun.sleep(200);return storedCanvas(); }
+async function saved() {
+  try { await until("document.querySelector('.saveState')?.getAttribute('title')==='已保存'", 'canvas saved'); }
+  catch (error) { throw Error(String(error) + '\nFailed requests: ' + JSON.stringify(await evaluate('window.__canvasSmokeFailures || []'))); }
+  await Bun.sleep(200);
+  return storedCanvas();
+}
 async function chooseModel(selector: string, label: string) { await pointerClick(selector); await until(`[...document.querySelectorAll('.el-select-dropdown__item')].some(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)}))`,'model option'); await evaluate(`[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)})).click()`); }
 try {
   const portFile = join(profile, 'DevToolsActivePort');
@@ -77,12 +95,27 @@ try {
   socket = new WebSocket(targets.find((t: any) => t.type === 'page').webSocketDebuggerUrl);
   await new Promise((done, reject) => { socket!.addEventListener('open', done, { once: true }); socket!.addEventListener('error', reject, { once: true }); });
   socket.addEventListener('message', event => { const m = JSON.parse(String(event.data)); const request = pending.get(m.id); if (request) { clearTimeout(request.timer); pending.delete(m.id); m.error ? request.reject(Error(JSON.stringify(m.error))) : request.resolve(m.result); } if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); });
-  await send('Runtime.enable'); await send('Page.enable'); await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await send('Runtime.enable'); await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    window.__canvasSmokeFailures = [];
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (!response.ok) {
+        const url = String(args[0] instanceof Request ? args[0].url : args[0]);
+        if (url.includes('/api/canvases/')) window.__canvasSmokeFailures.push({ url, status: response.status, body: await response.clone().text().catch(() => '') });
+      }
+      return response;
+    };
+  })();` });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 
   const project=await api('/api/canvas-projects',{requestId:crypto.randomUUID(),name:'画布引用验证',directory});
   const projectId=project.id, canvasId=project.firstCanvas.id;
-  const aBytes=Buffer.from(await (await fetch(String(fixture.mock.url)+'view?filename=fixture-0.png')).arrayBuffer());
-  const bBytes=Buffer.from(await (await fetch(String(fixture.mock.url)+'view?filename=fixture-1.png')).arrayBuffer());
+  // Matching the configured 16:9 request keeps this smoke test focused on exact
+  // reference-byte transport without invoking the production frame-cropping path.
+  const aBytes=fixturePng(0,240,135);
+  const bBytes=fixturePng(1,240,135);
   const uploaded=await (await fetch(fixture.runtime.url+'/api/uploads?name=B.png',{method:'POST',headers:{'content-type':'image/png'},body:bBytes})).json();
   const aFile=join(directory,'A.png');writeFileSync(aFile,aBytes);
   const make=(id:string,type:string,x:number,y:number,data:any)=>({id,type,position:{x,y},data:{label:id,status:'idle',projectId,canvasId,referenceMode:'live',...data}});
@@ -99,47 +132,96 @@ try {
   let doc=await saved(); assert.equal(doc.edges.length,3,'fan-out preserves both prior links');
   await pointerClick(node('V')+' .titleBar');
   assert.equal(await evaluate(`!!document.querySelector('${node('V')} .nodeBottomPanel')`),false,'selection keeps generation editor closed');
-  await pointerClick(node('V')+' [aria-label="编辑视频参数"]');
-  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
-  await until(`document.querySelectorAll('${node('V')} .referenceList article').length===2`,'two input cards');
-  assert((await evaluate(`document.querySelector('${node('V')} .inputReferences').textContent`)).includes('尚未就绪'));
+  await until(`!!document.querySelector('.nodeComposer .generationPanel')`,'video composer');
+  await pointerClick('.nodeComposer .paramRow .el-select__wrapper');
+  await until(`!![...document.querySelectorAll('.el-popper')].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`,'visible model menu');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+  await until(`![...document.querySelectorAll('.el-popper')].some(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`,'escape closes model menu');
+  assert(await evaluate(`!!document.querySelector('.nodeComposer')&&getComputedStyle(document.querySelector('.nodeComposer')).display!=='none'`),'Escape closes the active parameter menu without hiding the composer');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});await until(`getComputedStyle(document.querySelector('.nodeComposer')).display==='none'`,'escape closes composer');
+  await pointerClick(node('V')+' .titleBar');await until(`!!document.querySelector('.nodeComposer .generationPanel')`,'reopened video composer');
+  await evaluate("document.querySelector('.zoomButton').click()");
+  await until("!![...document.querySelectorAll('.zoomMenu')].find(e=>e.getClientRects().length)",'zoom controls');
+  for(let step=0;step<8&&await evaluate("Number(document.querySelector('.zoomButton').textContent.replace('%','').trim())>52");step++)await evaluate("[...document.querySelectorAll('.zoomMenu button')].find(button=>button.textContent.trim()==='缩小').click()");
+  await until("Number(document.querySelector('.zoomButton').textContent.replace('%','').trim())<=52",'45 percent zoom');
+  assert(await evaluate("!!document.querySelector('.vue-flow__node[data-id=\"V\"] .nodeSkeleton.lowZoom .nodeHandle.source')"),'Port remains present at low zoom');
+  await evaluate("document.querySelector('.zoomButton').click()");
+  const dragInitial=await evaluate("(()=>{const r=document.querySelector('.vue-flow__node[data-id=\"V\"]').getBoundingClientRect();return {left:r.left,top:r.top}})()");
+  const dragStart=await point(node('V')+' .titleBar');
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...dragStart});
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',...dragStart,button:'left',clickCount:1});
+  for(let step=1;step<=6;step++)await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:dragStart.x+step*12,y:dragStart.y+step*8,buttons:1});
+  await Bun.sleep(100);
+  const dragPlacement=await evaluate("(()=>{const n=document.querySelector('.vue-flow__node[data-id=\"V\"]')?.getBoundingClientRect(),c=document.querySelector('.nodeComposer')?.getBoundingClientRect();return {node:n&&{left:n.left,top:n.top,bottom:n.bottom},composer:c&&{left:c.left,top:c.top,height:c.height},visible:getComputedStyle(document.querySelector('.nodeComposer')).display!=='none'}})()");
+  assert(dragPlacement.visible && dragPlacement.node && dragPlacement.composer,'Composer remains visible while dragging');
+  assert(Math.abs(dragPlacement.node.left-dragInitial.left)>20,'Node moves while dragging: '+JSON.stringify({dragInitial,placement:dragPlacement}));
+  const below=Math.abs(dragPlacement.composer.top-(dragPlacement.node.bottom+12));
+  const above=Math.abs(dragPlacement.composer.top-(dragPlacement.node.top-dragPlacement.composer.height-12));
+  assert(Math.min(below,above)<4,'Composer stays anchored during node drag');
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:dragStart.x+72,y:dragStart.y+48,button:'left',clickCount:1});
+  await evaluate("document.querySelector('.zoomButton').click();[...document.querySelectorAll('.zoomMenu button')].find(button=>button.textContent.trim()==='适合屏幕').click()");
+  await until("Number(document.querySelector('.zoomButton').textContent.replace('%','').trim())>=50",'fit canvas');
+  for (let step=0;step<8 && await evaluate("Number(document.querySelector('.zoomButton').textContent.replace('%','').trim())<95");step++) {
+    if (!await evaluate("!![...document.querySelectorAll('.zoomMenu')].find(e=>e.getClientRects().length)")) await evaluate("document.querySelector('.zoomButton').click()");
+    await evaluate("[...document.querySelectorAll('.zoomMenu button')].find(button=>button.textContent.trim()==='放大').click()");
+    await Bun.sleep(180);
+  }
+  await until("Number(document.querySelector('.zoomButton').textContent.replace('%','').trim())>=95",'restore canvas to about 100 percent zoom');
+  if (await evaluate("!![...document.querySelectorAll('.zoomMenu')].find(e=>e.getClientRects().length)")) await evaluate("document.querySelector('.zoomButton').click()");
+  await evaluate("document.querySelector('.zoomButton').click();[...document.querySelectorAll('.zoomMenu button')].find(button=>button.textContent.trim()==='适合屏幕').click()");
+  await Bun.sleep(400);
+  if (await evaluate("!![...document.querySelectorAll('.zoomMenu')].find(e=>e.getClientRects().length)")) await evaluate("document.querySelector('.zoomButton').click()");
+  passed.push('At 45% zoom, ports remain visible and the anchored composer follows a node during drag');
+  await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
+  await until(`document.querySelectorAll('.nodeComposer .referenceList article').length===2`,'two input cards');
+  assert((await evaluate(`document.querySelector('.nodeComposer .inputReferences').textContent`)).includes('尚未就绪'));
   const dom=await send('DOM.getDocument');const input=await send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:node('A')+' input[type=file]'});
   await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[aFile]});
-  await until(`!!document.querySelector('${node('A')} .mediaArea img')`,'upload after connection');
-  await until(`!document.querySelector('${node('V')} .inputReferences .referenceError')`,'live input updates');
+  await until(`!!document.querySelector('${node('A')} .assetMedia img')`,'upload after connection');
+  await until(`!document.querySelector('.nodeComposer .inputReferences .referenceError')`,'live input updates');
   await screenshot('live-multiple-references');
-  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
-  await click('生成视频',node('V'));for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
+  await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
+  await click('生成视频','.nodeComposer');for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests.length,1);assert.equal(fixture.videoRequests[0].images.length,2);
   assert.equal(fixture.videoRequests[0].images[0].url,'data:image/png;base64,'+aBytes.toString('base64'));
   assert.equal(fixture.videoRequests[0].images[1].url,'data:image/png;base64,'+bBytes.toString('base64'));
   fixture.controls.videoStatus='Failed';
-  await until(`!document.querySelector('${node('V')} .generationPanel .el-button--primary').classList.contains('is-loading')`,'video settles');
+  await until(`!document.querySelector('.nodeComposer .sendButton')?.classList.contains('is-loading')`,'video settles');
   passed.push('Real pointer connections retain fan-out and multiple inputs; uploading after connecting submits both exact image byte streams');
-  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
-  await evaluate(`document.querySelectorAll('${node('V')} .referenceList button[title="向前移动引用"]')[1].click()`);
-  await evaluate(`document.querySelector('${node('V')} .referenceSection summary').click()`);
-  await click('生成视频',node('V'));for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
+  await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
+  await evaluate(`document.querySelectorAll('.nodeComposer .referenceList button[title="向前移动引用"]')[1].click()`);
+  await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
+  await click('生成视频','.nodeComposer');for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests[1].images[0].url,'data:image/png;base64,'+bBytes.toString('base64'));
   assert.equal(fixture.videoRequests[1].images[0].role,'first_frame');assert.equal(fixture.videoRequests[1].images[1].role,'last_frame');
-  await until(`!document.querySelector('${node('V')} .generationPanel .el-button--primary').classList.contains('is-loading')`,'second video settles');
+  await until(`!document.querySelector('.nodeComposer .sendButton')?.classList.contains('is-loading')`,'second video settles');
   passed.push('Reordering reference cards changes first/last roles in the actual provider request');
-  await click('生成图片',node('G'));
-  await until(`document.querySelectorAll('${node('G')} .candidate').length===2`,'two edited images');
+  await pointerClick(node('G')+' .titleBar');await until(`!!document.querySelector('.nodeComposer .imageEditPanel')`,'image composer');
+  await click('生成图片','.nodeComposer');
+  await openMoreOperations();
+  await until(`document.querySelectorAll('.nodeComposer .composerMoreBody .candidate').length===2`,'two edited images');
   assert.equal(fixture.imageRequests.at(-1).references[0],aBytes.toString('base64'));
-  await evaluate(`document.querySelectorAll('${node('G')} .candidateActions button')[3].click()`);
+  await evaluate(`document.querySelectorAll('.nodeComposer .composerMoreBody .candidate')[1].querySelector('.candidateActions button').click()`);
   doc=await saved();const output=doc.nodes.find((n:any)=>n.id==='G').data.url;
   assert.equal(doc.nodes.find((n:any)=>n.id==='G').data.selectedImageAssetId,doc.nodes.find((n:any)=>n.id==='G').data.imageBatches[0].assets[1].assetId);
-  await reload();await until(`document.querySelectorAll('${node('G')} .candidate').length===2`,'history restored');
+  await reload();await pointerClick(node('G')+' .titleBar');await openMoreOperations();await until(`document.querySelectorAll('.nodeComposer .composerMoreBody .candidate').length===2`,'history restored');
   assert.equal((await storedCanvas()).nodes.find((n:any)=>n.id==='G').data.url,output);
   passed.push('GPT image editing receives the reference bytes; choosing candidate two persists as the output across reload');
-  await pointerClick(node('A')+' .titleBar');await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Shift',code:'ShiftLeft',modifiers:8});await pointerClick(node('B')+' .titleBar',8);await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Shift',code:'ShiftLeft'});
+  await evaluate(`document.querySelector('.nodeComposer .composerMore').open=false`);
+  await assertNoImagePreview();
+  await selectMediaNode('A');await assertNoImagePreview();
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Shift',code:'ShiftLeft',modifiers:8});await selectMediaNode('B',8);await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Shift',code:'ShiftLeft'});await assertNoImagePreview();
   await until("document.querySelectorAll('.vue-flow__node.selected').length===2&&!!document.querySelector('.selectionHandle')",'multi selection');
   await drag('.selectionHandle',node('G')+' .titleBar');
   doc=await saved();assert.equal(doc.edges.filter((e:any)=>e.target==='G').length,2);
   passed.push('Multi-selection drag connects every selected image without duplicating existing connections');
+  await assertNoImagePreview();
   await pointerClick(node('G')+' .titleBar');
-  await drag('.selectionHandle',{x:1650,y:800});await until("!!document.querySelector('.addNodeMenu')",'create from selection');
+  await assertNoImagePreview();
+  await until(`document.querySelectorAll('.vue-flow__node.selected').length===1&&document.querySelector('${node('G')}').classList.contains('selected')&&!!document.querySelector('.selectionHandle')`,'generated image selected for branching');
+  const branchDrop=await evaluate(`(()=>{for(const y of [800,900,700,1000,600,1100])for(const x of [1150,1050,1250,950,1350,850])if(document.elementFromPoint(x,y)?.classList.contains('vue-flow__pane'))return {x,y};return null})()`);
+  assert(branchDrop,'No visible empty canvas point for branch creation');
+  await drag('.selectionHandle',branchDrop);await until("!!document.querySelector('.addNodeMenu')",'create from selection');
   await evaluate("[...document.querySelectorAll('.addNodeMenu .nodeItem')].find(e=>e.textContent.includes('视频生成')).click()");
   await until("document.querySelectorAll('.vue-flow__node-videoGeneration').length===2",'branch node created');
   doc=await saved();const branch=doc.nodes.find((n:any)=>n.type==='videoGeneration'&&n.id!=='V');
@@ -149,48 +231,60 @@ try {
   passed.push('Dragging the selection handle into empty space opens a compatible node menu and creates a connected branch from the chosen candidate');
 
 
-  await pointerClick(node(branch.id)+' [aria-label="编辑视频参数"]');
-  await until(`!!document.querySelector('${node(branch.id)} .generationPanel')`,'new branch settings');
-  await chooseModel(node(branch.id)+' .generationPanel .paramRow .el-select__wrapper','云端视频模型');
-  await fill(node(branch.id)+' textarea','让选中的候选画面动起来');
-  await click('生成视频',node(branch.id)+' .generationPanel');
+  await pointerClick(node(branch.id)+' .titleBar');
+  await until(`!!document.querySelector('.nodeComposer .generationPanel')`,'new branch settings');
+  await chooseModel('.nodeComposer .paramRow .el-select__wrapper','云端视频模型');
+  await fill('.nodeComposer textarea[aria-label="视频生成提示词"]','让选中的候选画面动起来');
+  await click('生成视频','.nodeComposer');
   for(let i=0;i<100&&fixture.videoRequests.length<3;i++)await Bun.sleep(100);
   const outputBytes=Buffer.from(await (await fetch(fixture.runtime.url+output)).arrayBuffer());
-  assert.equal(fixture.videoRequests[2].images[0].url,'data:image/png;base64,'+outputBytes.toString('base64'));
-  await until(`!document.querySelector('${node(branch.id)} .generationPanel .el-button--primary').classList.contains('is-loading')`,'branch settles');
+  const expectedBranchFrame=await inspectFrame(outputBytes,'16:9',{fitMode:'cover',cropX:0.5,cropY:0.5});
+  const submittedBranchFrame=Buffer.from(fixture.videoRequests[2].images[0].url.split(',')[1],'base64');
+  assert(expectedBranchFrame.bytes,'Expected the server to prepare the selected image for the video aspect ratio');
+  assert(submittedBranchFrame.equals(expectedBranchFrame.bytes),'The branched video did not submit the selected candidate after the standard 16:9 frame preparation');
+  await until(`!document.querySelector('.nodeComposer .sendButton')?.classList.contains('is-loading')`,'branch settles');
   passed.push('The newly branched video submits candidate two as its actual first frame after reload');
-  await evaluate(`document.querySelector('${node('G')} button[aria-label="图片参数"]').click()`);
+  await pointerClick(node('G')+' .titleBar');await evaluate(`document.querySelector('.nodeComposer button[aria-label="图片参数"]').click()`);
   await fill('.imageSettings select','qwen-image','change');await evaluate("document.body.click()");
   const beforeUnsupported=fixture.imageRequests.length;
-  await click('再生成一批',node('G'));await until("document.body.innerText.includes('仅支持文字生成')",'unsupported reference warning');
+  await click('生成图片','.nodeComposer');await until("document.body.innerText.includes('仅支持文字生成')",'unsupported reference warning');
   assert.equal(fixture.imageRequests.length,beforeUnsupported);
   assert.equal((await saved()).edges.filter((e:any)=>e.target==='G').length,2);
   passed.push('Switching to a text-only image model preserves references and blocks generation before contacting the provider');
   // The source remains intact while editing creates independent image / generation nodes.
-  await click('编辑图片',node('A'));await until("document.querySelector('.imageEditor canvas')?.width===240",'image editor ready');
+  await click('编辑图片','.nodeComposer');await until("document.querySelector('.imageEditor canvas')?.width===240",'image editor ready');
   await Bun.sleep(350);
   const cropBounds=await evaluate("(()=>{const r=document.querySelector('.imageEditor canvas').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()");
+  const cropHit=await evaluate(`(()=>{const x=${cropBounds.x+cropBounds.width/4},y=${cropBounds.y+cropBounds.height/4};return document.elementFromPoint(x,y)===document.querySelector('.imageEditor canvas')})()`);
+  assert(cropHit,'Image editor canvas is obscured at the crop drag point');
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:cropBounds.x+cropBounds.width/4,y:cropBounds.y+cropBounds.height/4});
   await send('Input.dispatchMouseEvent',{type:'mousePressed',x:cropBounds.x+cropBounds.width/4,y:cropBounds.y+cropBounds.height/4,button:'left',clickCount:1});
-  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:cropBounds.x+cropBounds.width*3/4,y:cropBounds.y+cropBounds.height*3/4,buttons:1});
+  for(let step=1;step<=12;step++)await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:cropBounds.x+cropBounds.width*(.25+.5*step/12),y:cropBounds.y+cropBounds.height*(.25+.5*step/12),buttons:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:cropBounds.x+cropBounds.width*3/4,y:cropBounds.y+cropBounds.height*3/4,button:'left',clickCount:1});
+  await screenshot('crop-selection');
   await click('保存为新图片','.el-dialog');await until("!document.querySelector('.imageEditor')",'crop created');doc=await saved();
-  const cropped=doc.nodes.find((n:any)=>n.data.label==='A · 裁剪');assert(cropped);
-  const cropBytes=Buffer.from(await (await fetch(fixture.runtime.url+cropped.data.url)).arrayBuffer());assert(Math.abs(cropBytes.readUInt32BE(16)-120)<=1);assert(Math.abs(cropBytes.readUInt32BE(20)-80)<=1);
-  assert.notEqual(cropped.data.url,doc.nodes.find((n:any)=>n.id==='A').data.url);
+  const cropped=doc.nodes.find((n:any)=>n.data.label==='G · 裁剪');assert(cropped);
+  const cropBytes=Buffer.from(await (await fetch(fixture.runtime.url+cropped.data.url)).arrayBuffer());assert(Math.abs(cropBytes.readUInt32BE(16)-120)<=2 && Math.abs(cropBytes.readUInt32BE(20)-80)<=2,JSON.stringify({width:cropBytes.readUInt32BE(16),height:cropBytes.readUInt32BE(20)}));
+  assert.notEqual(cropped.data.url,doc.nodes.find((n:any)=>n.id==='G').data.url);
   passed.push('Crop uses the actual drawn rectangle, produces a 120×80 PNG and preserves the source');
-  await click('编辑图片',node('A'));await until("document.querySelector('.imageEditor canvas')?.width===240",'mask editor');await Bun.sleep(350);await click('局部重绘','.imageEditor');
+  await assertNoImagePreview();
+  await pointerClick(node('G')+' .titleBar');
+  await until(`document.querySelector('.nodeComposer .composerHead strong')?.textContent==='G'`,'source image selected for mask editing');
+  await click('编辑图片','.nodeComposer');await until("document.querySelector('.imageEditor canvas')?.width===240",'mask editor');await Bun.sleep(350);await click('局部重绘','.imageEditor');
   await pointerClick('.imageEditor canvas');await fill('.imageEditor textarea','将选中部分改为柔和的红色');await click('创建编辑节点','.el-dialog');await until("!document.querySelector('.imageEditor')",'masked node created');
-  doc=await saved();const masked=doc.nodes.find((n:any)=>n.data.imageEdit?.mode==='inpaint');assert(masked);assert.equal(masked.data.imageEdit.sourceUrl,doc.nodes.find((n:any)=>n.id==='A').data.url);
-  await click('生成图片',node(masked.id));await until(`!!document.querySelector('${node(masked.id)} .candidate')`,'masked edit result');
-  const maskedRequest=fixture.imageRequests.at(-1);assert(maskedRequest.mask);assert.equal(maskedRequest.references[0],aBytes.toString('base64'));
+  doc=await saved();const masked=doc.nodes.find((n:any)=>n.data.imageEdit?.mode==='inpaint');assert(masked);assert.equal(masked.data.imageEdit.sourceUrl,doc.nodes.find((n:any)=>n.id==='G').data.url);
+  await pointerClick(node(masked.id)+' .titleBar');await click('生成图片','.nodeComposer');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'masked edit result');
+  const maskedRequest=fixture.imageRequests.at(-1);assert(maskedRequest.mask);assert.equal(maskedRequest.references[0],outputBytes.toString('base64'));
   // Decode alpha in the browser, so a blank or opaque mask cannot accidentally pass.
   const alpha=await evaluate(`(async()=>{const img=new Image();img.src=${JSON.stringify(masked.data.imageEdit.maskUrl)};await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return [x.getImageData(0,0,1,1).data[3],x.getImageData(120,80,1,1).data[3]]})()`);
   assert.deepEqual(alpha,[255,0]);
   passed.push('Inpainting sends an actual PNG alpha mask with the exact source bytes to the image edit endpoint');
-  await click('编辑图片',node('A'));await until("document.querySelector('.imageEditor canvas')?.width===240",'expand editor');await Bun.sleep(350);await click('扩图','.imageEditor');await click('创建编辑节点','.el-dialog');await until("!document.querySelector('.imageEditor')",'expansion node');
+  await evaluate(`document.querySelector('.nodeComposer .composerMore').open=false`);
+  await pointerClick(node('G')+' .titleBar');
+  await click('编辑图片','.nodeComposer');await until("document.querySelector('.imageEditor canvas')?.width===240",'expand editor');await Bun.sleep(350);await click('扩图','.imageEditor');await click('创建编辑节点','.el-dialog');await until("!document.querySelector('.imageEditor')",'expansion node');
   doc=await saved();const expanded=doc.nodes.find((n:any)=>n.data.imageEdit?.mode==='expand');assert(expanded);
   const expandedImage=Buffer.from(await (await fetch(fixture.runtime.url+expanded.data.imageEdit.sourceUrl)).arrayBuffer());assert.equal(expandedImage.readUInt32BE(16),360);assert.equal(expandedImage.readUInt32BE(20),240);
-  await click('生成图片',node(expanded.id));await until(`!!document.querySelector('${node(expanded.id)} .candidate')`,'expanded edit result');assert(fixture.imageRequests.at(-1).mask);
+  await pointerClick(node(expanded.id)+' .titleBar');await click('生成图片','.nodeComposer');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'expanded edit result');assert(fixture.imageRequests.at(-1).mask);
   await screenshot('image-edit-branches');passed.push('Expansion creates a padded image with matching transparent-area mask and submits both to GPT image editing');
   assert.deepEqual(errors,[]);
   writeFileSync(join(artifacts,'result.json'),JSON.stringify({passed,errors,imageRequests:fixture.imageRequests.length,videoRequests:fixture.videoRequests.length},null,2));

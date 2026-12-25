@@ -1,8 +1,9 @@
 <template>
   <div
     class="nodeSkeleton"
-    :class="{ selected: nodeSelected, resizing: sizing }"
-    :style="{ width: `${size.width}px` }"
+    :class="{ selected: nodeSelected, resizing: sizing, composer: composerEligible, mediaBleed, mediaAdaptive, borderlessMedia, mediaUserSized: mediaAdaptive && hasUserSizedWidth, lowZoom }"
+    :aria-label="data.label"
+    :style="nodeStyle"
     @contextmenu.prevent.stop="openMenu($event)">
     <div class="titleBar">
       <component :is="spec.icon" class="titleIcon" :size="16" aria-hidden="true" />
@@ -71,8 +72,18 @@
         @lostpointercapture="finishResize"
         @dblclick.stop />
     </div>
+    <Teleport v-if="$slots.bottom && composerEligible && composer && composerSelected" :to="'#' + composer.composerTarget">
+      <section class="nodeComposerContents nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
+        <slot name="bottom" />
+      </section>
+    </Teleport>
+    <Teleport v-if="$slots.detail && composerEligible && composer && composerSelected" :to="'#' + composer.extrasTarget">
+      <section class="nodeDrawerContents nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
+        <slot name="detail" />
+      </section>
+    </Teleport>
     <div
-      v-if="$slots.bottom && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
+      v-if="$slots.bottom && (!composerEligible || !composer) && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
       :id="`node-panel-${id}`"
       class="nodeBottomPanel nodrag nopan nowheel"
       :style="panelStyle"
@@ -94,7 +105,9 @@ import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Handle, Position, useVueFlow, type Connection } from "@vue-flow/core";
 import { IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash } from "@tabler/icons-vue";
 import { specOf, type H3NodeData, type NodeType } from "./nodeSpecs";
+import { legacyMediaTemplateWidth } from "./canvasModel";
 import { canvasNodeActionsKey } from "./canvasContext";
+import { canvasComposerKey } from './composerContext';
 import { generationDurationLabel, type GenerationTiming } from "../../../../../shared/generationTiming";
 
 const props = withDefaults(defineProps<{
@@ -107,7 +120,10 @@ const props = withDefaults(defineProps<{
   statusTimingStatus?: 'running' | 'succeeded' | 'stopped';
   bottomPanelMode?: 'selected' | 'manual';
   bottomPanelLabel?: string;
-}>(), { bottomPanelMode: 'selected', bottomPanelLabel: '编辑' });
+  mediaBleed?: boolean;
+  mediaAdaptive?: boolean;
+  mediaBorderless?: boolean;
+}>(), { bottomPanelMode: 'selected', bottomPanelLabel: '编辑', mediaBorderless: true });
 const timingNow = ref(Date.now());
 let timingClock: ReturnType<typeof setInterval> | undefined;
 watch(() => props.statusTimingStatus === 'running' && !!props.statusTiming?.runStartedAt, active => {
@@ -118,8 +134,32 @@ onBeforeUnmount(() => { if (timingClock) clearInterval(timingClock); });
 const statusTimingLabel = computed(() => generationDurationLabel(props.statusTiming, props.statusTimingStatus || 'succeeded', timingNow.value));
 const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
+const composer = inject(canvasComposerKey, undefined);
 const spec = computed(() => specOf(props.nodeType)!);
 const nodeSelected = computed(() => !!props.selected);
+const borderlessMedia = computed(() => !!props.mediaBleed && !!props.data.url && props.mediaBorderless !== false);
+const lowZoom = computed(() => flow.viewport.value.zoom <= 0.55);
+const composerEligible = computed(() => !!composer && !['unknown', 'canvasGroup'].includes(props.nodeType));
+const composerSelected = computed(() => composerEligible.value && nodeSelected.value && flow.getSelectedNodes.value.length === 1 && flow.getSelectedNodes.value[0]?.id === props.id);
+const hasUserSizedWidth = computed(() => {
+  if (props.data.agentManaged) return false;
+  const dataWidth = Number(props.data.width);
+  // A persisted data width only exists after a deliberate resize or compact.
+  if (Number.isFinite(dataWidth) && dataWidth > 0) return true;
+  const styleWidth = savedStyleSize('width');
+  const savedWidth = styleWidth;
+  // Older media nodes saved the template width even when nobody resized them.
+  // Keep a visibly changed width from an explicit user resize, while letting
+  // those legacy defaults follow the media's own dimensions.
+  const legacyWidth = legacyMediaTemplateWidth(props.nodeType);
+  return Number.isFinite(savedWidth) && savedWidth > 0
+    && Math.abs(savedWidth - spec.value.width) > 1
+    && Math.abs(savedWidth - (legacyWidth || spec.value.width)) > 1;
+});
+const autoMediaSize = computed(() => !!props.mediaAdaptive && !hasUserSizedWidth.value);
+const nodeStyle = computed(() => autoMediaSize.value
+  ? { width: 'fit-content', maxWidth: 'min(72vw, 180px)' }
+  : { width: `${size.value.width}px` });
 const bottomPanelOpen = defineModel<boolean>('panelOpen', { default: false });
 watch(nodeSelected, selected => { if (!selected) bottomPanelOpen.value = false; });
 watch(bottomPanelOpen, open => {
@@ -143,7 +183,14 @@ const panelStyle = computed(() => {
 const editing = ref(false);
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();
-const size = ref({ width: Number(props.data.width) || spec.value.width, height: Number(props.data.height) || 0 });
+function savedStyleSize(axis: 'width' | 'height') {
+  const style = flow.findNode(props.id)?.style;
+  return style && typeof style === 'object' ? Number.parseFloat(String(style[axis] || '')) : NaN;
+}
+const size = ref({
+  width: Number(props.data.width) || savedStyleSize('width') || spec.value.width,
+  height: Number(props.data.height) || savedStyleSize('height') || 0,
+});
 const sizing = shallowRef<{ startX: number; startY: number; width: number; height: number; pointerId: number; node: HTMLElement }>();
 const connectedIds = computed(() => {
   const ids = new Set<string>();
@@ -154,7 +201,13 @@ const connectedIds = computed(() => {
   return ids;
 });
 
-watch(() => props.data.width, (value) => { if (value && !sizing.value) size.value.width = Number(value); });
+watch(() => [props.data.width, props.data.height, savedStyleSize('width'), savedStyleSize('height')], ([width, height, styleWidth, styleHeight]) => {
+  if (sizing.value) return;
+  size.value = {
+    width: Number(width) || Number.parseFloat(String(styleWidth || '')) || spec.value.width,
+    height: Number(height) || Number.parseFloat(String(styleHeight || '')) || size.value.height,
+  };
+});
 
 function isValidConnection(connection: Connection) {
   const sourceSpec = specOf(flow.findNode(connection.source)?.type);
@@ -348,6 +401,7 @@ function finishResize() {
   margin: 0;
   padding: 0;
 }
+.nodeSkeleton.composer .nodeActions :deep(.panelToggle) { display: none; }
 
 .nodeSkeleton .nodeActions :deep(.panelToggle) {
   width: auto;
@@ -370,6 +424,22 @@ function finishResize() {
 .nodeSkeleton .contentCard.selected {
   border-color: color-mix(in srgb, var(--el-color-primary) 55%, var(--el-border-color));
 }
+.nodeSkeleton.mediaBleed .titleBar{position:absolute;z-index:6;left:8px;right:8px;top:8px;min-height:28px;padding:0;pointer-events:auto}
+.nodeSkeleton.mediaBleed .titleIcon,.nodeSkeleton.mediaBleed .labelText,.nodeSkeleton.mediaBleed .titleDetail{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.nodeSkeleton.mediaBleed .nodeActions{position:absolute;top:0;right:0;grid-area:auto;justify-self:end;padding:2px;border-radius:7px;background:#111b26dd;pointer-events:auto}
+.nodeSkeleton.mediaBleed .contentCard{overflow:hidden;border-radius:10px}
+.nodeSkeleton.borderlessMedia .contentCard{border-color:transparent;background:transparent;box-shadow:none}
+.nodeSkeleton.borderlessMedia.selected .contentCard{outline:2px solid var(--el-color-primary);outline-offset:2px}
+.nodeSkeleton.mediaBleed :deep(.el-card__body){padding:0!important}
+.nodeSkeleton.mediaBleed.mediaAdaptive .contentCard{width:100%}
+.nodeSkeleton.mediaBleed.mediaAdaptive :deep(.el-card__body){width:100%}
+.nodeSkeleton.mediaUserSized :deep(.assetMedia img),.nodeSkeleton.mediaUserSized :deep(.assetMedia video),.nodeSkeleton.mediaUserSized :deep(.imageMediaCard>img),.nodeSkeleton.mediaUserSized :deep(.imageStackSheet.front img),.nodeSkeleton.mediaUserSized :deep(.videoResultPreview>img),.nodeSkeleton.mediaUserSized :deep(.videoResultPreview>video){max-width:100%;max-height:min(68vh,560px)}
+.nodeSkeleton.mediaBleed .statusTiming{display:none}
+.nodeSkeleton.lowZoom:not(.selected) :deep(.candidateStrip),
+.nodeSkeleton.lowZoom:not(.selected) :deep(.mediaVersion),
+.nodeSkeleton.lowZoom:not(.selected) :deep(.mediaTiming:not(.always)),
+.nodeSkeleton.lowZoom:not(.selected) :deep(.imageTime:not(.always)),
+.nodeSkeleton.lowZoom:not(.selected) :deep(.sourceTiming){display:none}
 
 .nodeSkeleton :deep(.el-card__body) {
   overflow: hidden;

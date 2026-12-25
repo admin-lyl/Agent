@@ -18,7 +18,7 @@ export function imageCapability(model?: ImageModel): ImageCapability {
   let resolutions: ImageCapability['resolutions'];
   let counts = [1]; let backgrounds = ['auto'];
   if (route.adapterType === 'siliconflow-image' && siliconFlowImageProfile(model!.modelKey).sizeFromReference) {
-    return { resolutions: [{ id: 'standard', label: '跟随参考图', sizes: { source: '' } }, ...resolutionTargets.map(item => ({ id: item.id, label: item.label, sizes: Object.fromEntries(ratioIds.map(ratio => { const size = targetDimensions(item.id, ratio)!; return [ratio, `${size.width}x${size.height}`]; })), supported: false, detail: '当前模型按参考图确定尺寸' }))], counts, backgrounds, sizeFromReference: true };
+    return { resolutions: [{ id: 'standard', label: '跟随参考图', sizes: { source: '' } }, ...resolutionTargets.map(item => ({ id: item.id, label: item.label, sizes: Object.fromEntries(ratioIds.map(ratio => { const size = targetDimensions(item.id, ratio)!; return [ratio, `${size.width}x${size.height}`]; })), supported: false, detail: '当前模型按参考图确定尺寸' }))], counts: [1, 2, 4], backgrounds, sizeFromReference: true };
   }
   if (route.adapterType === 'comfyui-checkpoint-image') {
     counts = [1, 2, 4];
@@ -33,7 +33,7 @@ export function imageCapability(model?: ImageModel): ImageCapability {
   } else if (route.adapterType === 'siliconflow-image' && /^Qwen\/Qwen-Image$/i.test(model!.modelKey)) {
     resolutions = [{ id: 'standard', label: '模型推荐', sizes: qwenSizes }]; counts = [1, 2, 4];
   } else if (route.adapterType === 'siliconflow-image' && /^Kwai-Kolors\/Kolors$/i.test(model!.modelKey)) {
-    resolutions = [{ id: 'standard', label: '模型推荐', sizes: { '1:1': '1024x1024', '3:4': '960x1280', '1:2': '720x1440', '9:16': '720x1280' } }];
+    resolutions = [{ id: 'standard', label: '模型推荐', sizes: { '1:1': '1024x1024', '3:4': '960x1280', '1:2': '720x1440', '9:16': '720x1280' } }]; counts = [1, 2, 4];
   } else if (route.adapterType === 'openai-images' && /^gpt-image/i.test(model!.modelKey)) {
     resolutions = [{ id: 'standard', label: '模型推荐', sizes: { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' } }]; counts = [1, 2, 4]; backgrounds = ['auto', 'transparent'];
   } else if (route.adapterType === 'openai-images' && /^dall-e-3$/i.test(model!.modelKey)) {

@@ -55,7 +55,7 @@ describe("canvas production synchronization", () => {
     expect(local.data.url).toBe(v1.url);
     expect(local.data.mediaMetadata).toEqual(v1.metadata);
     expect(local.data.firstFrameInfo).toEqual(v1.firstFrameInfo);
-    expect(timelineShots([local])[0]?.posterUrl).toBe("/frame-v1.png");
+    expect(timelineShots([local])[0]?.url).toBe(v1.url);
 
     local.data.productionManaged = true;
     syncProductionNodes([local], state("done", [{ id: "shot-1", number: 1, title: "一", status: "done", versions: [v1, v2], selectedVersionId: "v2", url: v2.url }], 3), 2);

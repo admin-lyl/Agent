@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageCreationFixture } from './fixtures/imageCreation';
+import { imageCreationFixture, fixturePng } from './fixtures/imageCreation';
 import { createModelMedia } from '../src/modelMedia';
 import { imageCapability, defaultImageParams, normalizeImageParams, imageParamsError, imageSize } from '../../../shared/imageGeneration';
 let directory: string;
@@ -117,6 +117,38 @@ test.each([2, 4])('Qwen submits a batch of %i at its recommended size and retain
     expect((await api('/api/image-projects', request)).data.id).toBe(project.id);
     expect(fixture.imageRequests).toHaveLength(0);
   }
+});
+
+test.each([
+  ['Qwen/Qwen-Image-Edit', 'source', 2],
+  ['Qwen/Qwen-Image-Edit-2509', 'source', 4],
+  ['Kwai-Kolors/Kolors', '1:1', 2],
+] as const)('%s image editing saves %i requested outputs from one reference', async (modelKey, ratio, count) => {
+  const modelId = 'edit-model';
+  fixture.store.addModel('fixture-provider', { displayName: '图片编辑', modelKey, enabled: true,
+    routes: [{ taskType: 'image', adapterType: 'siliconflow-image', enabled: true, params: {} }] }, modelId);
+  const project = (await api('/api/canvas-projects', { requestId: crypto.randomUUID(), name: '图生图多张验证', directory })).data;
+  const nodeId = crypto.randomUUID();
+  const source = await fetch(fixture.runtime.url + '/api/uploads?name=source.png', {
+    method: 'POST', headers: { 'content-type': 'image/png' }, body: fixturePng(0),
+  }).then(response => response.json());
+  expect(source.code).toBe(201);
+  const before = fixture.imageRequests.length;
+  const request = { clientRequestId: crypto.randomUUID(), taskType: 'image', modelId, projectId: project.id,
+    canvasId: project.firstCanvas.id, nodeId, prompt: '保持服装，改变姿势',
+    params: { ...parameters, ratio, count }, images: [{ url: source.data.url, name: 'source.png' }], freezeReferences: true };
+  const submitted = await api('/api/model/image-jobs', request);
+  expect(submitted.data.jobId).toBeTruthy();
+  const done = await waitJob(submitted.data.jobId);
+  expect(done.status).toBe('succeeded');
+  expect(done.assets).toHaveLength(count);
+  expect(done.imageResult).toMatchObject({ requestedCount: count, savedCount: count, complete: true });
+  const requests = fixture.imageRequests.slice(before);
+  expect(requests).toHaveLength(count);
+  expect(requests.every(body => body.model === modelKey && body.n === 1 && body.batch_size === 1
+    && body.images?.length === 1 && body.images[0].url.startsWith('data:image/png;base64,'))).toBe(true);
+  expect((await api('/api/model/image-jobs', request)).data.jobId).toBe(done.jobId);
+  expect(fixture.imageRequests).toHaveLength(before + count);
 });
 
 test('Qwen counts also reach services that use the OpenAI n field', async () => {

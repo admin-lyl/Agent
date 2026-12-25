@@ -176,8 +176,9 @@ function requestedImageCount(job: StoredJob) {
   const count = Number(job.effectiveParams?.count ?? job.inputSnapshot?.params?.count ?? 1);
   return Number.isInteger(count) && count > 0 ? count : 1;
 }
-function isQwenImage(job: StoredJob) {
-  return job.taskType === "image" && (job.routeSnapshot?.adapterType || job.imageAdapter) === "siliconflow-image" && /^Qwen\/Qwen-Image$/i.test(job.routeSnapshot?.modelKey || job.imageModelKey || "");
+function isSequentialSiliconImage(job: StoredJob) {
+  return job.taskType === "image" && (job.routeSnapshot?.adapterType || job.imageAdapter) === "siliconflow-image"
+    && /^(?:Qwen\/Qwen-Image(?:-Edit(?:-2509)?)?|Kwai-Kolors\/Kolors)$/i.test(job.routeSnapshot?.modelKey || job.imageModelKey || "");
 }
 
 function pathParts(path: unknown) {
@@ -254,7 +255,7 @@ function publicJob(job: StoredJob) {
     ...(job.imageRequest ? { imageRequest: job.imageRequest } : {}),
     ...(imageResult ? { imageResult } : {}),
     ...(job.sequentialImages ? { imageProgress: { completed: (job.assets || []).length, total: requestedImageCount(job) }, imageRequests: job.imageRequests || [] } : {}),
-    canCompleteImages: isQwenImage(job) && ["succeeded", "failed"].includes(job.status) && job.imageInFlight === undefined && (job.assets || []).length < requestedImageCount(job),
+    canCompleteImages: isSequentialSiliconImage(job) && ["succeeded", "failed"].includes(job.status) && job.imageInFlight === undefined && (job.assets || []).length < requestedImageCount(job),
   };
 }
 function safeRemoteUrl(value: string) {
@@ -429,7 +430,7 @@ export function createModelMedia(options: MediaOptions) {
         if (job.imageInFlight !== undefined) return update(id, "submission_unknown", { errorCode: "SUBMISSION_UNKNOWN", error: "上一次图片请求的结果尚未确认，已保留完成的图片，请核对远端任务" });
         const params = job.effectiveParams;
         const seedBase = job.imageSeedBase ?? (Number.isInteger(params.seed) ? params.seed : Math.floor(Math.random() * 1_000_000_000));
-        const parameters = { model: model.model.modelKey, image_size: params.size, batch_size: 1, n: 1,
+        const parameters = { model: model.model.modelKey, ...(params.size ? { image_size: params.size } : {}), batch_size: 1, n: 1,
           num_inference_steps: Number(params.steps || model.route.params.steps || 20), guidance_scale: Number(params.guidanceScale || model.route.params.guidanceScale || 7.5),
           seed: (Number(seedBase) + assets.length) % 10_000_000_000 };
         const imageRequest: ImageRequestInfo = { adapterType: model.route.adapterType, endpoint: "images/generations", submittedAt: Date.now(), parameters };
@@ -437,7 +438,11 @@ export function createModelMedia(options: MediaOptions) {
         // never be automatically retried after refresh or application restart.
         job = update(id, "submitting", { imageInFlight: assets.length, imageSeedBase: seedBase, imageRequest,
           imageRequests: [...(job.imageRequests || []), imageRequest], imageResult: undefined });
-        const result = await modelRequest(model, imageRequest.endpoint, { ...parameters, prompt: job.inputSnapshot.prompt });
+        const images = job.inputSnapshot.images?.length ? await Promise.all(job.inputSnapshot.images.map(async (reference: { url: string; name?: string }) => {
+          const file = await options.readReference(job.projectId, reference);
+          return { url: siliconFlowReference(file.content, '云端参考图').url };
+        })) : undefined;
+        const result = await modelRequest(model, imageRequest.endpoint, { ...parameters, prompt: job.inputSnapshot.prompt, ...(images ? { images } : {}) });
         if (["cancelled", "detached"].includes(readJob(id).status)) return readJob(id);
         const rows = imageResultRows(result);
         if (!rows.length) throw modelError("OUTPUT_MISSING", "本张图片未返回有效结果，已保留之前生成的图片，可补齐剩余图片", 502);
@@ -461,7 +466,7 @@ export function createModelMedia(options: MediaOptions) {
   function completeImages(id: string) {
     let job = readJob(id);
     if (!job) throw modelError("JOB_NOT_FOUND", "任务不存在", 404);
-    if (!isQwenImage(job)) throw modelError("ADAPTER_UNSUPPORTED", "当前模型不支持逐张补齐");
+    if (!isSequentialSiliconImage(job)) throw modelError("ADAPTER_UNSUPPORTED", "当前模型不支持逐张补齐");
     if ((job.assets || []).length >= requestedImageCount(job)) return publicJob(job);
     if (submitting.has(id)) return publicJob(job);
     if (!["succeeded", "failed"].includes(job.status) || job.imageInFlight !== undefined) throw modelError("JOB_BUSY", "当前任务尚未结束或提交结果不确定，请先确认状态", 409);
@@ -607,7 +612,7 @@ export function createModelMedia(options: MediaOptions) {
         const result = await modelRequest(model, "prompt", { prompt: imageWorkflow(effectiveInput, model, reference), client_id: randomUUID() });
         if (typeof result.prompt_id !== "string") throw modelError("SUBMISSION_INVALID", "ComfyUI 未返回任务 ID", 502);
         job = update(job.id, "running", { remoteJobId: result.prompt_id });
-      } else if (isQwenImage(job)) {
+      } else if (isSequentialSiliconImage(job)) {
         job = update(job.id, "running", { sequentialImages: true });
         job = await runImageBatch(job.id, model);
       } else if (model.route.adapterType === customImageJsonAdapter) {

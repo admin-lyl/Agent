@@ -1,11 +1,11 @@
 export type LayoutSection = 'inputs' | 'assets' | 'shots' | 'film';
 export type LayoutNode = { id: string; type?: string; parentNode?: string; position: { x: number; y: number };
   dimensions?: { width: number; height: number }; style?: any; data: Record<string, any> };
-export const agentLayoutVersion = 1;
+export const agentLayoutVersion = 2;
 export function agentNodeSize(node: LayoutNode) {
   const measured = node.data.layoutSize;
-  const width = Number(measured?.width) || node.dimensions?.width || Number(node.data.width) || (node.type === 'text' ? 240 : node.type === 'storyboardShot' ? 280 : 320);
-  const height = Number(measured?.height) || node.dimensions?.height || (node.data.agentKind === 'brief' || node.data.agentKind === 'reference' ? 340 : node.data.agentKind === 'film' ? 540 : 620);
+  const width = Number(measured?.width) || node.dimensions?.width || Number(node.data.width) || (node.data.agentKind === 'asset' ? 180 : node.type === 'text' ? 240 : node.type === 'storyboardShot' ? 280 : 320);
+  const height = Number(measured?.height) || node.dimensions?.height || (node.data.agentKind === 'asset' ? 180 : node.data.agentKind === 'brief' || node.data.agentKind === 'reference' ? 340 : node.data.agentKind === 'film' ? 540 : 620);
   return { width: Math.max(120, width), height: Math.max(80, height) };
 }
 type Box = { x: number; y: number; width: number; height: number };
@@ -43,12 +43,21 @@ export function planAgentLayout(nodes: LayoutNode[], options: { force?: boolean;
     const children = nodes.filter(node => node.parentNode === group.id);
     const forced = !!options.force && selected(group.id);
     const occupied: Box[] = children.filter(pinned).map(node => ({ ...node.position, ...agentNodeSize(node) }));
-    const columns = group.data.agentSection === 'shots' ? ['shot','image','video'] : ['all'];
-    const columnWidths = columns.map(kind => Math.max(280, ...children.filter(node => kind === 'all' || node.data.agentKind === kind).map(node => agentNodeSize(node).width)));
-    const columnX = columns.map((_, i) => padding + columnWidths.slice(0,i).reduce((a,b)=>a+b,0) + i * gap);
     const ordered = [...children].sort((a,b) => Number(a.data.shotNumber || 0)-Number(b.data.shotNumber || 0));
+    const assetColumns = Math.min(3, Math.max(1, ordered.length));
+    const columns = group.data.agentSection === 'shots' ? ['shot','image','video'] : group.data.agentSection === 'assets' ? Array.from({ length: assetColumns }, (_, i) => `asset-${i}`) : ['all'];
+    const minColumnWidth = group.data.agentSection === 'assets' ? 160 : 280;
+    const columnWidths = columns.map((kind, column) => Math.max(minColumnWidth, ...children.filter((node, index) => group.data.agentSection === 'assets' ? index % assetColumns === column : kind === 'all' || node.data.agentKind === kind).map(node => agentNodeSize(node).width)));
+    const groupGap = group.data.agentSection === 'assets' ? Math.min(gap, 32) : gap;
+    const columnX = columns.map((_, i) => padding + columnWidths.slice(0,i).reduce((a,b)=>a+b,0) + i * groupGap);
     const rows: LayoutNode[][] = [];
-    for (const node of ordered) {
+    for (let index = 0; index < ordered.length; index++) {
+      const node = ordered[index]!;
+      if (group.data.agentSection === 'assets') {
+        const rowIndex = Math.floor(index / assetColumns);
+        (rows[rowIndex] ||= []).push(node);
+        continue;
+      }
       const row = group.data.agentSection === 'shots' && node.data.shotId ? rows.find(row => row[0]?.data.shotId === node.data.shotId) : undefined;
       if (row) row.push(node); else rows.push([node]);
     }
@@ -57,14 +66,15 @@ export function planAgentLayout(nodes: LayoutNode[], options: { force?: boolean;
       let bottom = cursor;
       for (const node of row) {
         const size = agentNodeSize(node);
-        if (pinned(node)) { bottom = Math.max(bottom, node.position.y + size.height); continue; }
-        const column = Math.max(0, columns.indexOf(node.data.agentKind));
+        if (pinned(node)) continue;
+        const column = group.data.agentSection === 'assets' ? row.indexOf(node) : Math.max(0, columns.indexOf(node.data.agentKind));
         const existing = node.data.layoutVersion === agentLayoutVersion && !forced;
-        const desired = { x: existing ? Math.max(columnX[column]!, node.position.x) : columnX[column]!, y: existing ? Math.max(cursor, node.position.y) : cursor };
-        const position = freePosition(desired, size, occupied, gap);
+        const preserveExisting = existing && group.data.agentSection !== 'assets';
+        const desired = { x: preserveExisting ? Math.max(columnX[column]!, node.position.x) : columnX[column]!, y: preserveExisting ? Math.max(cursor, node.position.y) : cursor };
+        const position = freePosition(desired, size, occupied, groupGap);
         occupied.push({ ...position, ...size }); result.set(node.id, { position }); bottom = Math.max(bottom, position.y + size.height);
       }
-      cursor = bottom + gap;
+      cursor = bottom + groupGap;
     }
     const expandedWidth = Math.max(380, ...occupied.map(box => box.x + box.width + padding));
     const expandedHeight = Math.max(200, ...occupied.map(box => box.y + box.height + padding));

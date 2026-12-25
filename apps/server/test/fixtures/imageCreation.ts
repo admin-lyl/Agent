@@ -3,8 +3,7 @@ import { startServer } from '../../src/runtime';
 import { createModelStore } from '../../src/modelStore';
 
 // A small valid PNG generated locally; never calls an external image service.
-export function fixturePng(index: number) {
-  const width = 240, height = 160;
+export function fixturePng(index: number, width = 240, height = 160) {
   const rows = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const at = y * (width * 3 + 1) + 1 + x * 3;

@@ -37,7 +37,11 @@ async function evaluate(expression:string){const result=await cdp('Runtime.evalu
 async function until(expression:string,label:string){for(let i=0;i<180;i++){if(await evaluate(expression))return;await Bun.sleep(100);}throw Error(label+' / '+await evaluate('document.body.innerText.slice(-3000)'));}
 async function clickText(scope:string,label:string){const element='[...document.querySelectorAll('+JSON.stringify(scope)+')].find(e=>e.getClientRects().length&&e.textContent.trim()==='+JSON.stringify(label)+')';await until('!!('+element+')&&!('+element+').disabled',label);await evaluate('('+element+').click()');}
 async function screenshot(name:string){const result=await cdp('Page.captureScreenshot',{format:'png'});writeFileSync(join(output,name+'.png'),Buffer.from(result.data,'base64'));}
-const node=(kind:string,id:string)=>'[data-id="'+agentNodeId(kind,id)+'"] .agentCard';
+const node=(kind:string,id:string)=>'[data-id="'+agentNodeId(kind,id)+'"]';
+async function selectNode(kind:string,id:string){
+ await evaluate('document.querySelector('+JSON.stringify(node(kind,id)+' .titleBar')+').click()');
+ await until('!!document.querySelector(".nodeComposer .agentCard")&&getComputedStyle(document.querySelector(".nodeComposer")).display!=="none"','selected '+kind+' composer');
+}
 const stateExpression='fetch('+JSON.stringify(endpoint)+').then(r=>r.json()).then(r=>r.data)';
 try{
  const portFile=join(directory,'browser/DevToolsActivePort');for(let i=0;i<100&&!existsSync(portFile);i++)await Bun.sleep(100);
@@ -49,27 +53,30 @@ try{
  await cdp('Page.navigate',{url:fixture.runtime.url+'/?project='+project.id+'&canvas='+state.canvasId});
  await until("!!document.querySelector('.creationAssistant')&&!document.querySelector('.canvasLoading')&&!document.querySelector('.appShell')?.inert",'canvas ready');
  await clickText('.creationAssistant .views button','分镜');await clickText('.assetEntry>button','1 · 进入办公室5 秒');
- await evaluate('document.querySelector('+JSON.stringify(node('shot','shot'))+").querySelector('details').open=true");
- const select=node('shot','shot')+' select[aria-label="小林的镜头造型"]';
+ await selectNode('shot','shot');
+ await evaluate('document.querySelector(".nodeComposer .agentCard details").open=true');
+ const select='.nodeComposer .agentCard select[aria-label="小林的镜头造型"]';
  await until('document.querySelector('+JSON.stringify(select)+")?.value==='casual'",'existing look');
  await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(select)+");e.value='uniform';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
  await until(stateExpression+".then(s=>s.artifacts.shots[0].characterLooks[0].lookId==='uniform')",'look persisted');
  state=await api(endpoint);assert.deepEqual(state.artifacts.shots[0]!.assetIds,['person','uniform']);
  await clickText('.creationAssistant .views button','资产');await clickText('.assetEntry>button','工作制服造型');
+ await selectNode('asset','uniform');
  assert(await evaluate("document.querySelector('.assetList').textContent.includes('来源：')"));
- const before=fixture.imageRequests.length;await clickText(node('asset','uniform')+' button','建立正侧背视图任务');
+ const before=fixture.imageRequests.length;await clickText('.nodeComposer .agentCard button','建立正侧背视图任务');
  await until(stateExpression+".then(s=>s.artifacts.assets.filter(a=>a.kind==='view').length===3)",'views created');
  state=await api(endpoint);assert.equal(fixture.imageRequests.length,before,'creating tasks does not generate media');
  const view=state.artifacts.assets.find(asset=>asset.kind==='view'&&asset.viewAngle==='front')!;assert.equal(view.parentId,'uniform');
- await clickText(node('asset',view.id)+' .cardActions button','生成');
+ await selectNode('asset',view.id);
+ await clickText('.nodeComposer .agentCard .cardActions button','生成');
  await until("[...document.querySelectorAll('.el-dialog')].some(e=>e.getClientRects().length&&e.textContent.includes('生成前确认'))",'production preview');
  assert.equal(fixture.imageRequests.length,before);assert(await evaluate("document.querySelector('.productionPlan').textContent.includes('工作制服')"));
  await screenshot('01-reference-preview');await clickText('.productionPlan button','确认提交生成');state=await settled();
  const generated=state.tasks.filter(task=>task.kind==='asset'&&task.targetId===view.id).at(-1)!;
  assert.equal(generated.references[0]?.assetId,'uniform');assert.equal(fixture.imageRequests.length,before+1);
- await clickText(node('asset',view.id)+' .reviewActions button','通过');
+ await clickText('.nodeComposer .agentCard .reviewActions button','通过');
  await until(stateExpression+'.then(s=>s.artifacts.assets.find(a=>a.id==='+JSON.stringify(view.id)+").review?.status==='approved')",'approval saved');
- await evaluate("window.prompt=()=> '侧面结构需要修改'");await clickText(node('asset',view.id)+' .reviewActions button','需修改');
+ await evaluate("window.prompt=()=> '侧面结构需要修改'");await clickText('.nodeComposer .agentCard .reviewActions button','需修改');
  await until(stateExpression+'.then(s=>s.artifacts.assets.find(a=>a.id==='+JSON.stringify(view.id)+").review?.status==='changes_requested')",'changes saved');
  state=await api(endpoint);assert.equal(state.artifacts.assets.find(asset=>asset.id===view.id)?.reviewHistory?.length,2);
  assert(state.staleTargets?.includes('asset:'+view.id));await screenshot('02-review-history');assert.deepEqual(errors,[]);

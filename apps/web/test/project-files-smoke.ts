@@ -100,7 +100,8 @@ try {
   await clickText('.creationAssistant .subtitle button','新对话');
   await until("document.querySelector('.creationAssistant .chips')===null",'new conversation draft isolated');
   await fill('.creationAssistant .composer textarea','第二会话草稿');
-  await evaluate(`(()=>{const select=document.querySelector('[aria-label="当前助手对话"]');select.value='default';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await click('[aria-label="当前助手对话"]');
+  await clickText('.conversationMenu [role="option"]', '默认对话');
   await until("document.querySelector('.creationAssistant .chips')?.textContent.includes('使用说明.md')",'first conversation reference restored');
   await operation('使用说明.md','重命名','使用说明-新.md');
   await until("document.querySelector('.creationAssistant .chips')?.textContent.includes('使用说明-新.md')",'moved reference follows source');

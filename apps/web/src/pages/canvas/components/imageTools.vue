@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="true" title="编辑图片" width="760px" append-to-body :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" @close="!busy && emit('close')">
+  <el-dialog :model-value="true" title="编辑图片" width="760px" append-to-body :z-index="2700" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" @close="!busy && emit('close')">
     <div class="imageEditor">
       <nav aria-label="图片编辑方式"><button v-for="item in modes" :key="item.id" type="button" :class="{ active: mode === item.id }" :disabled="busy" @click="mode = item.id">{{ item.label }}</button></nav>
       <p>{{ instructions[mode] }}</p>

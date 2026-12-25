@@ -26,6 +26,7 @@
       @dblclick.capture="onCanvasDblClick"
       @dragover.prevent
       @drop="onDrop">
+      <nodeComposer ref="composerRef" :visible="composerVisible && composerPositionReady" :title="composerTitle" :status="composerStatus" :target-id="composerTarget" :extras-target="composerExtrasTarget" :position="composerPosition" :extras-available="composerHasExtras" @close="closeComposer" />
       <VueFlow
         v-show="activeView === 'canvas'"
         :id="flowId"
@@ -64,6 +65,7 @@
           v-model:snap-enabled="snapEnabled"
           v-model:show-edges="showEdges"
           @arrange="arrangeCanvas"
+          @compact="compactCanvas"
           @add="openToolbarAddMenu"
           @search="searchRef?.open()"
           @upload="pickUpload">
@@ -110,6 +112,7 @@
         </nav>
         <canvasEmpty v-if="loaded && !nodes.length && !loading" @create="createAtCenter" />
         <selectionToolbar
+          :assistant-open="agentVisible"
           @duplicate="duplicateSelection"
           @group="groupSelection"
           @ungroup="ungroupSelection"
@@ -215,6 +218,9 @@ import { projectFileDrafts } from "./projectFileDrafts";
 import generationTaskButton from "../../components/generationTaskButton.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
+import nodeComposer from './components/nodeComposer.vue';
+import { canvasComposerKey } from './composerContext';
+import { hasVisibleCanvasOverlay } from './canvasOverlay';
 import selectionHandle from './components/selectionHandle.vue';
 import imageTools, { type ImageEditResult } from './components/imageTools.vue';
 import addNodeMenu from "./components/addNodeMenu.vue";
@@ -248,7 +254,7 @@ import {
   type MenuSpec,
   type NodeType,
 } from "./nodeSpecs";
-import { createNode, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
+import { compactNodeWidth, createNode, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, storedNodeWidth, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
 import { arrangeSelection, layoutCanvas } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { createHistoryDocument } from './historyDocument';
@@ -271,6 +277,94 @@ const emit = defineEmits<{ back: []; rename: [name: string]; "open-canvas": [can
 
 const flowId = `h3-canvas-${props.canvasId}`;
 const flow = useVueFlow(flowId);
+const composerTarget = `h3-composer-${props.canvasId}`;
+const composerExtrasTarget = `h3-composer-extras-${props.canvasId}`;
+const composerRef = ref<InstanceType<typeof nodeComposer>>();
+const composerPositionReady = ref(false);
+const composerPosition = ref<Record<string, string>>({ left: '12px', top: '60px', width: '680px' });
+let composerFrame = 0;
+let composerResizeObserver: ResizeObserver | undefined;
+let observedComposerElement: HTMLElement | undefined;
+let observedNodeElement: HTMLElement | undefined;
+const observedBoundsElements = new Set<HTMLElement>();
+const composerSelection = computed(() => flow.getSelectedNodes.value.length === 1 ? flow.getSelectedNodes.value[0] : undefined);
+const composerVisible = computed(() => activeView.value === 'canvas' && !!composerSelection.value && !['unknown', 'canvasGroup', 'image', 'video'].includes(composerSelection.value.type || ''));
+const composerHasExtras = computed(() => ['imageGeneration', 'videoGeneration', 'storyboardShot', 'videoMerge'].includes(composerSelection.value?.type || '') || !!composerSelection.value?.data.agentKind);
+const composerTitle = computed(() => String(composerSelection.value?.data.label || '节点'));
+const composerStatus = computed(() => String(composerSelection.value?.data.message || composerSelection.value?.data.taskStatus || ''));
+function closeComposer() { deselectAll(); }
+provide(canvasComposerKey, { projectId: props.projectId, composerTarget, extrasTarget: composerExtrasTarget, close: closeComposer });
+function refreshComposerPosition() { void nextTick(scheduleComposerPosition); }
+function observeComposerElements(surface: HTMLElement | undefined, nodeElement: HTMLElement | undefined, bounds: HTMLElement[] = []) {
+  if (typeof ResizeObserver === 'undefined') return;
+  composerResizeObserver ||= new ResizeObserver(scheduleComposerPosition);
+  if (observedComposerElement !== surface) {
+    if (observedComposerElement) composerResizeObserver.unobserve(observedComposerElement);
+    observedComposerElement = surface;
+    if (surface) composerResizeObserver.observe(surface);
+  }
+  if (observedNodeElement !== nodeElement) {
+    if (observedNodeElement) composerResizeObserver.unobserve(observedNodeElement);
+    observedNodeElement = nodeElement;
+    if (nodeElement) composerResizeObserver.observe(nodeElement);
+  }
+  for (const element of observedBoundsElements) if (!bounds.includes(element)) { composerResizeObserver.unobserve(element); observedBoundsElements.delete(element); }
+  for (const element of bounds) if (!observedBoundsElements.has(element)) { composerResizeObserver.observe(element); observedBoundsElements.add(element); }
+}
+function scheduleComposerPosition() {
+  if (composerFrame) return;
+  composerFrame = requestAnimationFrame(() => {
+    composerFrame = 0;
+    const node = composerSelection.value;
+    const surface = composerRef.value?.element;
+    const nodeElement = node ? Array.from(workspace.value?.querySelectorAll<HTMLElement>('.vue-flow__node') || []).find(element => element.dataset.id === node.id) : undefined;
+    if (!nodeElement || !surface || !composerVisible.value) {
+      composerPositionReady.value = false;
+      observeComposerElements(undefined, undefined);
+      return;
+    }
+    const canvas = workspace.value?.querySelector<HTMLElement>('.vue-flow')?.getBoundingClientRect();
+    const rect = nodeElement.getBoundingClientRect();
+    if (!canvas || node?.hidden || !nodeElement.getClientRects().length) {
+      composerPositionReady.value = false;
+      return;
+    }
+    const canvasElement = workspace.value?.querySelector<HTMLElement>('.vue-flow');
+    const panelElement = workspace.value?.querySelector<HTMLElement>('.creationAssistant');
+    const libraryElement = assetsVisible.value ? workspace.value?.querySelector<HTMLElement>('.assetLibrary') : undefined;
+    observeComposerElements(surface, nodeElement, [workspace.value, canvasElement, panelElement, libraryElement].filter((element): element is HTMLElement => !!element));
+    const panel = panelElement?.getBoundingClientRect();
+    const library = libraryElement?.getBoundingClientRect();
+    const safeLeft = Math.max(12, canvas.left + 8, library?.right ? library.right + 8 : 0);
+    // At tablet and phone widths the assistant floats over the canvas instead of
+    // shrinking Vue Flow. Keep the canvas overlays available above that panel.
+    const assistantBoundary = window.innerWidth >= 1101 && panel ? panel.left - 8 : window.innerWidth;
+    const safeRight = Math.min(window.innerWidth - 12, canvas.right - 8, assistantBoundary);
+    const safeTop = Math.max(56, canvas.top + 8);
+    const safeBottom = Math.min(window.innerHeight - 12, canvas.bottom - 8);
+    const canvasWidth = Math.max(0, safeRight - safeLeft);
+    if (canvasWidth <= 0 || safeBottom <= safeTop) {
+      composerPositionReady.value = false;
+      return;
+    }
+    const width = Math.max(0, Math.min(680, safeRight - safeLeft));
+    if (width <= 0) {
+      composerPositionReady.value = false;
+      return;
+    }
+    const left = Math.max(safeLeft, Math.min(rect.left, safeRight - width));
+    const height = Math.min(surface.scrollHeight || 280, Math.max(0, safeBottom - safeTop));
+    const below = rect.bottom + 12;
+    const above = rect.top - height - 12;
+    const top = below + height <= safeBottom ? below : above >= safeTop ? above
+      : Math.max(safeTop, safeBottom - height);
+    composerPosition.value = {
+      left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${Math.round(width)}px`,
+      maxHeight: `${Math.round(Math.max(0, safeBottom - top))}px`,
+    };
+    composerPositionReady.value = true;
+  });
+}
 const nodes = ref<CanvasNode[]>([]);
 const edges = ref<CanvasEdge[]>([]);
 const workspace = ref<HTMLElement>();
@@ -609,7 +703,7 @@ provide(canvasNodeActionsKey, {
     source.data.shotId=shotId;
     let image=nodes.value.find(node=>node.type==='imageGeneration'&&node.data.shotId===shotId&&!node.data.agentManaged);
     if(!image){
-      image=createNode('imageGeneration',{x:source.position.x,y:source.position.y+460});
+      image=createNode('imageGeneration',{x:source.position.x,y:source.position.y+(source.dimensions?.height || 170)+80});
       if(source.parentNode)image.parentNode=source.parentNode;
       Object.assign(image.data,{projectId:props.projectId,canvasId:props.canvasId,shotId,assetIds:[...(source.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(source.data.characterLooks||[])),label:(source.data.label||'本镜')+' · 分镜图',prompt:[source.data.script||source.data.videoPrompt||source.data.prompt,'生成本镜剧情的场景化分镜图，保持所选人物、服装、场景和道具一致。'].filter(Boolean).join('\n'),params:{ratio:agentState.value?.settings.imageRatio||'16:9',count:1}});
       nodes.value.push(image);
@@ -628,10 +722,12 @@ provide(canvasNodeActionsKey, {
   adoptImage(sourceId, batch, asset, video = false) {
     const source = nodes.value.find(n => n.id === sourceId);
     if (!source) return;
+    const nodeWidth = (node: CanvasNode) => node.dimensions?.width || storedNodeWidth(node);
     let image = nodes.value.find(n => n.type === 'image' && n.data.sourceImageAssetId === asset.assetId);
     if (!image) {
-      const offset = nodes.value.filter(n => n.type === 'image' && n.data.sourceImageJobId && n.position.x === source.position.x + 490).length;
-      image = createNode('image', { x: source.position.x + 490, y: source.position.y + offset * 280 });
+      const adoptedX = source.position.x + nodeWidth(source) + 80;
+      const offset = nodes.value.filter(n => n.type === 'image' && n.data.sourceImageJobId && n.position.x === adoptedX).length;
+      image = createNode('image', { x: adoptedX, y: source.position.y + offset * 250 });
       image.data = { ...image.data, label: `已采用图片 ${offset + 1}`, mediaName: `生成图片 ${offset + 1}`, status: 'done', url: asset.url,
         sourceImageAssetId: asset.assetId, sourceImageJobId: batch.jobId, sourceImageTiming: { elapsedMs: batch.elapsedMs, finishedAt: batch.finishedAt }, sourcePrompt: batch.prompt, modelId: batch.modelId,
         params: Object.fromEntries(Object.entries({ ...batch.params, ...batch.effectiveParams }).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')) };
@@ -652,13 +748,28 @@ provide(canvasNodeActionsKey, {
       }
     }
     if (video) {
-      const node = createNode('videoGeneration', { x: image.position.x + 310, y: image.position.y });
+      const node = createNode('videoGeneration', { x: image.position.x + nodeWidth(image) + 80, y: image.position.y });
       node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
       if(source.data.shotId)Object.assign(node.data,{shotId:source.data.shotId,assetIds:[...(source.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(source.data.characterLooks||[]))});
       nodes.value.push(node);
       edges.value.push({ id: crypto.randomUUID(), source: image.id, target: node.id, sourceHandle: 'image', targetHandle: 'image' });
       // Follow the adopted image; submission saves its immutable input snapshot.
       node.data.referenceMode = 'live';
+      const imageId = image.id;
+      const videoId = node.id;
+      const initialVideoPosition = { ...node.position };
+      void nextTick().then(async () => {
+        const imageElement = Array.from(workspace.value?.querySelectorAll<HTMLElement>('.vue-flow__node') || [])
+          .find(element => element.dataset.id === imageId)?.querySelector<HTMLImageElement>('.assetMedia img');
+        if (imageElement && !imageElement.complete) await imageElement.decode().catch(() => undefined);
+        await waitForNodeMeasurements();
+        const measuredImage = flow.findNode(imageId);
+        const videoNode = flow.findNode(videoId);
+        if (measuredImage && videoNode?.position.x === initialVideoPosition.x && videoNode.position.y === initialVideoPosition.y) {
+          const x = measuredImage.position.x + (measuredImage.dimensions?.width || storedNodeWidth(measuredImage as CanvasNode)) + 80;
+          flow.updateNode(videoId, { position: { x, y: measuredImage.position.y } });
+        }
+      });
       ElMessage.success('已添加视频节点，设置提示词和视频模型后即可生成');
     } else ElMessage.success('图片已采用，可在画布中继续创作');
     for (const node of nodes.value) node.selected = node.id === image.id;
@@ -669,6 +780,10 @@ provide(canvasNodeActionsKey, {
   openNodeMenu: (id: string, event: MouseEvent) => openNodeMenu(id, event),
   pickAssetForNode: (id: string) => void pickAssetForNode(id),
   saveNodeToAssets: (id: string) => void saveNodesToAssets([id]),
+  replaceNodeMedia(id) {
+    const element = Array.from(workspace.value?.querySelectorAll<HTMLElement>('.vue-flow__node') || []).find(item => item.dataset.id === id);
+    element?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+  },
 });
 
 function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration') {
@@ -693,7 +808,7 @@ function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration'
   }
   history.commit();
   const node = createNode(type, {
-    x: Math.max(...ready.map(source => source.computedPosition.x + (source.dimensions.width || 320))) + 80,
+    x: Math.max(...ready.map(source => source.computedPosition.x + (source.dimensions.width || storedNodeWidth(source)))) + 80,
     y: Math.min(...ready.map(source => source.computedPosition.y)),
   });
   node.data.projectId = props.projectId; node.data.canvasId = props.canvasId;
@@ -701,7 +816,7 @@ function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration'
   if(boundSource)Object.assign(node.data,{shotId:boundSource.data.shotId,assetIds:[...(boundSource.data.assetIds||[])],characterLooks:JSON.parse(JSON.stringify(boundSource.data.characterLooks||[]))});
   // Stack branches instead of hiding a prior branch under a new node.
   for (const other of [...flow.getNodes.value].sort((a, b) => a.computedPosition.y - b.computedPosition.y)) {
-    if (Math.abs(other.computedPosition.x - node.position.x) < 300 && Math.abs(other.computedPosition.y - node.position.y) < 320) node.position.y = other.computedPosition.y + (other.dimensions.height || 300) + 80;
+    if (Math.abs(other.computedPosition.x - node.position.x) < (other.dimensions.width || storedNodeWidth(other)) + 48 && Math.abs(other.computedPosition.y - node.position.y) < (other.dimensions.height || 170) + 80) node.position.y = other.computedPosition.y + (other.dimensions.height || 170) + 80;
   }
   deselectAll(); node.selected = true; flow.addNodes(node);
   for (const source of ready) {
@@ -841,7 +956,7 @@ provide(productionContextKey, {
 });
 
 onMounted(async () => {
-  window.addEventListener("keydown", onKeydown);
+  window.addEventListener("keydown", onKeydown, true);
   window.addEventListener("keyup", onKeyup);
   window.addEventListener("blur", resetTemporaryHand);
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
@@ -854,6 +969,13 @@ onMounted(async () => {
   flow.onSelectionContextMenu(onSelectionContextMenu);
   flow.onEdgeClick(onEdgeClick);
   flow.onMoveStart(closeAllMenus);
+  flow.onMove(scheduleComposerPosition);
+  flow.onNodeDrag(scheduleComposerPosition);
+  flow.onSelectionDrag(scheduleComposerPosition);
+  flow.onNodesChange(scheduleComposerPosition);
+  flow.onPaneClick(() => deselectAll());
+  window.addEventListener('resize', scheduleComposerPosition);
+  window.addEventListener('scroll', scheduleComposerPosition, true);
   flow.onNodeDragStart(() => { edgeMenu.value = undefined; });
   flow.onNodeDragStop(({ node }) => { if (node.data.agentManaged) { flow.updateNodeData(node.id, { layoutMode: 'manual' }); scheduleAgentLayout(); } });
   try {
@@ -862,7 +984,11 @@ onMounted(async () => {
     let initializedFromProps = false;
     const document = await loadCanvas(props.canvasId);
     documentMeta.value = { ...(document.meta ?? {}) };
-    nodes.value = (document.nodes ?? []).map((node) => normalizeCanvasNode(node as CanvasNode));
+    nodes.value = ((document.nodes ?? []) as CanvasNode[]).map((storedNode) => {
+      const node = normalizeCanvasNode(storedNode);
+      if (node.style?.width !== storedNode.style?.width || node.data?.width !== storedNode.data?.width) seeded = true;
+      return node;
+    });
     productionAppliedAt = Number(nodes.value.find((node) => node.type === "videoMerge")?.data.productionUpdatedAt) || 0;
     if (document.meta?.storyboard && documentMeta.value.storyboardCanvasLayoutVersion !== 1) {
       seeded = true;
@@ -954,7 +1080,7 @@ onMounted(async () => {
         scriptNode.data.continuityFrom = shot.continuityFrom;
         scriptNode.data.continuityNotes = shot.continuityNotes;
         scriptNode.data.storyBible = props.initialStoryboard?.storyBible;
-        const videoNode = createNode("videoGeneration", { x: x + 310, y });
+        const videoNode = createNode("videoGeneration", { x: x + storedNodeWidth(scriptNode) + 56, y });
         videoNode.data.projectId = props.projectId;
         videoNode.data.canvasId = props.canvasId;
         videoNode.data.label = `视频 ${index + 1}`;
@@ -1065,15 +1191,19 @@ onMounted(() => { void refreshProjectCanvases(); });
 onMounted(() => { void loadAgentModels(); window.addEventListener('model-settings-changed', loadAgentModels); });
 
 onBeforeUnmount(() => {
+  composerResizeObserver?.disconnect();
   if (agentLayoutTimer) clearTimeout(agentLayoutTimer);
   agentResizeObserver?.disconnect();
   agentDisposed = true;
   window.removeEventListener('model-settings-changed', loadAgentModels);
   window.removeEventListener('video-rework-changed', refreshProduction);
-  window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("keyup", onKeyup);
   window.removeEventListener("blur", resetTemporaryHand);
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  window.removeEventListener('resize', scheduleComposerPosition);
+  window.removeEventListener('scroll', scheduleComposerPosition, true);
+  if (composerFrame) cancelAnimationFrame(composerFrame);
   if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
   if (productionTimer) clearInterval(productionTimer);
@@ -1180,6 +1310,9 @@ async function locateProjectFile(location: ProjectFileLocation) {
 }
 
 watch(activeView, () => closeAllMenus());
+watch([composerSelection, activeView, agentVisible, assetsVisible], () => { void nextTick(scheduleComposerPosition); });
+watch(composerVisible, visible => { if (!visible) composerPositionReady.value = false; });
+watch(() => composerSelection.value?.data, refreshComposerPosition, { deep: true });
 watch(agentVisible,value=>{if(loaded.value)void updateAssistantUi(props.projectId,{visible:value}).catch(error=>ElMessage.error(error.message));});
 
 function closeAddMenu() {
@@ -1230,6 +1363,7 @@ function onPaneContextMenu(event: MouseEvent) {
     { key: "paste", label: "粘贴", disabled: !clipboard },
     { key: "divider", label: "" },
     { key: "arrange", label: "整理画布" },
+    { key: "compact", label: "整理为紧凑节点…" },
   ], "canvas", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
 }
 
@@ -1238,6 +1372,7 @@ function onSelectionContextMenu({ event, nodes: selection }: { event: MouseEvent
   const mediaCount = selection.filter((node) => typeof node.data?.url === "string" && !!node.data.url).length;
   showContextMenu(event.clientX, event.clientY, [
     { key: "duplicate", label: "创建副本" },
+    { key: "compact", label: "整理为紧凑节点…" },
     { key: "horizontal", label: "水平排列", disabled: selection.length < 2 },
     { key: "vertical", label: "垂直排列", disabled: selection.length < 2 },
     { key: "grid", label: "宫格排列", disabled: selection.length < 2 },
@@ -1257,6 +1392,7 @@ function openNodeMenu(id: string, event: MouseEvent) {
   showContextMenu(event.clientX, event.clientY, [
     { key: "duplicate", label: "创建副本" },
     { key: "copy", label: "复制节点" },
+    ...(!node?.data.agentManaged && node?.type !== 'canvasGroup' ? [{ key: "rename", label: "重命名…" }] : []),
     { key: "divider", label: "" },
     ...(canPickAsset ? [{ key: "pickAsset", label: "从素材库选择…" }] : []),
     ...(hasMedia ? [{ key: "saveAsset", label: "添加到素材库…" }] : []),
@@ -1293,14 +1429,27 @@ function onContextSelect(key: string) {
   if (key === "redo") return void history.redo();
   if (key === "paste") return void pasteNodes(position);
   if (key === "arrange") return arrangeCanvas();
+  if (key === "compact") return void compactCanvas();
   if (key === "duplicate") return target === "node" ? void duplicateNode(nodeId) : void duplicateSelection();
   if (key === "copy") return void copyNode(nodeId);
+  if (key === "rename") return void renameNode(nodeId);
   if (key === "saveAsset") return void saveNodesToAssets(target === "node" ? [nodeId] : selectedIds());
   if (key === "pickAsset") return void pickAssetForNode(nodeId);
   if (key === "delete") return target === "node" ? removeNode(nodeId) : deleteSelection();
   if (key === "group") return groupSelection();
   if (key === "ungroup") return ungroupSelection();
   if (key === "horizontal" || key === "vertical" || key === "grid") return arrangeSelection(flow, key);
+}
+
+async function renameNode(id: string) {
+  const node = nodes.value.find(item => item.id === id);
+  if (!node || node.data.agentManaged || node.type === 'canvasGroup') return;
+  const result = await ElMessageBox.prompt('节点名称', '重命名节点', {
+    inputValue: node.data.label, inputPattern: /\S/, inputErrorMessage: '请输入节点名称',
+    confirmButtonText: '保存', cancelButtonText: '取消',
+  }).catch(() => undefined);
+  const label = result?.value?.trim();
+  if (label && label !== node.data.label) flow.updateNodeData(id, { label });
 }
 
 // ---------- 节点创建与连线 ----------
@@ -1406,7 +1555,8 @@ function createAtCenter(type: NodeType) {
   const position = rect
     ? flow.screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
     : { x: 240, y: 240 };
-  const node = createNode(type, { x: position.x - 120, y: position.y - 80 });
+  const width = specOf(type)?.width || 240;
+  const node = createNode(type, { x: position.x - width / 2, y: position.y - 80 });
   if (type === "videoGeneration" || type === "imageGeneration") { node.data.projectId = props.projectId; node.data.canvasId = props.canvasId; }
   deselectAll();
   node.selected = true;
@@ -1587,6 +1737,31 @@ function arrangeCanvas() {
   if (agentSections.value.length) { void arrangeAgentCanvas(); return; }
   layoutCanvas(flow);
   void flow.fitView({ padding: 0.12, minZoom: 0.52, maxZoom: 1.05, duration: 320 });
+}
+async function compactCanvas() {
+  const candidates = nodes.value.filter(node => {
+    const width = compactNodeWidth(node);
+    return width !== undefined && Math.abs(storedNodeWidth(node) - width) > 1;
+  });
+  if (!candidates.length) return void ElMessage.info('普通节点已经是紧凑尺寸');
+  const wide = candidates.filter(node => storedNodeWidth(node) >= (compactNodeWidth(node) || 0) + 160).length;
+  const message = `将 ${candidates.length} 个普通节点缩为方案尺寸${wide ? `，其中 ${wide} 个比目标宽至少 160px` : ''}。此操作可撤销；随后可单独使用“整理画布”重新排版。`;
+  const accepted = await ElMessageBox.confirm(message, '整理为紧凑节点', {
+    confirmButtonText: '缩小节点', cancelButtonText: '取消', type: 'info',
+  }).then(() => true, () => false);
+  if (!accepted) return;
+  if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
+  history.commit();
+  for (const node of candidates) {
+    const width = compactNodeWidth(node)!;
+    flow.updateNode(node.id, { style: { ...node.style, width: `${width}px` } });
+    flow.updateNodeData(node.id, { width });
+  }
+  await nextTick();
+  flow.updateNodeInternals(candidates.map(node => node.id));
+  history.commit();
+  scheduleComposerPosition();
+  ElMessage.success(`已整理 ${candidates.length} 个节点，可按 Ctrl+Z 撤销`);
 }
 function focusAgentSection(id: string) { focusedSceneId.value = nodes.value.find(node => node.id === id)?.data.agentSection === 'shots' ? id : ''; void focusDocumentNode(id); }
 let agentLayoutTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1856,6 +2031,16 @@ function onKeydown(event: KeyboardEvent) {
   const target = event.target as HTMLElement | null;
   const editing = target?.closest("input, textarea, select, [contenteditable='true'], .el-select");
   if (event.key === "Control" && !editing) controlPressed.value = true;
+  if (event.key === 'Escape') {
+    // Let an active Element Plus modal, menu, or media viewer handle its own dismissal.
+    if (hasVisibleCanvasOverlay()) return;
+    if (composerVisible.value) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeComposer();
+      return;
+    }
+  }
   if (editing) return;
   const command = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();

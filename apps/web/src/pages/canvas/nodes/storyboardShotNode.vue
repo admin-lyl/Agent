@@ -1,5 +1,11 @@
 <template>
   <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="storyboardShot" :detail="`${data.duration || 5} 秒 · ${data.camera || '待设置运镜'}`">
+    <div class="shotSummary">
+      <strong>{{ '镜头 ' + (data.shotNumber || 1) }}</strong>
+      <p>{{ script || '点击节点填写分镜脚本…' }}</p>
+      <small>{{ data.targetDuration || data.duration || 5 }} 秒 · {{ data.camera || '待设置运镜' }} · {{ data.continuityFrom ? '承接上一镜' : '首镜头' }}</small>
+    </div>
+    <template #bottom>
     <div class="shotBody">
       <div class="shotBadges">
         <span>镜头 {{ data.shotNumber || 1 }}</span>
@@ -10,6 +16,10 @@
         <span v-if="data.narration">含{{ data.voiceType || '旁白' }}</span>
       </div>
       <label>脚本正文<textarea v-model="script" aria-label="镜头脚本正文" /></label>
+    </div>
+    </template>
+    <template #detail>
+    <div class="shotBody" aria-label="分镜详情">
       <canvasAssetBinding :id="id" :data="data" />
       <div v-if="data.startState || data.endState" class="stateFlow">
         <span><b>{{ data.continuityFrom ? '承接上一镜头结束' : '开始状态' }}</b>{{ data.startState }}</span>
@@ -23,6 +33,7 @@
       <div v-if="data.audioCue" class="shotNarration audioCue"><strong>音效 / 配音提示</strong><p>{{ data.audioCue }}</p></div>
       <div v-if="data.transition" class="shotNarration transition"><strong>转场</strong><p>{{ data.transition }}</p></div>
     </div>
+    </template>
   </nodeSkeleton>
 </template>
 
@@ -120,6 +131,7 @@ function buildEffectiveStoryboardPrompt(shot: Record<string, unknown>, storyBibl
 
 <style scoped>
 .shotBody { display: grid; gap: 8px; }
+.shotSummary{min-height:102px;display:grid;align-content:space-between;gap:5px}.shotSummary strong{font-size:11px}.shotSummary p{margin:0;max-height:60px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-height:1.5;color:var(--el-text-color-secondary)}.shotSummary small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--el-text-color-secondary)}
 .shotBadges { display:flex;flex-wrap:wrap;gap:5px; }
 .shotBadges span { padding:2px 6px;border-radius:999px;background:var(--el-fill-color-light);color:var(--el-text-color-secondary);font-size:9px; }
 .shotBadges span:nth-child(2) { background:var(--el-color-success-light-9);color:var(--el-color-success); }
