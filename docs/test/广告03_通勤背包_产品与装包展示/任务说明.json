@@ -1,0 +1,47 @@
+{
+  "task_id": "BIZ-ADS-003",
+  "title": "通勤背包 · 产品与装包展示",
+  "family": "advertising",
+  "input_files": [
+    "09_实用场景任务/商品与业务资料/backpack.json",
+    "09_实用场景任务/固定脚本/backpack_ad.txt"
+  ],
+  "reference_images": [
+    "05_测试素材/商业参考图/backpack_hero.png",
+    "05_测试素材/商业参考图/meeting_environment.png"
+  ],
+  "no_reference_images": false,
+  "prompt": "用backpack.json、backpack_ad.txt、背包商品照和办公室照制作60秒竖屏商品宣传片。人物先整理物品再装包再进入办公室；背包外观与橙色提手保持。脚本给定的三件物品必须实际出现，不编造防水或容量认证。 输出统一为768P：768×1366，9:16，24fps。",
+  "duration_s": 60,
+  "aspect_ratio": "9:16",
+  "output_width": 768,
+  "output_height": 1366,
+  "fps": 24,
+  "planned_shots": 12,
+  "story_beats": [
+    "整理",
+    "背包",
+    "装三件物品",
+    "背起进办公室",
+    "材质细节",
+    "CTA"
+  ],
+  "acceptance_checks": [
+    "三件物品不穿模、不消失",
+    "包款与前袋一致",
+    "不能照搬商品静图冒充整个广告",
+    "CTA完整"
+  ],
+  "depends_on": [],
+  "extra_outputs": [],
+  "source": "本次原创小说/脚本与虚构业务资料；参考图由用户指定API生成；非官方Benchmark原题",
+  "delivery": [
+    "final.mp4"
+  ],
+  "display_id": "广告03",
+  "short_title": "通勤背包 · 产品与装包展示",
+  "display_name": "广告03｜通勤背包 · 产品与装包展示",
+  "category_label": "商品广告",
+  "original_title": "通勤背包商品宣传与真实装包动作",
+  "package_filename": "广告03_通勤背包_产品与装包展示.zip"
+}
