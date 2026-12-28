@@ -20,7 +20,7 @@ export const agentArtifactsSchema = z.object({ title: z.string().max(200), scrip
   output: z.object({ width: z.number().int().min(128).max(4096).multipleOf(2), height: z.number().int().min(128).max(4096).multipleOf(2), fps: z.number().int().min(12).max(60) }).default({ width: 1280, height: 720, fps: 24 }) });
 export const agentGoalSchema = z.enum(['plan', 'images', 'video', 'film']);
 export const agentStageSchema = z.enum(['planning', 'assets', 'images', 'video', 'film']);
-const operation = { operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), revision: z.number().int().nonnegative() };
+const operation = { operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).describe('仅使用 1–128 位英文字母、数字、下划线或连字符；例如 plan_1，不含空格、中文或标点'), revision: z.number().int().nonnegative() };
 export const projectWriteSchema = z.object({ ...operation, goal: agentGoalSchema, artifacts: agentArtifactsSchema }).strict();
 export const mediaGenerateSchema = z.object({ ...operation, kind: z.enum(['asset', 'image', 'video']), targetIds: z.array(id).min(1).max(40) }).strict();
 export const productionMergeSchema = z.object(operation).strict();

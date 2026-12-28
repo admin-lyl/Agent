@@ -66,9 +66,10 @@ export type AgentCheckpoint = { stage: AgentStage; revision: number; signature: 
 export type AgentLoopProgress = { attemptId: string; status: 'running' | 'done' | 'failed' | 'cancelled' | 'yielded';
   rounds: number; toolCalls: number; maxRounds: number; maxToolCalls: number; startedAt: number; errorCode?: string };
 export type AgentSkillRead = { name: string; path: string; version: string; sha256: string };
+export type AgentValidationIssue = { path: string; code: string; message: string };
 export type AgentRuntimeEvent = { id: string; runId: string; callId: string; tool: string;
   type: 'tool.started' | 'tool.completed' | 'tool.failed' | 'tool.cancelled'; createdAt: number; errorCode?: string;
-  title?: string; modelCallId?: string; attemptId?: string };
+  title?: string; modelCallId?: string; attemptId?: string; validationIssues?: AgentValidationIssue[] };
 export type AgentRemovalTarget = { kind: 'shot' | 'asset' | 'reference'; id: string };
 export type AgentRemoval = { requestId: string; signature: string; targets: AgentRemovalTarget[]; revision: number; createdAt: number };
 export type AgentCanvasContext = { name: string; nodes: Array<{ id: string; type: string; data: Record<string, unknown> }>; edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle?: string }> };

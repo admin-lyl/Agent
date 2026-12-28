@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { AgentRuntimeEvent } from '../../../../shared/agentProject';
+import type { AgentRuntimeEvent, AgentValidationIssue } from '../../../../shared/agentProject';
 import { modelError } from '../modelStore';
+import { toolValidationIssues, validationSummary } from './validation';
 
 export type AgentToolContext = { projectId: string; runId: string; signal: AbortSignal; modelCallId?: string; attemptId?: string };
 type RegisteredTool = {
@@ -39,10 +40,10 @@ export function createAgentToolRegistry(definitions: RegisteredTool[]) {
       const callId = randomUUID();
       const validName = typeof name === 'string' && name.length <= 128 && /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(name);
       const title=validName?tools.get(name)?.activity(input):undefined;
-      const emit = (type: AgentRuntimeEvent['type'], errorCode?: string) => record({ id: randomUUID(),
+      const emit = (type: AgentRuntimeEvent['type'], errorCode?: string, validationIssues?: AgentValidationIssue[]) => record({ id: randomUUID(),
         runId: context.runId, callId, tool: validName ? name : 'invalid', type, createdAt: Date.now(),
         ...(context.modelCallId ? { modelCallId: context.modelCallId } : {}), ...(context.attemptId ? { attemptId: context.attemptId } : {}),
-        ...(errorCode ? { errorCode } : {}), ...(title ? { title } : {}) });
+        ...(errorCode ? { errorCode } : {}), ...(validationIssues ? { validationIssues } : {}), ...(title ? { title } : {}) });
       emit('tool.started');
       try {
         context.signal.throwIfAborted();
@@ -57,16 +58,11 @@ export function createAgentToolRegistry(definitions: RegisteredTool[]) {
         const cancelled = context.signal.aborted;
         const code = cancelled ? 'AGENT_CANCELLED' : error instanceof z.ZodError ? 'AGENT_TOOL_INPUT_INVALID'
           : (error as { errorCode?: string })?.errorCode || 'AGENT_TOOL_FAILED';
-        emit(cancelled ? 'tool.cancelled' : 'tool.failed', code);
-        // The audit record deliberately excludes prompts, file contents and provider errors.
+        const issues = !cancelled && error instanceof z.ZodError ? toolValidationIssues(error, tools.get(name)?.parameters || {}) : undefined;
+        emit(cancelled ? 'tool.cancelled' : 'tool.failed', code, issues);
+        // Only schema diagnostics are persisted, not arguments, content or provider errors.
         if (error instanceof z.ZodError) {
-          const fields=error.issues.slice(0,5).map(issue=>{
-            const path=issue.path.map(String).join('.')||'根对象';
-            if(issue.code==='unrecognized_keys')return path+'：未定义字段 '+issue.keys.filter(key=>/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key)).slice(0,5).join('、');
-            if(issue.code==='invalid_type')return path+'：类型错误，需要 '+issue.expected;
-            return path+'：'+issue.code;
-          });
-          throw modelError(code,'工具参数无效：'+name+'；'+fields.join('；'));
+          throw Object.assign(modelError(code, '工具参数无效：' + name + '；' + validationSummary(issues || [])), { validationIssues: issues });
         }
         throw error;
       }

@@ -2,7 +2,7 @@
 // Exercises built UI and actual HTTP payloads against isolated local providers.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { attachmentFixture } from '../../server/test/fixtures/creationAttachments';
@@ -50,9 +50,9 @@ async function chooseMode(label: string) {
   await until(`!!(${visible('.creationModeOption')})`, 'mode menu');
   await evaluate(`[...document.querySelectorAll('.creationModeOption')].find(e=>e.textContent.trim()===${JSON.stringify(label)}).click()`);
 }
-async function pickFiles(files: string[]) {
+async function pickFiles(files: string[], selector = '.promptComposer .attachmentInput') {
   const { root } = await send('DOM.getDocument');
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '.promptComposer input[type=file]' });
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
   await send('DOM.setFileInputFiles', { nodeId, files });
 }
 async function canvas() { return evaluate("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data)"); }
@@ -112,9 +112,56 @@ try {
   const emptyComposerSize = await evaluate("(()=>{const r=document.querySelector('.promptComposer').getBoundingClientRect();return {width:r.width,height:r.height}})()");
   const pngPath = join(directory, '外观.png'), textPath = join(directory, '创作要求.md');
   writeFileSync(pngPath, fixturePng(1)); writeFileSync(textPath, '# 产品要求\n蓝色玻璃茶杯，背景纯白。');
-  // Verify the paperclip delegates to the native file input without opening an app modal.
-  await evaluate("window.fileClicks=0;document.querySelector('.attachmentInput').addEventListener('click',e=>{e.preventDefault();window.fileClicks++},{once:true});document.querySelector('.attachmentButton').click()");
+  // The shared picker offers both files and recursive folder selection.
+  await click('添加附件');
+  await until(`!!(${visible('.attachmentPickerMenu')})`, 'attachment source menu');
+  for (const width of [1440,1024,768,390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await Bun.sleep(120);
+    assert(await evaluate("(()=>{const e=[...document.querySelectorAll('.attachmentPickerMenu')].find(e=>e.getClientRects().length),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&[...e.querySelectorAll('button')].every(b=>b.getBoundingClientRect().height>=44)&&document.documentElement.scrollWidth<=innerWidth})()"));
+    await screenshot('folder-picker-'+width);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate("document.querySelector('.promptComposer textarea').click()");
+  await until(`!(${visible('.attachmentPickerMenu')})`, 'picker closes on outside click');
+  await click('添加附件');
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+  await until(`!(${visible('.attachmentPickerMenu')})`, 'picker closes on Escape');
+  await click('添加附件');
+  await evaluate("window.fileClicks=0;document.querySelector('.attachmentInput').addEventListener('click',e=>{e.preventDefault();window.fileClicks++},{once:true})");
+  await click('选择文件', '.attachmentPickerMenu');
   assert.equal(await evaluate('window.fileClicks'), 1);
+  const folderPath = join(directory, '整包素材');
+  mkdirSync(join(folderPath, '甲'), { recursive: true }); mkdirSync(join(folderPath, '乙'), { recursive: true });
+  writeFileSync(join(folderPath, '甲', '设定.txt'), '红色'); writeFileSync(join(folderPath, '乙', '设定.txt'), '蓝色');
+  for (const name of ['甲','乙']) utimesSync(join(folderPath, name, '设定.txt'), 123, 123);
+  writeFileSync(join(folderPath, '外观.png'), fixturePng(3)); writeFileSync(join(folderPath, '忽略.pdf'), 'not supported'); writeFileSync(join(folderPath, '空.txt'), '');
+  await click('添加附件');
+  await evaluate("window.folderClicks=0;document.querySelector('.attachmentFolderInput').addEventListener('click',e=>{e.preventDefault();window.folderClicks++},{once:true})");
+  await click('选择文件夹', '.attachmentPickerMenu');
+  assert.equal(await evaluate('window.folderClicks'), 1);
+  await pickFiles([folderPath], '.promptComposer .attachmentFolderInput'); await count(3);
+  await until("document.body.innerText.includes('已跳过 2 个文件')", 'folder filtering summary');
+  const folderContents = await evaluate("Promise.all([...document.querySelectorAll('.promptComposer .attachmentPreview')].filter(e=>e.textContent.includes('设定.txt')).map(e=>e.closest('.attachmentItem').title)).then(paths=>paths.sort())");
+  assert.deepEqual(folderContents, ['整包素材/乙/设定.txt','整包素材/甲/设定.txt'].sort());
+  const importedTexts: string[] = [];
+  for (let index=0; index<2; index++) {
+    await evaluate(`[...document.querySelectorAll('.promptComposer .attachmentPreview')].filter(e=>e.textContent.includes('设定.txt'))[${index}].click()`);
+    await until("['红色','蓝色'].includes(document.querySelector('.attachmentText')?.textContent)", 'nested file exact text');
+    importedTexts.push(await evaluate("document.querySelector('.attachmentText').textContent"));
+    await evaluate("document.querySelector('.el-dialog__headerbtn').click()");
+  }
+  assert.deepEqual(importedTexts.sort(), ['红色','蓝色'].sort());
+  await reload(); await count(3); await removeAll();
+  passed.push('Folder picker recursively uploads supported nested files, skips unsupported/empty files and retains different content with identical names and timestamps');
+
+  await fill('等待附件读取');
+  await evaluate(`(()=>{const entry={name:'拖入目录',isDirectory:true,isFile:false,createReader(){let index=0;return{readEntries(ok){const batches=[[{name:'一.md',isFile:true,isDirectory:false,file(done){setTimeout(()=>done(new File(['一'],'一.md')),1000)}}],[{name:'二.json',isFile:true,isDirectory:false,file(done){done(new File(['{}'],'二.json'))}}],[]];ok(batches[index++]||[])}}}};const dt=new DataTransfer();dt.items.add(new File([''],'拖入目录'));Object.defineProperty(dt,'items',{value:[{kind:'file',webkitGetAsEntry:()=>entry,getAsFile:()=>null}]});document.querySelector('.promptComposer').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}))})()`);
+  await until("document.querySelector('.attachmentScanStatus')?.textContent.includes('正在读取文件夹')", 'folder scanning status');
+  assert.equal(await evaluate("[...document.querySelectorAll('.optimizationActions button')].find(e=>e.textContent.includes('优化描述')).disabled"), true);
+  await count(2); await reload(); await count(2); await removeAll(); await fill('');
+  passed.push('Folder drop reads every entry batch, marks scanning busy and restores uploaded files after refresh');
   const jsonPath = join(directory, '角色设定.JSON'), jsonText = '{\n  "角色": "红衣女孩",\n  "场景": "雨夜车站"\n}';
   writeFileSync(jsonPath, jsonText);
   assert((await evaluate("document.querySelector('.promptComposer input[type=file]').accept")).includes('.json'));
@@ -185,6 +232,18 @@ try {
   await click('生成分镜脚本'); await until("!!document.querySelector('.shotCard')", 'plan success');
   await click('进入画布精修'); await until("!!document.querySelector('.canvasPage')", 'video project canvas');
   const videoCanvas = await canvas();
+  await until("!!document.querySelector('.creationAssistant .composer .attachmentFolderInput')", 'assistant folder input');
+  await click('添加创作附件', '.creationAssistant'); await click('选择文件夹', '.attachmentPickerMenu');
+  await pickFiles([folderPath], '.creationAssistant .attachmentFolderInput');
+  await until("document.querySelectorAll('.creationAssistant .composer .attachmentItem').length===3&&!document.querySelector('.creationAssistant .attachmentState,.creationAssistant .attachmentRetry')", 'assistant folder uploaded');
+  await evaluate("document.querySelectorAll('.creationAssistant .composer .attachmentRemove').forEach(e=>e.click())");
+  const canvasNodesBeforeAssistantDrop = await evaluate("document.querySelectorAll('.vue-flow__node').length");
+  await evaluate(`(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob(${JSON.stringify(fixturePng(4).toString('base64'))}),c=>c.charCodeAt(0))],'助手拖入.png',{type:'image/png'}));document.querySelector('.creationAssistant .composer').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));})()`);
+  await until("document.querySelectorAll('.creationAssistant .composer .attachmentItem').length===1&&!document.querySelector('.creationAssistant .attachmentState,.creationAssistant .attachmentRetry')", 'assistant drag uploaded');
+  await Bun.sleep(400);
+  assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node').length"), canvasNodesBeforeAssistantDrop, 'Assistant drop does not also import into the underlying canvas');
+  await evaluate("document.querySelectorAll('.creationAssistant .composer .attachmentRemove').forEach(e=>e.click())");
+  passed.push('Project assistant shares the folder chooser and uploads nested supported files without sending a model request');
   assert.equal(videoCanvas.nodes.filter((n: any) => n.data.attachmentId).length, 2);
   assert(!videoCanvas.edges.some((e: any) => e.source.startsWith('attachment-')));
   assert.equal(fixture.videoRequests.length, 0);
@@ -288,9 +347,16 @@ try {
   await send('Page.navigate', { url: runtime.url + '?desktop=1' }); await ready();
   await fill('桌面附件恢复');
   await evaluate("(()=>{const orig=window.fetch;window.fetch=async(...args)=>{if(String(args[0]).startsWith('/api/creation-attachments?'))await new Promise(r=>setTimeout(r,400));if(String(args[0]).startsWith('/api/desktop/save-flushed')){window.flushAck=String(args[0]);return new Response('{}')}return orig(...args)}})()");
-  await pickFiles([pngPath, textPath]);
+  await evaluate(`(()=>{const entry={name:'桌面目录',isDirectory:true,isFile:false,createReader(){let done=false;return{readEntries(ok){if(done)return ok([]);done=true;ok([{name:'目录说明.txt',isFile:true,isDirectory:false,file(resolve){setTimeout(()=>resolve(new File(['扫描完成后保存'],'目录说明.txt')),500)}}])}}}};const dt=new DataTransfer();dt.items.add(new File([''],'桌面目录'));Object.defineProperty(dt,'items',{value:[{kind:'file',webkitGetAsEntry:()=>entry,getAsFile:()=>null}]});document.querySelector('.promptComposer').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}))})()`);
   await evaluate("window.dispatchEvent(new CustomEvent('h3-desktop:flush-save',{detail:{requestId:'attachments-test'}}))");
   await until("window.flushAck?.includes('saved=1')", 'desktop flush waits for attachment upload');
+  await count(1);
+  const scannedState = (await (await fetch(runtime.url + '/api/ui-state')).json()).data;
+  assert.equal(scannedState['h3-studio-draft-v1'].attachments[0].name, '目录说明.txt');
+  await removeAll();
+  await pickFiles([pngPath, textPath]); await count(2);
+  await evaluate("window.flushAck='';window.dispatchEvent(new CustomEvent('h3-desktop:flush-save',{detail:{requestId:'attachments-files-test'}}))");
+  await until("window.flushAck?.includes('saved=1')", 'desktop file flush');
   const state = (await (await fetch(runtime.url + '/api/ui-state')).json()).data;
   assert.equal(state['h3-studio-draft-v1'].attachments.length, 2);
   assert.equal(state['h3-studio-draft-v1'].prompt, '桌面附件恢复');

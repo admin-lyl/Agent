@@ -113,6 +113,53 @@ test('tool dispatch rejects duplicates and malformed input before invoking handl
   expect(events.filter(event => event.type === 'tool.started').every(event => events.some(end => end.callId === event.callId && end.type !== 'tool.started'))).toBe(true);
 });
 
+test('validation feedback gives enum and size constraints without echoing invalid data', async () => {
+  const definition = defineAgentReadTool({ name: 'test.validate', description: '约束反馈',
+    input: z.object({ kind: z.enum(['character','look']), duration: z.number().max(120), title: z.string().max(4) }).strict(),
+    execute: () => { throw Error('Invalid inputs must not execute'); } });
+  const registry = createAgentToolRegistry([definition]), events: AgentRuntimeEvent[] = [];
+  const error = await registry.execute('test.validate', { kind: 'private-enum-marker', duration: 999, title: 'private-text-marker' },
+    { projectId: 'p', runId: 'r', signal: new AbortController().signal }, event => events.push(event)).catch(error => error);
+  expect(error.errorCode).toBe('AGENT_TOOL_INPUT_INVALID');
+  expect(error.message).toContain('character');expect(error.message).toContain('look');
+  expect(error.message).toContain('duration');expect(error.message).toContain('120');
+  expect(error.message).toContain('title');expect(error.message).toContain('4');
+  expect(error.message).not.toContain('private-enum-marker');expect(error.message).not.toContain('private-text-marker');
+  expect(error.message).not.toContain('999');expect(JSON.stringify(events)).not.toContain('private-');
+});
+
+test('validation failure audit survives reload with schema paths and constraints but no submitted values', async () => {
+  const definition = defineAgentReadTool({ name: 'test.validate', description: '安全诊断',
+    input: z.object({ operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).describe('仅使用 1–128 位英文字母、数字、下划线或连字符'),
+      shots: z.array(z.object({ duration: z.number().max(120), kind: z.enum(['character','look']) }).strict()) }).strict(),
+    execute: () => { throw Error('Invalid inputs must not execute'); } });
+  const events: AgentRuntimeEvent[] = [], registry = createAgentToolRegistry([definition]);
+  const error = await registry.execute('test.validate', { operationId: 'private value!', shots: [{duration:999,kind:'private-kind'}], private_unknown_key:'private-content' },
+    { projectId:'p',runId:'r',signal:new AbortController().signal }, event=>events.push(event)).catch(error=>error);
+  const failure: any = JSON.parse(JSON.stringify(events)).at(-1);
+  expect(failure.type).toBe('tool.failed');
+  expect(failure.validationIssues).toEqual(expect.arrayContaining([
+    expect.objectContaining({path:'operationId',code:'invalid_format'}),
+    expect.objectContaining({path:'shots.0.duration',code:'too_big'}),
+    expect.objectContaining({path:'shots.0.kind',code:'invalid_value'}),
+  ]));
+  expect(JSON.stringify(failure.validationIssues)).toContain('120');
+  expect(JSON.stringify(failure.validationIssues)).not.toContain('private');
+  expect(JSON.stringify(failure.validationIssues)).not.toContain('999');
+  expect(error.message).toContain('英文字母');
+  expect(error.validationIssues).toEqual(failure.validationIssues);
+});
+
+test('validation audit never includes user-controlled record keys or values', async () => {
+  const definition = defineAgentReadTool({name:'test.record',description:'动态字段',
+    input:z.object({values:z.record(z.string(),z.number())}),execute:()=>null});
+  const events:AgentRuntimeEvent[]=[];
+  await createAgentToolRegistry([definition]).execute('test.record',{values:{private_user_key:'private-value'}},
+    {projectId:'p',runId:'r',signal:new AbortController().signal},event=>events.push(event)).catch(()=>undefined);
+  expect(JSON.stringify(events)).not.toContain('private');
+  expect((events.at(-1) as any).validationIssues[0].path).toBe('values.*');
+});
+
 test('old states acquire bounded runtime records without changing artifacts or revision', () => {
   const state = project(), before = JSON.stringify(state.artifacts);
   for (let i = 0; i < maxAgentRuntimeEvents + 3; i++) appendAgentRuntimeEvent(state, {

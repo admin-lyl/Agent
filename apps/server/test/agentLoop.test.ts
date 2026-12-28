@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { z } from 'zod';
 import type { ResolvedModel } from '../src/modelStore';
 import { defaultAgentSettings, type AgentState } from '../../../shared/agentProject';
@@ -105,7 +105,7 @@ test('invalid tool input returns field feedback without echoing submitted values
   const reply = fixture.requests[1].messages.find((message: any) => message.role === 'tool');
   const result = JSON.parse(reply.content);
   expect(result.error.code).toBe('AGENT_TOOL_INPUT_INVALID');
-  expect(result.error.message).toContain('forbidden');
+  expect(result.error.message).toContain('未定义字段');
   expect(result.error.message).not.toContain('secret-value');
 });
 
@@ -176,4 +176,82 @@ test('cancellation interrupts a later model round and timeout accumulates model 
   const timeout = setup('openai-chat', async () => { await Bun.sleep(80); return toolResponse('openai-chat', [calls[0]!]); });
   await expect(timeout.run({ timeoutMs: 130 })).rejects.toMatchObject({ errorCode: 'TEXT_TIMEOUT' });
   expect(timeout.requests).toHaveLength(2);expect(timeout.state.run?.loop?.status).toBe('failed');
+});
+
+test('a cumulative deadline names the full budget, round and parameter correction count without blaming connection', async () => {
+  const fixture = setup('openai-chat', async index => {
+    await Bun.sleep(index ? 300 : 70);
+    return toolResponse('openai-chat', [{ id: 'invalid', name: 'project_read', input: { forbidden: 'private-input-value' } }]);
+  });
+  let failure: any;
+  try { await fixture.run({ timeoutMs: 200 }); } catch (error) { failure = error; }
+  expect(failure?.errorCode).toBe('TEXT_TIMEOUT');
+  expect(failure?.message).toContain('累计等待');
+  expect(failure?.message).toContain('上限 0.2 秒');
+  expect(failure?.message).toContain('第 2 轮');
+  expect(failure?.message).toContain('1 次工具参数校验失败');
+  expect(failure?.message).toContain('最近失败：project.read');
+  expect(failure?.message).not.toContain('检测连接');
+  expect(failure?.message).not.toContain('private-input-value');
+  expect(fixture.requests).toHaveLength(2);
+});
+
+test('planning instructions group independent prerequisite reads without bypassing context checks', async () => {
+  const fixture = setup('openai-chat', index => index === 0 ? toolResponse('openai-chat', calls) : finalResponse('openai-chat'));
+  await fixture.run();
+  const instruction = fixture.requests[0].messages[0].content;
+  expect(instruction).toContain('同一批工具调用');
+  expect(instruction).toContain('references/media.md');
+  expect(fixture.state.run?.skillReads).toHaveLength(3);
+  expect(fixture.state.run?.loop?.rounds).toBe(2);
+});
+
+test('a connection timeout keeps its network diagnosis instead of being called a cumulative deadline', async () => {
+  const fixture = setup('openai-chat', () => finalResponse('openai-chat', null));
+  const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', {
+    cause: Object.assign(new Error('connection timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+  }));
+  try {
+    const failure = await fixture.run({ timeoutMs: 2000 }).catch(error => error);
+    expect(failure.errorCode).toBe('TEXT_TIMEOUT');
+    expect(failure.message).toContain('连接超时');
+    expect(failure.message).not.toContain('累计等待');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  } finally { fetchSpy.mockRestore(); }
+});
+
+test('the same invalid field stops after one correction even when argument values and call IDs change', async () => {
+  const fixture = setup('openai-chat', index => toolResponse('openai-chat', [{
+    id: 'invalid-'+index, name:'skills_read', input:{name:'workflow',path:index?43:42},
+  }]));
+  const failure = await fixture.run().catch(error=>error);
+  expect(failure.errorCode).toBe('AGENT_TOOL_REPAIR_FAILED');
+  expect(failure.message).toContain('skills.read');expect(failure.message).toContain('path');
+  expect(failure.message).toContain('string');expect(failure.message).not.toContain('changed-invalid-marker');
+  expect(fixture.requests).toHaveLength(2);
+  expect(fixture.state.run?.loop).toMatchObject({status:'failed',errorCode:'AGENT_TOOL_REPAIR_FAILED'});
+});
+
+test('tool parameter repair may fix a field and succeed without removing strict validation', async () => {
+  const fixture=setup('openai-chat',index=>index===0?toolResponse('openai-chat',[{id:'bad',name:'skills_read',input:{name:'workflow',path:42}}])
+    :index===1?toolResponse('openai-chat',[calls[0]!]):finalResponse('openai-chat',null));
+  expect((await fixture.run()).artifacts).toBeNull();
+  expect(fixture.requests).toHaveLength(3);
+  expect(fixture.state.run?.skillReads).toHaveLength(1);
+});
+
+test('changing invalid fields still has a bounded repair budget for the same tool',async()=>{
+  const inputs=[{name:42},{name:'workflow',path:42},{name:'workflow',from:42}];
+  const fixture=setup('openai-chat',index=>toolResponse('openai-chat',[{id:'bad-'+index,name:'skills_read',input:inputs[index]}]));
+  const failure=await fixture.run().catch(error=>error);
+  expect(failure.errorCode).toBe('AGENT_TOOL_REPAIR_FAILED');expect(fixture.requests).toHaveLength(3);
+  expect(failure.message).toContain('from');
+});
+
+test('successful reads of another tool do not reset an invalid tool repair budget',async()=>{
+  const fixture=setup('openai-chat',index=>toolResponse('openai-chat',[{id:'bad-'+index,name:'skills_read',input:{name:'workflow',path:40+index}},
+    {id:'project-'+index,name:'project_read',input:{}}]));
+  const failure=await fixture.run().catch(error=>error);
+  expect(failure.errorCode).toBe('AGENT_TOOL_REPAIR_FAILED');expect(fixture.requests).toHaveLength(2);
+  expect(fixture.state.runtime?.events.filter(event=>event.tool==='project.read'&&event.type==='tool.completed')).toHaveLength(1);
 });

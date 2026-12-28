@@ -1,11 +1,16 @@
 <template>
   <input ref="fileInput" class="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="disabled" @change="selectFiles" />
+  <input ref="folderInput" class="attachmentFolderInput" type="file" webkitdirectory multiple hidden :disabled="disabled" @change="selectFiles" />
+  <el-popover v-model:visible="pickerOpen" :virtual-ref="pickerTarget" virtual-triggering :trigger="[]" placement="top-start" :width="160">
+    <div class="attachmentPickerMenu"><button type="button" @click="chooseFiles(false)">选择文件</button><button type="button" @click="chooseFiles(true)">选择文件夹</button></div>
+  </el-popover>
+  <span v-if="scanning" class="attachmentScanStatus" role="status">正在读取文件夹…</span>
   <div v-if="items.length" class="creationAttachments" :class="{ compact }">
     <div v-if="items.some(item => item.attachment?.kind === 'image') && !readonly" class="attachmentHeading">
       <label v-if="items.some(item => item.attachment?.kind === 'image') && !readonly"><input v-model="useImages" type="checkbox" :disabled="disabled" />使用图片参考</label>
     </div>
     <div class="attachmentList" aria-label="创作附件">
-      <div v-for="item in items" :key="item.key" class="attachmentItem" :class="{ failed: item.status === 'failed' }" :title="item.error || item.name">
+      <div v-for="item in items" :key="item.key" class="attachmentItem" :class="{ failed: item.status === 'failed' }" :title="item.error || item.path || item.name">
         <button type="button" class="attachmentPreview" :disabled="item.status !== 'ready'" :aria-label="'预览 ' + item.name" @click="preview(item)">
           <img v-if="item.attachment?.kind === 'image'" :src="attachmentUrl(item.attachment.id)" :alt="item.name" />
           <IconFileText v-else :size="22" aria-hidden="true" />
@@ -30,17 +35,21 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { IconFileText, IconX } from '@tabler/icons-vue';
-import { attachmentAccept, attachmentFileError, type CreationAttachment } from '../../../../../shared/creationAttachments';
+import { attachmentAccept, type CreationAttachment } from '../../../../../shared/creationAttachments';
+import { collectAttachmentFiles, collectDroppedAttachments, type AttachmentFile, type AttachmentFiles } from './attachmentFiles';
 
 const props = defineProps<{ disabled?: boolean; readonly?: boolean; compact?: boolean }>();
 const model = defineModel<CreationAttachment[]>({ default: () => [] });
 const useImages = defineModel<boolean>('useImages', { default: true });
 const emit = defineEmits<{ busy: [value: boolean] }>();
-type Item = { key: string; name: string; file?: File; attachment?: CreationAttachment; status: 'uploading' | 'checking' | 'ready' | 'failed'; error?: string; controller?: AbortController };
+type Item = { key: string; name: string; path?: string; file?: File; attachment?: CreationAttachment; status: 'uploading' | 'checking' | 'ready' | 'failed'; error?: string; controller?: AbortController };
 const items = ref<Item[]>([]);
 const fileInput = ref<HTMLInputElement>();
+const folderInput = ref<HTMLInputElement>();
+const pickerOpen = ref(false), pickerTarget = ref<HTMLElement>();
+const scanning = ref(0);
 const pending = new Set<Promise<void>>();
-const busy = computed(() => items.value.some(item => item.status !== 'ready'));
+const busy = computed(() => scanning.value > 0 || items.value.some(item => item.status !== 'ready'));
 const previewOpen = ref(false);
 const previewItem = ref<CreationAttachment>();
 const previewText = ref('');
@@ -91,15 +100,41 @@ function process(item: Item) {
   pending.add(operation); void operation.finally(() => pending.delete(operation));
   return operation;
 }
-function add(files: File[]) {
+function enqueue(files: AttachmentFile[]) {
   if (props.disabled || props.readonly) return;
-  for (const file of files) {
-    const error = attachmentFileError(file.name, file.size);
-    if (error) { ElMessage.warning(`${file.name}：${error}`); continue; }
-    if (items.value.some(item => item.file?.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) { ElMessage.info('该文件正在添加'); continue; }
-    items.value.push({ key: crypto.randomUUID(), name: file.name, file, status: 'uploading' });
+  for (const { file, path } of files) {
+    if (items.value.some(item => item.file === file)) continue;
+    items.value.push({ key: crypto.randomUUID(), name: file.name, path, file, status: 'uploading' });
     void process(items.value.at(-1)!);
   }
+}
+function accept(result: AttachmentFiles) {
+  if (disposed) return;
+  enqueue(result.files);
+  if (result.skipped.length || result.failed.length) ElMessage.warning([
+    result.skipped.length ? `已跳过 ${result.skipped.length} 个文件（格式不支持或内容为空）` : '',
+    result.failed.length ? `${result.failed.length} 项无法读取，请检查权限后重试` : '',
+  ].filter(Boolean).join('；'));
+  else if (result.hasDirectory && !result.files.length) ElMessage.info('文件夹中没有可上传的文件');
+}
+function add(files: File[]) {
+  if (!props.disabled && !props.readonly) accept(collectAttachmentFiles(files));
+}
+function drop(transfer: DataTransfer) {
+  if (props.disabled || props.readonly) return;
+  scanning.value++;
+  const operation = collectDroppedAttachments(transfer).then(accept).catch(() => {
+    if (!disposed) ElMessage.warning('文件夹读取失败，请重新选择文件夹');
+  }).finally(() => { scanning.value--; });
+  pending.add(operation); void operation.finally(() => pending.delete(operation));
+}
+function open(event: MouseEvent) {
+  if (props.disabled || props.readonly) return;
+  pickerTarget.value = event.currentTarget as HTMLElement; pickerOpen.value = true;
+}
+function chooseFiles(folder: boolean) {
+  pickerOpen.value = false;
+  if (!props.disabled && !props.readonly) (folder ? folderInput : fileInput).value?.click();
 }
 function remove(item: Item) {
   item.controller?.abort(); items.value = items.value.filter(row => row.key !== item.key); sync();
@@ -127,17 +162,31 @@ async function flush() {
   if (busy.value) throw Error('仍有未添加成功的附件，请重试或移除后再退出');
 }
 function beforeUnload(event: BeforeUnloadEvent) { if (busy.value) { event.preventDefault(); event.returnValue = ''; } }
+function closePicker(event: KeyboardEvent) {
+  if (!pickerOpen.value || event.key !== 'Escape') return;
+  event.preventDefault(); event.stopImmediatePropagation(); pickerOpen.value = false; pickerTarget.value?.focus();
+}
 window.addEventListener('beforeunload', beforeUnload);
-onBeforeUnmount(() => { disposed = true; previewVersion++; items.value.forEach(item => item.controller?.abort()); window.removeEventListener('beforeunload', beforeUnload); });
-defineExpose({ open: () => fileInput.value?.click(), add, paste, flush });
+window.addEventListener('keydown', closePicker, true);
+onBeforeUnmount(() => { disposed = true; previewVersion++; items.value.forEach(item => item.controller?.abort()); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('keydown', closePicker, true); });
+defineExpose({ open, add, drop, paste, flush });
 </script>
 
 <style scoped>
 .creationAttachments { margin: 0 0 14px; cursor: default; }
+.attachmentPickerMenu{display:flex;flex-direction:column;gap:2px}.attachmentPickerMenu button{min-height:44px;padding:8px 12px;border:0;border-radius:6px;background:transparent;color:var(--h3-text);text-align:left;font:inherit;cursor:pointer}.attachmentPickerMenu button:hover{background:var(--h3-surface-hover)}.attachmentScanStatus{display:block;color:var(--h3-text-secondary);font-size:12px}
 .attachmentHeading { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-bottom:10px; color:var(--h3-text-muted); font-size:11px; }
 .attachmentHeading label { display:flex; align-items:center; gap:5px; cursor:pointer; }
 .attachmentHeading input { accent-color:var(--h3-accent); }
-.attachmentList { display:flex; gap:10px; overflow-x:auto; padding:5px 3px 6px; }
+.attachmentList { --attachment-scrollbar-thumb:transparent; display:flex; gap:10px; overflow-x:auto; padding:5px 3px 6px; }
+.attachmentList:hover,.attachmentList:focus-within { --attachment-scrollbar-thumb:var(--h3-border-strong); }
+.attachmentList::-webkit-scrollbar { height:4px; }
+.attachmentList::-webkit-scrollbar-track { background:transparent; }
+.attachmentList::-webkit-scrollbar-thumb { background:var(--attachment-scrollbar-thumb); border-radius:999px; }
+.attachmentList::-webkit-scrollbar-button { display:none; width:0; height:0; }
+@supports not selector(::-webkit-scrollbar) {
+  .attachmentList { scrollbar-width:thin; scrollbar-color:var(--attachment-scrollbar-thumb) transparent; }
+}
 .attachmentItem { position:relative; flex:0 0 126px; min-width:0; padding:6px; border:1px solid var(--h3-border); border-radius:10px; background:var(--h3-surface-raised); }
 .attachmentItem.failed { border-color:var(--h3-danger-border); }
 .attachmentPreview { display:flex; width:100%; align-items:center; gap:8px; padding:0; border:0; background:none; color:var(--h3-text-secondary); text-align:left; cursor:pointer; }

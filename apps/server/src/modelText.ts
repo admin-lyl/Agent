@@ -40,10 +40,10 @@ export async function modelRequest(model: ResolvedModel, path: string, body?: un
         ? '请检查运行应用的电脑的网络、DNS 或代理，并在「管理模型连接」中检测连接；增加文本等待时长无法解决域名解析失败。'
         : timedOut ? '请先检测模型连接；连接正常时可减少输入、关闭模型思考模式，或更换文本模型。确需长回复时可调整文本等待时长。'
         : '请在「管理模型连接」中检测连接，检查服务地址、网络或代理后重新发送。';
-      return modelError(dnsFailure ? 'TEXT_DNS_FAILED' : timedOut ? 'TEXT_TIMEOUT' : 'TEXT_CONNECTION_FAILED', redact(
+      return Object.assign(modelError(dnsFailure ? 'TEXT_DNS_FAILED' : timedOut ? 'TEXT_TIMEOUT' : 'TEXT_CONNECTION_FAILED', redact(
         `文本模型「${name}」${reason}。${guidance}`,
         [model.credential, ...Object.values(model.headers)],
-      ), timedOut ? 504 : 502);
+      ), timedOut ? 504 : 502), timedOut ? { timeoutSource: controller.aborted ? 'request_deadline' : 'connection' } : {});
     }
     return Object.assign(
     modelError(safeToRetry ? "CONNECTION_FAILED" : "SUBMISSION_UNKNOWN", redact(

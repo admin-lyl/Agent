@@ -52,7 +52,7 @@
     <div v-if="run&&(running||['paused','failed'].includes(run.status))" class="taskStatus"><button class="statusTitle" @click="tab='进度'">{{ stageLabel }}<span v-if="currentTasks.length">{{ completed }}/{{ currentTasks.length }}</span></button><small v-if="run.canvasId&&run.canvasId!==canvasId">任务正在另一张画布执行 <button @click="ctx.focus('',run.canvasId)">前往 ↗</button></small><p v-if="run.error">{{ run.error }}</p><button v-if="['paused','failed'].includes(run.status)" class="continue" :disabled="busy||running||!!run.confirmationInvalidated" @click="ctx.command('resume',{canvasId:run.canvasId||canvasId,conversationId})"><IconPlayerPlay :size="14" />{{ awaitingConfirmation?'确认并继续':'继续处理' }}</button></div>
     <div v-if="!state?.resolvedTextModel&&!settings.text&&state" class="modelNotice">先选择文字模型，即可开始创作。<button @click="openModelSetup('text')">配置模型 ↗</button></div>
     <p v-if="error" class="assistantError" role="alert">{{ error }}</p>
-    <form class="composer" @submit.prevent="send">
+    <form class="composer" @submit.prevent="send" @dragover="dragAttachments" @drop="dropAttachments">
       <div class="scopeBar"><IconFocus2 :size="14" /><select v-model="scopeShotId" aria-label="助手操作范围" :disabled="sending" @change="draftCanvasId=canvasId"><option value="">当前画布</option><option v-if="selectedShot" :value="selectedShot.shotId">所选镜头 · {{ selectedShot.title }}</option><option v-if="scopeShotId&&scopeShotId!==selectedShot?.shotId" :value="scopeShotId">已指定镜头 · {{ scopeTitle }}</option></select><small v-if="selectionCount>1">已选 {{ selectionCount }} 个镜头，单镜精修请只选一个</small></div>
       <p v-if="draftCanvasId!==canvasId" class="draftOrigin">草稿属于另一张画布。<button type="button" @click="ctx.focus('',draftCanvasId)">返回该画布</button><button type="button" @click="draftCanvasId=canvasId;scopeShotId=''">改用当前画布</button></p>
       <creationAttachments ref="files" v-model="attachments" v-model:use-images="settings.useImages" :disabled="sending" @busy="uploading=$event" />
@@ -85,7 +85,7 @@
           <small class="sendHint">Enter 发送 · Shift+Enter 换行</small>
         </div>
       </div>
-      <div class="toolbar"><button type="button" title="添加附件" aria-label="添加创作附件" :disabled="sending" @click="files?.open()"><IconPaperclip :size="18" /></button><el-popover trigger="click" placement="top" :width="260"><template #reference><button type="button" title="引用项目资料" aria-label="引用项目资料"><IconAt :size="18" /></button></template><div class="referencePicker"><label v-for="reference in pickableReferences" :key="reference.id"><input type="checkbox" :checked="referenceIds.includes(reference.id)" :disabled="sending" @change="toggleReference(reference,($event.target as HTMLInputElement).checked)" />{{ reference.name }}</label><small>{{ pickableReferences.length?'选择本轮重点资料，其他项目背景仍可用。':'可先添加图片或文本附件。' }}</small></div></el-popover>
+      <div class="toolbar"><button type="button" title="添加文件或文件夹" aria-label="添加创作附件" :disabled="sending" @click="files?.open($event)"><IconPaperclip :size="18" /></button><el-popover trigger="click" placement="top" :width="260"><template #reference><button type="button" title="引用项目资料" aria-label="引用项目资料"><IconAt :size="18" /></button></template><div class="referencePicker"><label v-for="reference in pickableReferences" :key="reference.id"><input type="checkbox" :checked="referenceIds.includes(reference.id)" :disabled="sending" @change="toggleReference(reference,($event.target as HTMLInputElement).checked)" />{{ reference.name }}</label><small>{{ pickableReferences.length?'选择本轮重点资料，其他项目背景仍可用。':'可先添加图片或文本附件。' }}</small></div></el-popover>
         <agentSettings v-model="settings" :disabled="sending||busy" hide-mode :resolved-name="state?.resolvedTextModel?.name" @manage="openModelSetup('text')" />
       </div>
     </form>
@@ -119,6 +119,11 @@ const ctx=inject(agentContextKey)!,{state,busy}=ctx;
 const draft=ref(''),attachments=ref<CreationAttachment[]>([]),referenceIds=ref<string[]>([]),referenceVersions=ref<Record<string,string>>({}),settings=ref(defaultAgentSettings()),scopeShotId=ref(''),draftCanvasId=ref(props.canvasId);
 const tab=ref('对话'),error=ref(''),sending=ref(false),uploading=ref(false),ready=ref(false),elapsed=ref(0);
 const files=ref<InstanceType<typeof creationAttachments>>(),messagesEl=ref<HTMLElement>(),inputEl=ref<HTMLTextAreaElement>(),panel=ref<HTMLElement>();
+function dragAttachments(event: DragEvent) { if (event.dataTransfer?.types.includes('Files')) event.preventDefault(); }
+function dropAttachments(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault(); event.stopPropagation(); files.value?.drop(event.dataTransfer);
+}
 const messagesContentEl=ref<HTMLElement>(),hasNewContent=ref(false);
 const {panelStyle,resizing,startResize,moveResize,finishResize,resetSize,resizeWithKeys}=useAgentPanelResize(panel,props.projectId);
 const resizeHandles=[{axis:'width',className:'resizeLeft',label:'调整助手宽度'},{axis:'height',className:'resizeTop',label:'调整助手高度'},{axis:'both',className:'resizeCorner',label:'调整助手大小'}] as const;

@@ -111,3 +111,13 @@ test('runtime enforces reads and schema before any write or arbitrary media argu
   f.controller.abort();await expect(runtime.execute('media.generate',{operationId:'cancelled',revision:1,kind:'image',targetIds:['shot']})).rejects.toThrow();
   expect(f.read().run?.operations).toHaveLength(1);
 });
+
+test('invalid project operation format is diagnosed without changing the project or saving raw arguments',async()=>{
+  const f=setup(),events:any[]=[],runtime=createProjectAgentRuntime({...f.context,actions:f.actions,readProject:f.read,record:event=>events.push(event)});
+  const failure=await runtime.execute('project.update',{operationId:'invalid operation private-marker',revision:0,goal:'film',artifacts:f.read().artifacts}).catch(error=>error);
+  expect(failure.errorCode).toBe('AGENT_TOOL_INPUT_INVALID');
+  expect(failure.message).toContain('operationId');expect(failure.message).toContain('1–128');
+  expect(f.read().revision).toBe(0);expect(f.read().run?.operations).toBeUndefined();
+  expect(events.at(-1).validationIssues).toEqual([expect.objectContaining({path:'operationId',code:'invalid_format'})]);
+  expect(JSON.stringify(events)).not.toContain('private-marker');expect(JSON.stringify(events)).not.toContain('原工程');
+});

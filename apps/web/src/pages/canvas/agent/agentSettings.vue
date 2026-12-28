@@ -17,7 +17,8 @@
       <small>总时长为 0 时按需求规划。范围均为 0 时自动取目标前后约 10%，至少 2 秒、最多 5 秒；手填范围须包含建议时长。规划偏差仅提示，导出时校验。</small>
       <details><summary>更多设置</summary>
         <label>图片理解<select v-model="settings.imageUnderstanding" :disabled="disabled"><option value="auto">自动：优先识图</option><option value="required">必须识图</option><option value="off">仅用文字</option></select></label>
-        <label>文本等待<input v-model.number="settings.textTimeoutSeconds" type="number" min="1" max="1200" :disabled="disabled" />秒</label>
+        <label>文本累计等待<input v-model.number="settings.textTimeoutSeconds" type="number" min="1" max="1200" :disabled="disabled" />秒</label>
+        <small>本次任务所有模型回复合计的等待上限；不包含工具执行和图片、视频生成时间。</small>
         <label>生成任务上限<input v-model.number="settings.maxTasks" type="number" min="1" max="120" :disabled="disabled" />个</label>
         <small>域名解析失败会短暂重试一次；已提交的请求不会因网络失败重复发送。费用以供应商记录为准。</small>
       </details>

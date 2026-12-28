@@ -90,7 +90,7 @@
             </div>
             <div class="promptFooter">
               <div class="promptTools">
-                <button class="attachmentButton" type="button" aria-label="添加附件" title="添加附件" :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @click="attachmentsRef?.open()"><IconPaperclip :size="17" /></button>
+                <button class="attachmentButton" type="button" aria-label="添加附件" title="添加文件或文件夹" :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @click="attachmentsRef?.open($event)"><IconPaperclip :size="17" /></button>
                 <div class="workspaceControl" :class="{ selected: !!saveDirectory }">
                   <button class="workspaceChip" type="button" :title="saveDirectory || '选择工作目录'" aria-label="选择工作目录" :disabled="creating || workspaceUpdating || pickerRef?.busy" @click="openPicker('workspace')">
                     <IconFolder :size="15" aria-hidden="true" />
@@ -376,7 +376,7 @@ function dropAttachments(event: DragEvent) {
   draggingAttachments.value = false;
   if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
-  attachmentsRef.value?.add(Array.from(event.dataTransfer?.files || []));
+  if (event.dataTransfer) attachmentsRef.value?.drop(event.dataTransfer);
 }
 function resetAttachmentDrag() { draggingAttachments.value = false; }
 onMounted(() => {
