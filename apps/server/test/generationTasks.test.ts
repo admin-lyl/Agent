@@ -121,6 +121,21 @@ describe("global generation task API", () => {
     expect(failed.tasks[0]!.error).toContain("模型执行失败");
     expect(f.controls.submissions).toBe(0);
   }, 20000);
+  test('an old local H3 status check stops automatic polling and keeps its remote ID for manual review', async () => {
+    const f=await setup();
+    f.store.updateJob(f.job.id,'checking',{createdAt:Date.now()-3*60*60*1000});
+    const response=await fetch(f.runtime.url+'/api/model/jobs/'+f.job.id);
+    const job=(await response.json()).data;
+    expect(job).toMatchObject({status:'submission_unknown',errorCode:'LOCAL_STATUS_TIMEOUT',remoteJobId:'fixture-video'});
+    const priorQueries=f.controls.statusQueries;
+    const second=await fetch(f.runtime.url+'/api/model/jobs/'+f.job.id);
+    expect((await second.json()).data.status).toBe('submission_unknown');
+    expect(f.controls.statusQueries).toBe(priorQueries);
+    expect(f.controls.submissions).toBe(0);
+    const task=(await read()).tasks[0]!;
+    expect(task.canRetry).toBe(false);
+    expect(task.stageLabel).toContain('人工核对');
+  });
   test("groups production shots under their project and never exposes connection secrets", async () => {
     const f = await setup();
     writeFileSync(join(f.project.directory, "production.json"), JSON.stringify({ projectId: f.project.id, canvasId: "fixture-canvas", title: "咖啡广告", status: "generating", stage: "生成镜头 1", createdAt: 12345, updatedAt: 12346, progress: 0,

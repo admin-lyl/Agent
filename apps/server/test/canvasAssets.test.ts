@@ -122,7 +122,7 @@ test('video only accepts its adopted storyboard; changed uniform only invalidate
   expect(production.status).toBe(409);expect(production.message).toContain('分镜图');expect(fixture.videoRequests).toHaveLength(1);
 });
 test('task continuation retains the frozen storyboard after a look changes',async()=>{
-  const f=await setup();await f.bind('script-b','uniform');await f.addImages();await f.generateImage('image-b');
+  const f=await setup();await f.bind('script-b','uniform');await f.addImages();await f.generateImage('image-a');await f.generateImage('image-b');
   const request=f.input('video-b','video'),preview=await api('/api/model/jobs/preview',request);
   expect(preview.status).toBe(200);
   const original=await api('/api/model/jobs',{...request,previewSignature:preview.data.signature});expect(original.status).toBe(202);
@@ -145,4 +145,44 @@ test('task continuation retains the frozen storyboard after a look changes',asyn
   for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(20);
   expect(fixture.videoRequests).toHaveLength(2);
   await api('/api/model/jobs/'+nextId+'/cancel',{});
+});
+
+test('a bound video rejects a tail frame made for a different look before submitting',async()=>{
+  const f=await setup();await f.bind('script-a','casual');await f.bind('script-b','uniform');await f.addImages();
+  const a=await f.generateImage('image-a');await f.generateImage('image-b');
+  const graph=(await api('/api/canvases/'+f.canvasId)).data;
+  graph.edges.push({id:'wrong-tail',source:'image-a',target:'video-b',sourceHandle:'image',targetHandle:'image'});
+  expect((await api('/api/canvases/'+f.canvasId,graph,'PUT')).status).toBe(200);
+  const preview=await api('/api/model/jobs/preview',f.input('video-b','video'));
+  expect(preview.status).toBe(409);
+  expect(preview.message).toContain('尾帧');
+  expect(fixture.videoRequests).toHaveLength(0);
+  expect(a.job.assets[0].url).toBeTruthy();
+});
+
+test('a bound video cannot reuse an outdated completed take in a new film',async()=>{
+  const f=await setup();await f.bind('script-b','uniform');await f.addImages();await f.generateImage('image-a');await f.generateImage('image-b');
+  const graph=(await api('/api/canvases/'+f.canvasId)).data;
+  const video=graph.nodes.find((node:any)=>node.id==='video-b');
+  video.data.status='done';video.data.url='/api/model/output?filename=old-b.mp4&subfolder=H3-Video&type=output';
+  video.data.videoVersions=[{id:'old-b',url:video.data.url,createdAt:Date.now(),params:{ratio:'16:9',duration:5}}];
+  expect((await api('/api/canvases/'+f.canvasId,graph,'PUT')).status).toBe(200);
+  const current=(await api(f.endpoint)).data;
+  expect((await api(f.endpoint,{revision:current.revision,canvasId:f.canvasId,artifacts:{...current.artifacts,assets:current.artifacts.assets.map((asset:any)=>asset.id==='uniform'?{...asset,clothing:'白色制服'}:asset)}},'PUT')).status).toBe(200);
+  const updated=(await api('/api/canvases/'+f.canvasId)).data;
+  expect(updated.nodes.find((node:any)=>node.id==='video-b').data.assetNeedsUpdate).toBe(true);
+  const result=await api('/api/projects/'+f.project.id+'/production',{canvasId:f.canvasId,action:'remix'});
+  expect(result).toMatchObject({status:409});
+  expect(result.message).toContain('待更新');
+});
+
+test('the image model prompt identifies each asset reference by role and order',async()=>{
+  const f=await setup();await f.bind('script-b','uniform',['uniform-side']);await f.addImages();
+  const preview=await api('/api/model/jobs/preview',f.input('image-b'));
+  expect(preview.status).toBe(200);
+  expect(preview.data.prompt).toContain('第1张参考图');
+  expect(preview.data.prompt).toContain('第2张参考图');
+  expect(preview.data.prompt).toContain('服装造型');
+  expect(preview.data.prompt).toContain('视角与细节');
+  expect(preview.data.references.map((ref:any)=>ref.role).join('、')).toContain('视角与细节');
 });

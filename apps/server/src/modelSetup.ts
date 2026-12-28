@@ -87,6 +87,10 @@ export function installModelSetup(app: Express, store: ModelStore, tracked: <P e
         timeoutMs: preset.id === "custom-image-json" ? 3600000 : 120000, enabled: true };
       const requestData = JSON.stringify({ presetId: preset.id, taskType: input.taskType, baseUrl, authType,
         modelKey: input.modelKey, displayName: input.displayName || "", setDefault: input.setDefault });
+      const sameConnection = (provider: ProviderRecord) => provider.baseUrl === baseUrl && provider.location === location
+        && compatibleProvider(provider, preset, capability.adapterType)
+        // Additional headers can select another account or project.
+        && !Object.keys(provider.headers).length && sameAuthentication(store, provider, authType, credential);
       const conflict = () => modelError("IDEMPOTENCY_CONFLICT", "此配置已保存或已被修改，请重新打开快速接入后再保存", 409);
       const compatibleRoute = (model: ModelRecord | undefined) => {
         const route = model?.routes.find(item => item.taskType === input.taskType);
@@ -97,9 +101,8 @@ export function installModelSetup(app: Express, store: ModelStore, tracked: <P e
         if (!previous) return;
         const provider = store.providers().find(item => item.id === previous.providerId);
         const model = provider?.models.find(item => item.id === previous.modelId);
-        if (previous.input !== requestData || !provider || !model || provider.baseUrl !== baseUrl
-          || model.modelKey !== input.modelKey || !model.routes.some(route => route.taskType === input.taskType) || !compatibleRoute(model)
-          || !sameAuthentication(store, provider, authType, credential)) throw conflict();
+        if (previous.input !== requestData || !provider || !model || !sameConnection(provider)
+          || model.modelKey !== input.modelKey || !model.routes.some(route => route.taskType === input.taskType) || !compatibleRoute(model)) throw conflict();
         return { provider, model, defaults: store.defaults(), reusedProvider: true, reusedModel: true };
       };
       const previous = replay();
@@ -115,12 +118,8 @@ export function installModelSetup(app: Express, store: ModelStore, tracked: <P e
         if (repeated) return repeated;
         const providers = store.providers();
         const requested = providers.find(provider => provider.id === `setup-${input.requestId}`);
-        if (requested && (requested.baseUrl !== baseUrl || requested.providerType !== preset.providerType
-          || !sameAuthentication(store, requested, authType, credential) || !compatibleRoute(requested.models.find(model => model.modelKey === input.modelKey)))) throw conflict();
-        const candidates = providers.filter(provider => provider.baseUrl === baseUrl && compatibleProvider(provider, preset, capability.adapterType)
-          // Extra headers can select a different account/project. Quick setup cannot
-          // describe them, so never silently merge those connections by URL alone.
-          && !Object.keys(provider.headers).length && sameAuthentication(store, provider, authType, credential)
+        if (requested && (!sameConnection(requested) || !compatibleRoute(requested.models.find(model => model.modelKey === input.modelKey)))) throw conflict();
+        const candidates = providers.filter(provider => sameConnection(provider)
           && compatibleRoute(provider.models.find(model => model.modelKey === input.modelKey)));
         const defaultId = store.defaults()[input.taskType];
         const priority = (provider: ProviderRecord) => {

@@ -261,7 +261,7 @@ async function generate() {
       const error = imageParamsError(imageCapability(imageModels.value.find(m => m.id === model.value)), params.value);
       if (error) throw new Error(error);
       input = { clientRequestId: resumable.value ? props.data.clientRequestId : crypto.randomUUID(), taskType: 'image', modelId: model.value, projectId: props.data.projectId, canvasId: props.data.canvasId, nodeId: props.id, prompt: prompt.value.trim() || ' ', useCanvasInputs: true, params: { ...props.data.params, ...params.value } };
-      if(props.data.assetIds?.length||props.data.characterLooks?.length){
+      if(props.data.assetIds?.length||props.data.characterLooks?.length||!props.data.productionManaged){
         if(!actions||!await actions.flushSave())throw new Error('画布尚未保存，无法核对实际输入');
         const signature=await generationPreview.value?.confirm(input);
         if(!signature)return;

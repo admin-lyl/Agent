@@ -22,10 +22,10 @@ import { assistantHash, readAssistantCanvas, assistantCanvasRevision, previewCan
 import { projectFileTarget, projectFileBytes } from './projectFileStorage';
 import { projectFileKind, isProjectSystemPath } from '../../../shared/projectFiles';
 import { writeProjectAsset } from './projectAssets';
-import { canvasInputs, referenceError } from '../../../shared/canvasInputs';
+import { canvasInputs, referenceError, videoInputCapability, type VideoInputCapability } from '../../../shared/canvasInputs';
 import { generatedDurationCanCover } from '../../../shared/durationPlanning';
 import { targetDimensions } from '../../../shared/resolutionProfiles';
-import { assetBelongsTo, assetProductionPrompt, assetWorkflowIssues, reviewNeedsChanges, shotAssetIssues } from '../../../shared/assetWorkflow';
+import { assetBelongsTo, assetProductionPrompt, assetWorkflowIssues, reviewNeedsChanges, shotAssetIssues, shotContinuityIssues } from '../../../shared/assetWorkflow';
 import { assetRole, bindingPrompt, nodeAssetBinding, type CanvasAssetSnapshot } from '../../../shared/canvasAssets';
 
 type Project = { id: string; name: string; directory: string };
@@ -310,7 +310,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if (!input.prompt.trim() && !input.attachmentIds.length) throw modelError('INPUT_REQUIRED','请描述需求或添加附件');
     const fingerprint=hash(input), existing=d.db.query('SELECT * FROM agent_creations WHERE requestId=?').get(input.requestId) as {fingerprint:string;projectId:string}|null;
     if(existing) { if(existing.fingerprint!==fingerprint)throw modelError('IDEMPOTENCY_CONFLICT','此请求已用于其他创作',409); return creationResult(read(existing.projectId)); }
-    d.attachments.prepare(input.attachmentIds,input.prompt,90000,input.settings.useImages);
+    d.attachments.prepare(input.attachmentIds,input.prompt,undefined,input.settings.useImages);
     selectAgentModel(d.store,'text',{override:input.settings.text});
     const {project:p,canvas}=d.create(input.name,input.directory);
     const state:AgentState={version:1,projectId:p.id,canvasId:canvas.id,revision:0,settings:input.settings,
@@ -435,7 +435,7 @@ export function createAgentProjectManager(d: Dependencies) {
         if(contentHash(await projectFileBytes(source.absolute))!==ref.sourceRevision)throw modelError('REFERENCE_CHANGED',`「${ref.name}」源文件已修改，请刷新引用版本后发送`,409);
       }
     }
-    d.attachments.prepare(input.attachmentIds,input.message,90000,state.settings.useImages);
+    d.attachments.prepare(input.attachmentIds,input.message,undefined,state.settings.useImages);
     const message=input.message||(input.attachmentIds.length?'请结合本次附件和已有工程，整理附件中的需求与素材。制作目标不明确时先询问，再继续制作。':'请重点查看本次选中的项目资料，结合已有工程说明可如何使用；制作目标不明确时先询问。');
     attachments(state,input.attachmentIds);
     const snapshots=selectedReferences.map(ref=>({id:ref.id,name:ref.name,kind:ref.kind,url:ref.url,text:ref.text,mimeType:ref.mimeType,sourcePath:ref.sourcePath,sourceRevision:ref.sourceRevision,sourceCanvasId:ref.sourceCanvasId,sourceNodeId:ref.sourceNodeId}));
@@ -446,6 +446,10 @@ export function createAgentProjectManager(d: Dependencies) {
   function preserveReviews(proposed:AgentArtifacts,before:AgentArtifacts){
     for(const asset of proposed.assets){const old=before.assets.find(item=>item.id===asset.id);asset.review=old?.review;asset.reviewHistory=old?.reviewHistory;}
     for(const shot of proposed.shots){const old=before.shots.find(item=>item.id===shot.id);shot.review=old?.review;shot.imageReview=old?.imageReview;shot.reviewHistory=old?.reviewHistory;}
+  }
+  function artifactContentHash(artifacts:AgentArtifacts){
+    return assistantHash({...artifacts,assets:artifacts.assets.map(({review:_,reviewHistory:__,...asset})=>asset),
+      shots:artifacts.shots.map(({review:_,imageReview:__,reviewHistory:___,...shot})=>shot)});
   }
   function applyArtifacts(state:AgentState, proposed:AgentArtifacts) {
     const before=state.artifacts;
@@ -486,7 +490,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if(run.canvasRevision&&run.canvasRevision!==assistantCanvasRevision(document))throw modelError('AGENT_PROPOSAL_STALE','规划期间画布内容已变化，请重新发送需求',409);
     if((state.proposals?.length||0)>=128)throw modelError('AGENT_PROPOSAL_LIMIT','此项目的提案记录已达到上限');
     const proposal:AgentProposal={id:randomUUID(),runId:run.id,conversationId:run.conversationId||'default',canvasId:state.canvasId,scopeShotId:run.scopeShotId,
-      status:'pending',createdAt:Date.now(),baseArtifacts:assistantHash(state.artifacts),canvasRevision:assistantCanvasRevision(document),settings:structuredClone(run.settings||state.settings),...details};
+      status:'pending',createdAt:Date.now(),baseArtifacts:artifactContentHash(state.artifacts),canvasRevision:assistantCanvasRevision(document),settings:structuredClone(run.settings||state.settings),...details};
     (state.proposals||=[]).push(proposal);
     run.status='done';run.finishedAt=Date.now();run.planned=false;run.goal=details.goal;
     state.messages.push({id:randomUUID(),role:'assistant',text:summary,proposalId:proposal.id,canvasId:state.canvasId,conversationId:proposal.conversationId,createdAt:Date.now()});
@@ -516,7 +520,7 @@ export function createAgentProjectManager(d: Dependencies) {
     activate(state,input.canvasId);
     if(input.action==='discard'){proposal.status='discarded';proposal.requestId=input.requestId;persist(state);return get(projectId,input.canvasId);}
     const document=documentFor(projectId,input.canvasId);
-    if(proposal.canvasRevision!==assistantCanvasRevision(document)||proposal.baseArtifacts!==assistantHash(state.artifacts))throw modelError('AGENT_PROPOSAL_STALE','工程内容已变化，此提案不能直接应用，请重新生成',409);
+    if(proposal.canvasRevision!==assistantCanvasRevision(document)||![artifactContentHash(state.artifacts),assistantHash(state.artifacts)].includes(proposal.baseArtifacts))throw modelError('AGENT_PROPOSAL_STALE','工程内容已变化，此提案不能直接应用，请重新生成',409);
     if(proposal.kind==='canvas'&&input.action!=='apply')throw modelError('AGENT_SCOPE_VIOLATION','节点修改只应用内容，生成请使用对应节点或发送新的制作需求');
     const backupDirectory=join(project(projectId).directory,'.agent','proposal-backups');mkdirSync(backupDirectory,{recursive:true});
     if(!existsSync(join(backupDirectory,proposal.id+'.json')))writeFileSync(join(backupDirectory,proposal.id+'.json'),JSON.stringify(document),{flag:'wx'});
@@ -541,6 +545,8 @@ export function createAgentProjectManager(d: Dependencies) {
     const references=agentReferenceContext(state),{sources,images}=references;
     const selected=selectAgentChatModel(d.store,{projectId,override:state.settings.text,imageCount:images.length,mode:state.settings.imageUnderstanding});
     const inputNote=[selected.inputNote,references.omittedImages.length?`本次优先使用新增与选中的图片，另有 ${references.omittedImages.length} 张项目图片未传入本轮视觉输入；可选中它们后继续。`:undefined].filter(Boolean).join('\n')||undefined;
+    const requestMessage=state.messages.find(message=>message.id===run.id);
+    if(requestMessage&&inputNote){requestMessage.inputNote=inputNote;persist(state);}
     const payload:TextImage[]=[];
      if(selected.useVision)for(const ref of images){signal.throwIfAborted();const file=await d.readReference(projectId,ref);const mimeType=file.content[0]===0xff&&file.content[1]===0xd8?'image/jpeg':file.content.subarray(8,12).toString()==='WEBP'?'image/webp':ref.mimeType||'image/png';payload.push({mimeType,data:file.content.toString('base64')});}
     const actions=createAgentActions({projectId,runId:run.id,read:()=>read(projectId),persist,save,
@@ -564,7 +570,7 @@ export function createAgentProjectManager(d: Dependencies) {
       message:run.message,scopeShotId:run.scopeShotId,previousGoal:run.goal,referenceText,
       run:{id:run.id,goal:run.goal,planned:run.planned,checkpoints:run.checkpoints||[],operations:run.operations||[]},
       imageInput:{observedIds:selected.useVision?images.map(r=>r.id):[],referenceOnlyIds:references.allImages.filter(r=>!selected.useVision||!images.some(image=>image.id===r.id)).map(r=>r.id),omittedIds:references.omittedImages.map(r=>r.id),disabled:!state.settings.useImages},
-       history:state.messages.filter(m=>m.id!==run.id&&!m.errorCode&&(m.conversationId||'default')===(run.conversationId||'default')).slice(-12).map(({role,text})=>({role,text}))};
+       history:(()=>{const previous=state.messages.filter(m=>m.id!==run.id&&!m.errorCode&&(m.conversationId||'default')===(run.conversationId||'default'));return [...(previous.length>12?[{role:'system',text:`此对话较早的 ${previous.length-12} 条消息未包含在本轮上下文中；若需要依赖早期约束，请向用户核实。`}]:[]),...previous.slice(-12).map(({role,text})=>({role,text}))];})()};
     if(JSON.stringify(context).length>180000)throw modelError('CONTEXT_TOO_LONG','项目文字超过本次模型上下文限制，请精简资料后重试；原文仍保留在画布中');
     const resultSchema=z.object({reply:z.string().trim().min(1).max(12000),goal:goalSchema.default('plan'),artifacts:agentArtifactsSchema.nullish()});
     const release=d.store.lockText(selected.model.provider.id);let result:z.infer<typeof resultSchema>;
@@ -633,13 +639,23 @@ export function createAgentProjectManager(d: Dependencies) {
   }
   function currentStoryboard(projectId:string,canvasId:string,document:AgentCanvas,nodeId:string,snapshot:CanvasAssetSnapshot,firstFrameUrl?:string){
     const node=document.nodes.find(item=>item.id===nodeId)!;
-    const first=canvasInputs(document.nodes,document.edges,nodeId).find(ref=>ref.kind==='image');
+    const images=canvasInputs(document.nodes,document.edges,nodeId).filter(ref=>ref.kind==='image');
+    const first=images[0];
     const source=document.nodes.find(item=>item.id===first?.sourceId);
     const adopted=source&&ordinaryOutputSnapshot(projectId,canvasId,source);
     if(!first?.url||first.url!==firstFrameUrl||!source||!adopted||adopted.signature!==snapshot.signature)
       throw modelError('STORYBOARD_REQUIRED','请先生成并采用本镜当前资产的分镜图，再连接为视频首帧；人物和视图先参与分镜图合成',409);
     if(first.fixed&&node.data.referenceImageSourceUrl!==source.data.url)throw modelError('STORYBOARD_CHANGED','固定首帧对应的分镜图已变化，请重新固定或使用当前分镜图',409);
     snapshot.storyboard={nodeId:source.id,url:first.url,versionId:String(source.data.selectedImageAssetId||source.data.sourceImageAssetId||source.data.url)};
+    const tail=images[1];
+    if(tail){
+      const tailSource=document.nodes.find(item=>item.id===tail.sourceId);
+      const tailAdopted=tailSource&&ordinaryOutputSnapshot(projectId,canvasId,tailSource);
+      if(!tail.url||!tailSource||!tailAdopted||tailAdopted.signature!==snapshot.signature)
+        throw modelError('TAIL_FRAME_CHANGED','视频尾帧不是本镜当前资产生成并采用的分镜图，请更新尾帧后再制作',409);
+      snapshot.tailFrame={nodeId:tailSource.id,url:tail.url,versionId:String(tailSource.data.selectedImageAssetId||tailSource.data.sourceImageAssetId||tailSource.data.url)};
+      snapshot.signature=assistantHash({assets:snapshot.signature,tailFrame:snapshot.tailFrame});
+    }
     return snapshot.signature;
   }
   function resolveCanvasMedia(input:MediaJobInput,document:AgentCanvas):MediaJobInput {
@@ -652,7 +668,10 @@ export function createAgentProjectManager(d: Dependencies) {
     const prepared=canvasAssetSnapshot(state,document,node.id);
     if(prepared.issues.length)throw modelError('REFERENCE_NOT_READY',prepared.issues.join('；'),409);
     const snapshot=prepared.snapshot;
-    const prompt=[input.prompt,...prepared.prompt].filter(Boolean).join('\n');
+    const referenceRoles=input.taskType==='image'?[...(input.images||[]),...snapshot.references.map(ref=>({url:ref.url,name:ref.name}))]
+      .filter((ref,index,all)=>all.findIndex(item=>item.url===ref.url)===index)
+      .map((ref,index)=>`第${index+1}张参考图「${ref.name||'画布图片'}」：${snapshot.references.find(item=>item.url===ref.url)?.role||'画布构图参考'}。`):[];
+    const prompt=[input.prompt,...prepared.prompt,...(referenceRoles.length?['参考图按以下顺序输入；请按各自用途保持人物身份、服装与视角一致，避免照搬设定图版式：',...referenceRoles]:[])].filter(Boolean).join('\n');
     if(prompt.length>12000)throw modelError('PROMPT_REQUIRED','组合资产设定后的提示词超过 12000 字符');
     if(input.taskType==='image'){
       const images=[...new Map([...(input.images||[]),...snapshot.references.map(ref=>({url:ref.url,name:ref.name}))].map(ref=>[ref.url,ref])).values()];
@@ -720,7 +739,12 @@ export function createAgentProjectManager(d: Dependencies) {
       }
       const prepared=canvasAssetSnapshot(state,document,node.id),adopted=ordinaryOutputSnapshot(state.projectId,state.canvasId,node);
       const issues=[...prepared.issues];
-      if(!adopted||adopted.signature!==prepared.snapshot.signature)issues.push(node.type==='imageGeneration'?'本镜资产已变化或尚未生成当前分镜图':'本镜资产已变化或尚未生成当前视频');
+      let currentSignature=prepared.snapshot.signature;
+      if(node.type==='videoGeneration'&&adopted){
+        try{currentSignature=currentStoryboard(state.projectId,state.canvasId,document,node.id,prepared.snapshot,canvasInputs(document.nodes,document.edges,node.id).find(ref=>ref.kind==='image')?.url);}
+        catch(error){issues.push((error as Error).message);}
+      }
+      if(!adopted||adopted.signature!==currentSignature)issues.push(node.type==='imageGeneration'?'本镜资产已变化或尚未生成当前分镜图':'本镜资产已变化或尚未生成当前视频');
       if(node.type==='videoGeneration'&&adopted){
         const first=canvasInputs(document.nodes,document.edges,node.id).find(ref=>ref.kind==='image');
         if(!first||adopted.storyboard?.url!==first.url)issues.push('已采用分镜图或视频首帧已变化');
@@ -979,7 +1003,7 @@ export function createAgentProjectManager(d: Dependencies) {
         ...(input.kind==='image'?{images:Array.from({length:target.count},(_,index)=>({url:'preflight-reference-'+index}))}:target.count?{firstFrame:{url:'preflight-first-frame'}}:{})};
       try{
         const selected=selectAgentModel(d.store,input.kind,{projectId,override:input.modelId||state.settings[input.kind],input:sample});
-        const error=referenceError(selected.model.route.adapterType,selected.model.model.modelKey,input.kind,target.count);
+        const error=referenceError(selected.model.route.adapterType,selected.model.model.modelKey,input.kind,target.count,selected.model.route.params);
         if(error)warnings.push({targetId:target.id,title:target.title,count:target.count,modelName:selected.model.model.displayName,error});
       }catch(error){warnings.push({targetId:target.id,title:target.title,count:target.count,error:(error as Error).message});}
     }
@@ -993,7 +1017,7 @@ export function createAgentProjectManager(d: Dependencies) {
     const shot=input.kind==='asset'?undefined:state.artifacts.shots.find(item=>item.id===input.targetId);
     if(!asset&&!shot)throw modelError('TARGET_NOT_FOUND','制作目标不存在',404);
     const chosen=selectedTask(state,input.kind,input.targetId);
-    const graphIssues=assetWorkflowIssues(state.artifacts).filter(issue=>issue.targetId===input.targetId).map(issue=>issue.message);
+    const graphIssues=[...assetWorkflowIssues(state.artifacts),...shotContinuityIssues(state.artifacts)].filter(issue=>issue.targetId===input.targetId).map(issue=>issue.message);
     if(state.settings.useImages&&asset?.parentId&&!taskCurrent(state,'asset',asset.parentId))graphIssues.push('上游资产未完成或已过期');
     if(state.settings.useImages&&input.kind==='image')for(const id of shot!.assetIds)if(!taskCurrent(state,'asset',id))graphIssues.push(`上游资产「${state.artifacts.assets.find(item=>item.id===id)?.title||id}」未完成或已过期`);
     if(state.settings.useImages&&input.kind==='video'&&!taskCurrent(state,'image',input.targetId))graphIssues.push('本镜分镜图未完成或已过期');
@@ -1011,13 +1035,14 @@ export function createAgentProjectManager(d: Dependencies) {
     const inputs=(prepared?.references||references).map(ref=>({id:ref.id,name:ref.name,url:ref.url,assetId:ref.assetId,
       role:[...(rolesByUrl.get(ref.url)||new Set([roleFor(ref)]))].join('、')}));
     const modelId=state.settings[input.kind==='video'?'video':'image'];
-    let modelName:string|undefined,modelErrorText:string|undefined,resolvedModelId=modelId,resolvedParams=prepared?.input.params;
-    if(prepared)try{const selected=selectAgentModel(d.store,prepared.input.taskType,{projectId,override:modelId,input:prepared.input});modelName=selected.model.model.displayName;resolvedModelId=selected.model.model.id;resolvedParams=selected.input!.params;}
+    let modelName:string|undefined,modelErrorText:string|undefined,resolvedModelId=modelId,resolvedParams=prepared?.input.params,videoInputs:VideoInputCapability|undefined;
+    if(prepared)try{const selected=selectAgentModel(d.store,prepared.input.taskType,{projectId,override:modelId,input:prepared.input});modelName=selected.model.model.displayName;resolvedModelId=selected.model.model.id;resolvedParams=selected.input!.params;if(input.kind==='video')videoInputs=videoInputCapability(selected.model.route.adapterType,selected.model.route.params);}
     catch(error){modelErrorText=(error as Error).message;}
     return {revision:root.revision,kind:input.kind,targetId:input.targetId,title:(asset||shot)!.title,modelId:resolvedModelId,modelName,params:resolvedParams,
       prompt:prepared?.input.prompt,references:inputs,selectedTaskId:chosen?.id,adoptedReferenceId:asset?.adoptedReferenceId,
       review:asset?.review||(input.kind==='image'?shot?.imageReview:shot?.review),issues:[...graphIssues,...(preparationError?[preparationError]:[]),...(modelErrorText?[modelErrorText]:[])],
-      videoReferenceNote:input.kind==='video'?(state.settings.useImages?'视频只提交已采用的本镜分镜图作为首帧；人物、造型、商品和场景参考先参与分镜图生成。':'图片参考已关闭；本次为文字生成视频，不提交分镜图或资产图片。'):undefined};
+      videoInputCapability:videoInputs,
+      videoReferenceNote:input.kind==='video'?[videoInputs?.description,state.settings.useImages?'本次只提交已采用的本镜分镜图作为首帧；人物、造型、商品和场景参考先参与分镜图生成。':'图片参考已关闭；本次为文字生成视频，不提交分镜图或资产图片。'].filter(Boolean).join(' '):undefined};
   }
   function reviewTarget(projectId:string,raw:unknown){
     const input=z.object({revision:z.number().int(),canvasId:id,kind:z.enum(['asset','image','video']),targetId:id,
@@ -1035,7 +1060,7 @@ export function createAgentProjectManager(d: Dependencies) {
     const result={status:input.status,notes:input.notes?.trim()||undefined,taskId:input.status==='pending'?undefined:version};
     if(input.kind==='image')(target as AgentShot).imageReview=result;else target.review=result;
     target.reviewHistory=[...(target.reviewHistory||[]),{kind:input.kind,...result,createdAt:Date.now()}].slice(-256);
-    if(input.status==='changes_requested'&&state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.batch=undefined;state.run.error='审查已记录，继续制作时只补做受影响的任务';}
+    if(input.status==='changes_requested'&&state.run?.planned){if(state.run.checkpoints?.some(item=>item.status==='awaiting_confirmation')){state.run.checkpoints=[];state.run.confirmationInvalidated=true;}state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.batch=undefined;state.run.error=state.run.confirmationInvalidated?'阶段确认已失效，请重新发送需求并提交当前阶段':'审查已记录，继续制作时只补做受影响的任务';}
     if(input.kind==='video')state.filmNeedsUpdate=input.status==='changes_requested'||state.filmNeedsUpdate;
     state.revision++;return save(state,true);
   }
@@ -1097,11 +1122,19 @@ export function createAgentProjectManager(d: Dependencies) {
     if(state.run?.phase==='planning')await worker?.promise;return read(projectId);
   }
   function resume(projectId:string,raw:unknown){
-    const input=z.object({revision:z.number().int(),canvasId:id.optional()}).parse(raw),state=read(projectId);assertRevision(state,input.revision);
-    if(input.canvasId&&input.canvasId!==state.canvasId)activate(state,input.canvasId);
+    const input=z.object({revision:z.number().int(),canvasId:id.optional(),conversationId:conversationIdSchema.optional()}).parse(raw),state=read(projectId);assertRevision(state,input.revision);
     if(workers.has(projectId)||agentRunning(state))return state;
+    if(input.conversationId){
+      if(!state.conversations?.some(item=>item.id===input.conversationId))throw modelError('CONVERSATION_NOT_FOUND','对话已不存在',404);
+      const target=[...(state.runs||[])].reverse().find(run=>(run.conversationId||'default')===input.conversationId&&(!input.canvasId||run.canvasId===input.canvasId));
+      if(!target)throw modelError('RUN_NOT_FOUND','此对话没有可恢复的任务',404);
+      if(target.status==='done')return state;
+      if(target.canvasId&&target.canvasId!==state.canvasId)activate(state,target.canvasId);
+      state.run=structuredClone(target);
+    }else if(input.canvasId&&input.canvasId!==state.canvasId)activate(state,input.canvasId);
     if(!state.run)throw modelError('RUN_NOT_FOUND','请先发送制作需求');
     if(state.run.status==='done')return state;
+    if(state.run.confirmationInvalidated)throw modelError('AGENT_STAGE_STALE','阶段确认已因工程修改失效，请重新发送需求并提交当前阶段',409);
     if(state.run.toolDriven)confirmAgentStage(state);
     for(const operation of state.run.operations||[])if(operation.status==='failed')operation.status='interrupted';
     state.run.status=state.run.planned?'running':'queued';state.run.attemptStartedAt=Date.now();state.run.finishedAt=undefined;state.run.error=undefined;state.run.errorCode=undefined;
@@ -1115,7 +1148,12 @@ export function createAgentProjectManager(d: Dependencies) {
     if(input.canvasId)activate(state,input.canvasId);
     if(input.settings){state.settings=input.settings;if(state.run&&!agentRunning(state))state.run.settings=structuredClone(input.settings);}
     if(!input.artifacts&&!input.selection){persist(state);return get(projectId,state.canvasId);}
-    if(input.artifacts){preserveReviews(input.artifacts,state.artifacts);state.artifacts=input.artifacts;}
+    if(input.artifacts){
+      for(const shot of state.artifacts.shots.filter(item=>item.locked)){
+        if(input.artifacts.shots.findIndex(item=>item.id===shot.id)!==state.artifacts.shots.findIndex(item=>item.id===shot.id))throw modelError('TARGET_LOCKED',`镜头「${shot.title}」已锁定，请先解锁再调整顺序`,409);
+      }
+      preserveReviews(input.artifacts,state.artifacts);state.artifacts=input.artifacts;
+    }
     if(input.selection){const {kind,targetId,taskId}=input.selection;const task=state.tasks.find(t=>t.id===taskId&&t.kind===kind&&t.targetId===targetId&&t.status==='succeeded'&&t.url);if(!task)throw modelError('VERSION_NOT_FOUND','此版本不可用');
       const target=kind==='asset'?state.artifacts.assets.find(a=>a.id===targetId):state.artifacts.shots.find(s=>s.id===targetId);if(target?.locked)throw modelError('TARGET_LOCKED','请先解锁再切换采用版本');
       if(!target)throw modelError('TARGET_NOT_FOUND','版本目标已不存在',404);
@@ -1128,7 +1166,7 @@ export function createAgentProjectManager(d: Dependencies) {
       if(kind==='video'&&changed)state.artifacts.shots.find(s=>s.id===targetId)!.review=review;
       state.selections[kind+':'+targetId]=taskId;}
     validate(state);validateOrdinaryAssets(state);state.revision++;
-    if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='工程已更新，继续制作时只补做受影响的任务';}
+    if(state.run?.planned){if(state.run.checkpoints?.some(item=>item.status==='awaiting_confirmation')){state.run.checkpoints=[];state.run.confirmationInvalidated=true;}state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error=state.run.confirmationInvalidated?'阶段确认已失效，请重新发送需求并提交当前阶段':'工程已更新，继续制作时只补做受影响的任务';}
     return save(state,true);
   }
   function remove(projectId:string,raw:unknown){
@@ -1143,7 +1181,7 @@ export function createAgentProjectManager(d: Dependencies) {
     if((state.removals?.length||0)>=128)throw modelError('AGENT_REMOVAL_LIMIT','此工程的移除记录已达上限');
     removeAgentItems(state,targets);validate(state);validateOrdinaryAssets(state);state.revision++;state.filmNeedsUpdate=true;
     state.removals=[...(state.removals||[]),{requestId:input.requestId,signature,targets,revision:state.revision,createdAt:Date.now()}];
-    if(state.run){state.run.toolDriven=false;state.run.status='paused';state.run.finishedAt=Date.now();state.run.phase='assets';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.checkpoints=[];state.run.filmSignature=undefined;state.run.filmCreatedAt=undefined;state.run.error='工程内容已移除，媒体文件与任务历史保留；可调整方案后继续';state.run.errorCode=undefined;}
+    if(state.run){if(state.run.checkpoints?.some(item=>item.status==='awaiting_confirmation'))state.run.confirmationInvalidated=true;state.run.toolDriven=false;state.run.status='paused';state.run.finishedAt=Date.now();state.run.phase='assets';state.run.only=undefined;state.run.scopeShotId=undefined;state.run.checkpoints=[];state.run.filmSignature=undefined;state.run.filmCreatedAt=undefined;state.run.error=state.run.confirmationInvalidated?'阶段确认已失效，请重新发送需求并提交当前阶段':'工程内容已移除，媒体文件与任务历史保留；可调整方案后继续';state.run.errorCode=undefined;}
     return save(state,true);
   }
   function regenerate(projectId:string,raw:unknown){
@@ -1266,7 +1304,7 @@ export function createAgentProjectManager(d: Dependencies) {
       validate(state);
       if(before!==JSON.stringify(state.artifacts)){
         state.revision++;
-        if(state.run?.planned){state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error='引用已更新，继续制作时只补做受影响的任务';}
+        if(state.run?.planned){if(state.run.checkpoints?.some(item=>item.status==='awaiting_confirmation')){state.run.checkpoints=[];state.run.confirmationInvalidated=true;}state.run.toolDriven=false;state.run.phase='assets';state.run.status='paused';state.run.finishedAt=Date.now();state.run.only=undefined;state.run.scopeShotId=undefined;state.run.error=state.run.confirmationInvalidated?'阶段确认已失效，请重新发送需求并提交当前阶段':'引用已更新，继续制作时只补做受影响的任务';}
         if(root.canvasId===canvasId)persist(state);else{root.workspaces![canvasId]=workspace(state);root.revision=state.revision;persist(root);}
       }
     }

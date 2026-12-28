@@ -84,6 +84,28 @@ afterEach(() => {
   remote.stop(true); db.close(); rmSync(directory, { recursive: true, force: true });
 });
 
+test('video previews disclose frame-only capability even without asset bindings', () => {
+  const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }),
+    readReference: async () => { throw Error('preview must not read files'); }, writeAsset: async () => 'unused' });
+  const plan = media.preview({ clientRequestId: crypto.randomUUID(), taskType: 'video', modelId: 'test-video-model',
+    projectId: 'project', canvasId: 'canvas', nodeId: 'video', prompt: '转身', params: {}, firstFrame: { url: '/first.png' } });
+  expect(plan.videoInputCapability).toMatchObject({ firstFrame: true, lastFrame: true, referenceImages: false });
+  expect(plan.videoReferenceNote).toContain('间接');
+  expect(plan.references.map(ref => ref.role)).toEqual(['视频首帧']);
+});
+
+test('route frame restrictions reject preview and submit before reading images or creating jobs', async () => {
+  const model = store.models().find(model => model.id === 'test-video-model')!;
+  store.addModel(model.providerId, { ...model, routes: model.routes.map(route => ({ ...route, params: { ...route.params, lastFrame: false } })) }, model.id);
+  const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }),
+    readReference: async () => { throw Error('must reject before reading'); }, writeAsset: async () => 'unused' });
+  const input = { clientRequestId: crypto.randomUUID(), taskType: 'video', modelId: model.id, projectId: 'project', canvasId: 'canvas',
+    nodeId: 'video', prompt: '转身', params: {}, firstFrame: { url: '/first.png' }, lastFrame: { url: '/last.png' } };
+  expect(() => media.preview(input)).toThrow('最多支持 1');
+  await expect(media.submit(input)).rejects.toThrow('最多支持 1');
+  expect(db.query('SELECT count(*) AS count FROM model_jobs').get()).toEqual({ count: 0 });
+});
+
 describe("unified media jobs", () => {
   test('local H3 uploads two ordered input files and connects both to its video workflow', async () => {
     store.addModel('test-image-provider', { displayName: 'H3', modelKey: 'minimax-h3-local', enabled: true, routes: [{ taskType: 'video', adapterType: 'comfyui-h3-video', params: {}, enabled: true }] }, 'local-frames');

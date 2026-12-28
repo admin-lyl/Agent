@@ -7,7 +7,7 @@ import { h3PublicMessage, h3PublicParams, h3PublicPayload, h3PublicVideoUrl, h3P
 import type { GenerationFailureDetails } from "../../../shared/generationTasks";
 import { imageCapability, defaultImageParams, imageParamsError, imageSize } from "../../../shared/imageGeneration";
 import { imageResultInfo, type ImageRequestInfo } from "../../../shared/imageResults";
-import { generationInputs, referenceError, type InputNode, type InputEdge } from '../../../shared/canvasInputs';
+import { generationInputs, referenceError, videoInputCapability, type InputNode, type InputEdge } from '../../../shared/canvasInputs';
 import { videoResolutionChoices, videoResolutionError, defaultVideoResolution } from '../../../shared/resolutionProfiles';
 import { inspectFrame, probeMedia } from './mediaMetadata';
 import { readProjectAsset } from './projectAssets';
@@ -72,7 +72,7 @@ export function prepareMediaInput(input: MediaJobInput, model: ResolvedModel): M
   const references = input.taskType === 'image' ? input.images || [] : [input.firstFrame, input.lastFrame].filter(Boolean);
   if (input.taskType === 'image' && (input.firstFrame || input.lastFrame) || input.taskType === 'video' && input.images?.length) throw modelError('REFERENCE_INVALID', '图片引用类型与生成模式不匹配');
   if (input.lastFrame && !input.firstFrame) throw modelError('REFERENCE_INVALID', '请先指定首帧，再添加尾帧');
-  const invalid = referenceError(model.route.adapterType, model.model.modelKey, input.taskType, references.length);
+  const invalid = referenceError(model.route.adapterType, model.model.modelKey, input.taskType, references.length, model.route.params);
   if (invalid) throw modelError('REFERENCE_UNSUPPORTED', invalid);
   if (input.mask && (input.taskType !== 'image' || input.images?.length !== 1 || model.route.adapterType !== 'openai-images' || !/^gpt-image/i.test(model.model.modelKey))) throw modelError('MASK_UNSUPPORTED', '局部重绘与扩图需要一张原图和支持蒙版编辑的 GPT 图片模型');
   const params = { ...input.params };
@@ -502,8 +502,12 @@ export function createModelMedia(options: MediaOptions) {
     const references=(input.taskType==='image'?input.images||[]:[input.firstFrame,input.lastFrame].filter((ref):ref is NonNullable<typeof ref>=>!!ref)).map((ref,index)=>({
       ...ref,role:input.taskType==='video'?(index===0?'视频首帧':'视频尾帧'):input.assetBindingSnapshot?.references.find(item=>item.url===ref.url)?.role||'画布图片参考'
     }));
+    const hasCharacter=input.assetBindingSnapshot?.references.some(reference=>reference.role.includes('人物身份'))||false;
     return {signature:previewSignature(input,model),taskType:input.taskType,modelId:model.model.id,modelName:model.model.displayName,prompt:input.prompt,params:effective.params,references,
-      assetBindingSnapshot:input.assetBindingSnapshot,videoReferenceNote:input.taskType==='video'&&input.assetBindingSnapshot?'视频仅提交本镜采用的分镜图首帧和可选尾帧；人物、造型与视图通过分镜图间接参与。':undefined};
+      assetBindingSnapshot:input.assetBindingSnapshot,
+      videoInputCapability:input.taskType==='video'?videoInputCapability(model.route.adapterType,model.route.params):undefined,
+      videoReferenceNote:input.taskType==='video'?videoInputCapability(model.route.adapterType,model.route.params).description:undefined,
+      characterReferenceNote:hasCharacter?undefined:'当前生成没有绑定人物身份资产。若镜头需要固定人物形象，请先绑定人物与造型，再确认生成。'};
   }
   async function submit(inputValue: unknown, origin?: { sourceJobId?: string }) {
     const requestInput = mediaJobInputSchema.parse(inputValue);
@@ -700,6 +704,11 @@ export function createModelMedia(options: MediaOptions) {
     // Preserve the last provider status and cached output for project recovery.
     // A removed project cannot receive assets; repeated downloads cannot fix it.
     if (!options.findProject(job.projectId)) return publicJob(job);
+    if(job.taskType==='video'&&job.routeSnapshot?.adapterType==='comfyui-h3-video'&&job.remoteJobId
+      &&job.status==='checking'&&Date.now()-Number(job.createdAt)>2*60*60*1000){
+      return publicJob(update(id,'submission_unknown',{errorCode:'LOCAL_STATUS_TIMEOUT',
+        error:'本地 H3 任务超过两小时仍无法确认状态，已停止自动查询；请凭远端任务编号人工核对，避免重复提交'}));
+    }
     if (job.sequentialImages) {
       launchImageBatch(job, resolveForJob(job));
       return publicJob(readJob(id));
@@ -746,6 +755,10 @@ export function createModelMedia(options: MediaOptions) {
           return;
         }
         if (model.route.adapterType === "comfyui-h3-video") {
+          if(job.status==='checking'&&Date.now()-Number(job.createdAt)>2*60*60*1000){
+            job=update(id,'submission_unknown',{errorCode:'LOCAL_STATUS_TIMEOUT',error:'本地 H3 任务超过两小时仍无法确认状态，已停止自动查询；请凭远端任务编号人工核对，避免重复提交'});
+            return;
+          }
           const state = await createH3Client({ baseUrl: model.baseUrl }).videoStatus(job.remoteJobId);
           if (state.status === "failed") job = update(id, "failed", { errorCode: "PROVIDER_FAILED", error: state.error || "视频生成失败" });
           else if (state.status === "done" && state.file) {

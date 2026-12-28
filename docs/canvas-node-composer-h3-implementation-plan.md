@@ -1,6 +1,6 @@
 # H3-Video 画布轻节点与锚定合成器实施方案
 
-状态：设计与实施方案，尚未改动业务代码
+状态：方案已部分实施并完成当前回归验收；独立详情抽屉和旧图片创建 smoke 的迁移仍未完成
 基线：当前工作区源码，包含正在进行的普通画布素材绑定和创作助手改动
 目标参考：[节点锚定合成器 Demo](canvas-node-composer-demo.html)、[V2 视觉方案](canvas-node-composer-redesign-plan.md)
 
@@ -120,7 +120,7 @@ agentKind 是 nodeTypes.ts 的实际分派条件；agentManaged、productionMana
 | 4 工程适配 | agentCard 按 agentKind 做轻卡与合成器分区；沿用 AgentState/ctx.command；处理自动布局和助手侧栏 | agent 镜头、分镜图、资产、视频、成片操作不回退；助手仍能更新和定位节点 |
 | 5 兼容与整理 | 旧画布紧凑化、低缩放、窄屏、未知节点、视觉与性能收尾 | 旧文件无损打开/保存；可撤销整理；端到端回归通过 |
 
-每阶段提供前后画面、改动文件、通过/未通过的验收项。阶段 1 可先用受控开关只作用于试点节点；未迁移节点继续用原 UI。第 2 阶段稳定后再推广，不需一次性同时替换全部节点。无需强制先提交或移动用户当前在途工作；实际开发可在隔离 worktree 中基于明确基线实施并回放现有修改。
+实现现状（2026-12-28）：阶段 1 的单选浮层、拖动/缩放定位、多选互斥与普通素材节点已落地；阶段 2-3 的普通图片/视频/文本/分镜/成片节点已有合成器适配与更多操作区；阶段 4 的 Agent 节点通过专用 agentCard 与 AgentState/ctx.command 保持原业务编辑面；阶段 5 的常见视口、紧凑化、撤销和保存有回归覆盖。下面的验收结果按已观测行为划分，不将此阶段映射误作目标方案全部完成。
 
 ## 8. 必测场景
 
@@ -132,8 +132,16 @@ agentKind 是 nodeTypes.ts 的实际分派条件；agentManaged、productionMana
 6. 工程：agentKind 资产、镜头、分镜图、视频和成片卡的编辑均经 ctx.command；锁定资产/镜头不可误改；助手自动排版与选中浮层互不抢位置。
 7. 兼容：旧画布 style.width / data.width 保留，未知节点可见；紧凑化可撤销；保存后重开，边、版本、候选、任务、素材及分镜关系不丢。
 
-先运行相关单测与构建，再用现有浏览器 smoke 基础设施扩展真实交互断言。相关现成用例包括 apps/web/test/canvasConnectedInputs.test.ts、generationTimingSync.test.ts、canvas-input-smoke.ts、image-creation-smoke.ts、ordinary-canvas-assets-smoke.ts；服务端计时见 apps/server/test/generationTiming.test.ts。新增测试应验证选中/定位/生成恢复等可观察行为，避免仅断言 CSS 类名。真实模型、FFmpeg 和浏览器视频解码仍需在目标运行环境验收。
+### 当前测试验收记录（2026-12-28）
+
+通过：`bun run typecheck`、`bun run build`（存在既有的大 chunk 提示）、`bun test`（497 项）；浏览器 smoke：`canvas-entry-smoke.ts`、`canvas-input-smoke.ts`（11 项）、`image-batch-gallery-smoke.ts`、`ordinary-canvas-assets-smoke.ts`、`agent-asset-grid-smoke.ts`、`generation-tasks-smoke.ts`、`generation-task-controls-smoke.ts`、`video-reworks-smoke.ts`、`project-files-smoke.ts`、`agent-project-smoke.ts`。`image-creation-smoke.ts` 仍包含旧 `.promptSummary`、`.nodeBottomPanel`、卡内底栏等假设，当前不能作为轻节点验收结果；其图片批次、采用、转视频、输入引用与模型失败恢复场景由其它测试部分覆盖，尚未迁移的场景仍应另开后续工作。
+
+`agent-project-smoke.ts` 使用桌面工作区前缀 `?desktop=1`，验证真实浏览器中的工程创建、7 份实际附件保留、12 镜头与单一画布、镜头选中后的合成器、分阶段确认、续聊草稿恢复和移除后的重载持久化；隔离模型夹具触发 17 项图片任务、12 项视频任务，实际 FFmpeg 输出约 60 秒、768×1366、24fps 的 MP4。此前 UI 状态 schema 拒绝 `videoResolution` 的问题已修复，截图超时与资料节点未选中造成的 smoke 假失败也已修正；本轮工程浏览器 E2E 通过。视频画面来自合成测试素材，不代表真实模型生成质量。
+
+已验证交互包括：素材 image/video 单选打开锚定合成器，素材不再重复显示单选工具条，添加到素材库入口保留；空白画布创建后可编辑并保存；窄视口画布入口；合成器在 45% 缩放及拖动中跟随节点，距节点 12px 且端口存在；多选保留选择工具；图片批次候选与历史；视频继续任务、审片重做及旧选片保留；合成器位于桌面助手边界内并适配 390px；旧画布紧凑化可撤销/重做和保存重载。
+
+剩余差距：当前节点编辑浮层是锚定合成器；“详情”位于合成器“更多操作”折叠区，视频结果审片、完整提示词、版本选择与时间线等仍通过该区和现有弹窗提供，**没有目标规格中的独立右侧 `nodeDetailDrawer.vue`**。Agent 节点仍由其专用编辑内容适配到共享浮层，不应描述为普通节点表单已统一。真实模型输出质量、真实浏览器解码兼容仍需目标环境验收；本次隔离 fixtures 不代表供应商真实调用。
 
 ## 9. 本轮边界
 
-本文件是依照当前项目重写的实施方案，保留原 V2 文档与 Demo 作为目标参考。本轮没有修改画布业务代码，也没有把 Demo 的模拟任务或示例数据接入产品。
+本文件记录目标方案与当前实现的边界。验收测试使用隔离项目及合成模型响应，没有把 Demo 模拟任务或示例数据接入产品。

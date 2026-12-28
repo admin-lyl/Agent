@@ -33,7 +33,7 @@
       </div>
     </div>
     <div class="cardContainer">
-      <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never" :body-style="{ padding: '8px' }">
+      <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never" :body-style="{ padding: '8px', ...(size.height ? { minHeight: `${Math.max(0, size.height - 28)}px` } : {}) }">
         <slot />
       </el-card>
       <Handle
@@ -159,7 +159,7 @@ const hasUserSizedWidth = computed(() => {
 const autoMediaSize = computed(() => !!props.mediaAdaptive && !hasUserSizedWidth.value);
 const nodeStyle = computed(() => autoMediaSize.value
   ? { width: 'fit-content', maxWidth: 'min(72vw, 180px)' }
-  : { width: `${size.value.width}px` });
+  : { width: `${size.value.width}px`, ...(size.value.height?{height:`${size.value.height}px`}:{}) });
 const bottomPanelOpen = defineModel<boolean>('panelOpen', { default: false });
 watch(nodeSelected, selected => { if (!selected) bottomPanelOpen.value = false; });
 watch(bottomPanelOpen, open => {
@@ -255,8 +255,6 @@ function moveResize(event: PointerEvent) {
   const width = Math.max(spec.value.width, Math.round(state.width + (event.clientX - state.startX) / zoom));
   const height = Math.max(80, Math.round(state.height + (event.clientY - state.startY) / zoom));
   size.value = { width, height };
-  const element = state.node.querySelector(".contentCard") as HTMLElement | null;
-  if (element) element.style.minHeight = `${Math.max(0, height - 28)}px`;
   flow.updateNode(props.id, { style: { width: `${width}px` } });
 }
 

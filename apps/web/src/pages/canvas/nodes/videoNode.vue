@@ -22,6 +22,7 @@
     <div class="nodeFooter">
       <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
       <div class="footerActions">
+        <el-button v-if="data.url" text size="small" @click.stop="actions?.saveNodeToAssets(id)">添加到素材库</el-button>
         <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">素材库</el-button>
         <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
       </div>

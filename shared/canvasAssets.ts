@@ -5,6 +5,7 @@ export type CanvasAssetBinding = { assetIds: string[]; characterLooks?: AgentCha
 export type CanvasAssetSnapshot = CanvasAssetBinding & {
   signature: string;
   storyboard?: { nodeId: string; url: string; versionId: string };
+  tailFrame?: { nodeId: string; url: string; versionId: string };
   assets: Array<{ id: string; title: string; kind: AgentAsset['kind']; versionId: string; url: string }>;
   references: Array<{ url: string; name: string; role: string; assetIds: string[] }>;
 };

@@ -79,7 +79,9 @@ try {
   assert.equal((await projects()).length, 1);
   assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node').length"), 0);
   assert(await evaluate("new URLSearchParams(location.search).has('project')&&new URLSearchParams(location.search).has('canvas')"));
-  await click('.emptyActions .emptyAction'); await fill('.nodeTextArea', '空白画布的第一段内容');
+  await click('.emptyActions .emptyAction');
+  await until(`!!(${visible('.nodeComposer .nodeTextArea')})`, 'new text composer');
+  await fill('.nodeComposer .nodeTextArea', '空白画布的第一段内容');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'node saved');
   await reload(); await click('.vue-flow__node-text');
   await until("document.querySelector('.nodeComposer:not([style*=\"display: none\"]) .nodeTextArea')?.value==='空白画布的第一段内容'", 'saved node reload');

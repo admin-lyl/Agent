@@ -54,8 +54,8 @@ fixture.controls.agentPlan=input=>{
 const browser=spawn(process.env.EDGE_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-extensions','--remote-debugging-port=0',`--user-data-dir=${join(directory,'browser')}`,'about:blank'],{windowsHide:true,stdio:'ignore'});
 let socket:WebSocket|undefined,sequence=0;
 const pending=new Map<number,{resolve:(value:any)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
-const errors:string[]=[],passed:string[]=[];
-function send(method:string,params:any={}):Promise<any>{return new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method));},20000);pending.set(id,{resolve,reject,timer});socket!.send(JSON.stringify({id,method,params}));});}
+const errors:string[]=[],passed:string[]=[],screenshotWarnings:string[]=[];
+function send(method:string,params:any={},timeoutMs=20000):Promise<any>{return new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method));},timeoutMs);pending.set(id,{resolve,reject,timer});socket!.send(JSON.stringify({id,method,params}));});}
 async function evaluate(expression:string){const result=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);return result.result?.value;}
 const visible=(selector:string)=>`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length)`;
 async function until(expression:string,label:string,seconds=30){for(let i=0;i<seconds*10;i++){if(await evaluate(expression))return;await Bun.sleep(100);}throw Error(label+' / '+await evaluate('document.body.innerText.slice(-4000)'));}
@@ -63,7 +63,7 @@ async function reload(){await evaluate('window.__assistantSmokeReload=true');awa
 async function click(selector:string){await until(`${visible(selector)}&&!${visible(selector)}.matches(':disabled')`,'enabled '+selector);await evaluate(`${visible(selector)}.click()`);}
 async function clickText(selector:string,value:string){const target=`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&e.textContent.trim()===${JSON.stringify(value)})`;await until(`${target}&&!${target}.matches(':disabled')`,'enabled '+value);await evaluate(`${target}.click()`);}
 async function fill(selector:string,value:string){await evaluate(`(()=>{const e=${visible(selector)};e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));})()`);}
-async function screenshot(name:string){const result=await send('Page.captureScreenshot',{format:'png'});writeFileSync(join(artifacts,name+'.png'),Buffer.from(result.data,'base64'));}
+async function screenshot(name:string){try{const result=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},8000);writeFileSync(join(artifacts,name+'.png'),Buffer.from(result.data,'base64'));}catch(error){const warning=`${name}: ${String(error)}`;screenshotWarnings.push(warning);console.warn('Optional screenshot skipped: '+warning);}}
 async function api(path:string){const response=await fetch(fixture.runtime.url+path);const result=await response.json() as any;assert.equal(response.status,200,result.message);return result.data;}
 async function waitForRun(id:string,status:string,seconds=30){for(let i=0;i<seconds*10;i++){const current=await api(`/api/projects/${id}/agent`);if(current.run?.status===status)return current;if(current.run?.status==='failed')throw Error(current.run.error);await Bun.sleep(100);}throw Error('Run did not reach '+status);}
 const files=(dir:string):string[]=>readdirSync(dir,{withFileTypes:true}).flatMap(entry=>entry.isDirectory()?files(join(dir,entry.name)):[join(dir,entry.name)]);
@@ -87,7 +87,7 @@ try{
  const doc=await send('DOM.getDocument');const input=await send('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'.promptComposer input[type=file]'});
  assert(input.nodeId);await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:files(example)});
  await until("document.querySelectorAll('.promptComposer .attachmentItem').length===7&&!document.querySelector('.promptComposer .attachmentState,.promptComposer .attachmentRetry')",'all actual example attachments ready');
- await click('.creationModeButton');await clickText('.creationModeOption','图片生成');assert.equal(await evaluate("document.querySelector('.promptComposer textarea').value"),prompt);
+ await click('.creationModeButton');await clickText('.creationModeOption','图片生成');assert.equal((await evaluate("document.querySelector('.promptComposer textarea').value")).replace(/\r\n/g,'\n'),prompt.replace(/\r\n/g,'\n'));
  assert.equal(await evaluate("document.querySelectorAll('.promptComposer .attachmentItem').length"),7);
  await click('.creationModeButton');await clickText('.creationModeOption','Agent 模式');
  await screenshot('01-studio-agent');const started=Date.now();await click('.promptSubmit');
@@ -189,7 +189,10 @@ try{
  await reload();await until("!!document.querySelector('.creationAssistant')&&!document.querySelector('.appShell').inert",'removed shot reload');
  assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node-storyboardShot').length"),0);
  await clickText('.creationAssistant .views button','资产');
- await clickText(`[data-id="${agentNodeId('ref',followupId)}"] .agentCard button`,'移除资料');
+ await until(`!!document.querySelector('[data-id="${agentNodeId('ref',followupId)}"] .nodeSkeleton')`,'reference node after reload');
+ await evaluate(`document.querySelector('[data-id="${agentNodeId('ref',followupId)}"] .nodeSkeleton').click()`);
+ await until("!!document.querySelector('.nodeComposer .agentCard')",'reference composer after selection');
+ await clickText('.nodeComposer .agentCard button','移除资料');
  await until(`!document.querySelector('[data-id="${agentNodeId('ref',followupId)}"]')`,'reference removed');
  removed=await api(`/api/projects/${staged.id}/agent`);assert(removed.references.find((ref:any)=>ref.id===followupId).removedAt);
  assert.equal((await fetch(fixture.runtime.url+removed.references.find((ref:any)=>ref.id===followupId).url)).status,200);
@@ -197,9 +200,9 @@ try{
  assert.equal(await evaluate(`!!document.querySelector('[data-id="${agentNodeId('ref',followupId)}"]')`),false);
  await screenshot('08-persistent-removal');passed.push('Removing a shot and reference persists across reload while media files and history remain readable');
  assert.deepEqual(errors,[]);
- writeFileSync(join(artifacts,'report.json'),JSON.stringify({testMode:'isolated model fixtures + actual browser, source attachments, persistence and FFmpeg',case:task.task_id,elapsedSeconds:elapsed,passed,errors,metadata,limitations:['Synthetic motion test footage, not AI-generated backpack advertising','Visual identity, actual packing actions and voiceover quality require live model acceptance']},null,2));
+ writeFileSync(join(artifacts,'report.json'),JSON.stringify({testMode:'isolated model fixtures + actual browser, source attachments, persistence and FFmpeg',case:task.task_id,elapsedSeconds:elapsed,passed,errors,screenshotWarnings,metadata,limitations:['Synthetic motion test footage, not AI-generated backpack advertising','Visual identity, actual packing actions and voiceover quality require live model acceptance']},null,2));
  console.log(JSON.stringify({passed,elapsedSeconds:elapsed,artifacts},null,2));
-}catch(error){await screenshot('failure').catch(()=>undefined);writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:String(error),errors},null,2));throw error;}
+}catch(error){const uiErrors=await evaluate("[...document.querySelectorAll('.errorMessage,.el-message')].map(e=>e.textContent)").catch(()=>[]);await screenshot('failure').catch(()=>undefined);writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:String(error),errors,uiErrors,passed},null,2));throw error;}
 finally{
  if(projectId)await fetch(fixture.runtime.url+`/api/projects/${projectId}/agent/stop`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>undefined);
  if(socket?.readyState===WebSocket.OPEN)await Promise.race([send('Browser.close'),new Promise(resolve=>browser.once('exit',resolve))]).catch(()=>undefined);

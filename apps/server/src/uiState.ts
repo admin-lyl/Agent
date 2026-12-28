@@ -25,6 +25,7 @@ const draftSchema = z.object({
   textMode: z.enum(["model", "rules"]).default("rules"),
   textModelId: z.string().max(200).default(""),
   saveDirectory: z.string().max(4096).default(""),
+  videoResolution: z.string().max(30).optional(),
 }).strict();
 const directoriesSchema = z.array(z.string().min(1).max(4096)).max(5);
 const homeLayoutSchema = z.object({ version: z.literal(1), sidebarCollapsed: z.boolean() }).strict();
@@ -32,7 +33,7 @@ const imageParamsSchema = z.object({ ratio: z.string().max(20), resolution: z.st
 const studioSchema = z.object({
   attachments: attachmentsSchema.optional(), useAttachmentImages: z.boolean().optional(),
   version: z.literal(1), draftId: z.string().max(128), prompt: z.string().max(100_000), generationType: z.enum(['video','image','agent']),
-  textChoice: z.string().max(200), imageModelId: z.string().max(200), params: imageParamsSchema, originalPrompt: z.string().max(100_000),
+  textChoice: z.string().max(200), imageModelId: z.string().max(200), videoResolution: z.string().max(30).optional(), params: imageParamsSchema, originalPrompt: z.string().max(100_000),
   paramsByModel: z.record(z.string().max(200), imageParamsSchema).optional(),
   optimizationOptions: optimizationOptionsSchema.optional(),
   agentSettings: agentSettingsSchema.optional(), agentCreation: agentCreationSchema.nullable().optional(),

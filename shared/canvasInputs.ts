@@ -52,14 +52,30 @@ export function generationInputs(nodes: InputNode[], edges: InputEdge[], targetI
   };
 }
 
-export function referenceLimit(adapter: string, modelKey: string, task: 'image' | 'video') {
-  if (task === 'video') return ['siliconflow-video', 'comfyui-h3-video'].includes(adapter) ? 2 : 0;
+export type VideoInputCapability = { firstFrame: boolean; lastFrame: boolean; referenceImages: false; description: string };
+
+/** Route settings may restrict an implemented contract, never add a new input protocol. */
+export function videoInputCapability(adapter: string, params: Record<string, unknown> = {}): VideoInputCapability {
+  const firstFrame = ['siliconflow-video', 'comfyui-h3-video'].includes(adapter) && params.firstFrame !== false;
+  const lastFrame = firstFrame && params.lastFrame !== false;
+  const summary = firstFrame
+    ? `支持文字、首帧${lastFrame ? '和尾帧' : '，不支持尾帧'}；不支持直接传入角色多视图。人物、造型与视图需先参与分镜图生成，再通过分镜图间接参与视频。`
+    : '当前接入仅支持文字生成视频，不接收首帧、尾帧或角色多视图。';
+  const description = summary + (adapter === 'comfyui-h3-video' && lastFrame ? ' 本地尾帧还需当前 H3 节点支持；旧节点会在提交前拒绝。' : '');
+  return { firstFrame, lastFrame, referenceImages: false, description };
+}
+
+export function referenceLimit(adapter: string, modelKey: string, task: 'image' | 'video', params: Record<string, unknown> = {}) {
+  if (task === 'video') {
+    const capability = videoInputCapability(adapter, params);
+    return Number(capability.firstFrame) + Number(capability.lastFrame);
+  }
   if (adapter === 'siliconflow-image') return siliconFlowImageProfile(modelKey).referenceLimit;
   return adapter === 'openai-images' && /^gpt-image/i.test(modelKey) ? 16 : adapter === 'comfyui-checkpoint-image' ? 1 : 0;
 }
 
-export function referenceError(adapter: string, modelKey: string, task: 'image' | 'video', count: number) {
-  const limit = referenceLimit(adapter, modelKey, task);
+export function referenceError(adapter: string, modelKey: string, task: 'image' | 'video', count: number, params: Record<string, unknown> = {}) {
+  const limit = referenceLimit(adapter, modelKey, task, params);
   if (task === 'image' && adapter === 'siliconflow-image' && siliconFlowImageProfile(modelKey).requiresReference && !count) return '当前图片编辑模型需要至少 1 张参考图；纯文字生成请选择 Qwen/Qwen-Image';
   if (count > limit) return limit ? `当前模型最多支持 ${limit} 张${task === 'video' ? '首尾帧' : '参考图'}，已连接 ${count} 张，请调整引用或更换模型` : '当前模型仅支持文字生成，无法使用参考图，请更换支持图片输入的模型';
   return '';

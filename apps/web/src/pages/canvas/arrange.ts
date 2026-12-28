@@ -5,6 +5,7 @@ export type FlowStore = ReturnType<typeof useVueFlow>;
 
 export type ArrangeNode = {
   id: string;
+  type?: string;
   parentNode?: string;
   position: { x: number; y: number };
   dimensions?: { width: number; height: number };
@@ -93,7 +94,7 @@ export function layoutCanvas(flow: FlowStore) {
   const videoNodes = nodes.filter((node) => node.type === "videoGeneration" && node.data?.shotId);
   const mergeNodes = nodes.filter((node) => node.type === "videoMerge");
   const videoByShot = new Map(videoNodes.map((node) => [String(node.data?.shotId), node]));
-  if (shotNodes.length && shotNodes.every((node) => videoByShot.has(String(node.data?.shotId)))) {
+  if (shotNodes.length) {
     const order = mergeNodes[0]?.data?.shotOrder as string[] | undefined;
     const orderByShot = new Map(order?.map((shotId, index) => [String(shotId), index]) ?? []);
     const originalIndex = new Map(shotNodes.map((node, index) => [node.id, index]));
@@ -109,9 +110,9 @@ export function layoutCanvas(flow: FlowStore) {
     const columns = ordered.length <= 2 || ordered.length > 8 ? 1 : 2;
     const rowsPerColumn = Math.ceil(ordered.length / columns);
     const groups = ordered.map((script, index) => {
-      const video = videoByShot.get(String(script.data?.shotId))!;
+      const video = videoByShot.get(String(script.data?.shotId));
       const scriptSize = sizeOf(script);
-      const videoSize = sizeOf(video);
+      const videoSize = video ? sizeOf(video) : { width: 0, height: 0 };
       return {
         script,
         video,
@@ -119,7 +120,7 @@ export function layoutCanvas(flow: FlowStore) {
         videoSize,
         column: Math.floor(index / rowsPerColumn),
         row: index % rowsPerColumn,
-        width: scriptSize.width + PAIR_GAP + videoSize.width,
+        width: scriptSize.width + (video ? PAIR_GAP + videoSize.width : 0),
         height: Math.max(scriptSize.height, videoSize.height),
       };
     });
@@ -142,7 +143,7 @@ export function layoutCanvas(flow: FlowStore) {
       const x = cellX + (columnWidths[group.column]! - group.width) / 2;
       const y = STORYBOARD_ORIGIN.y + rowOffsets[group.row]!;
       flow.updateNode(group.script.id, { position: { x: Math.round(x), y: Math.round(y) } });
-      flow.updateNode(group.video.id, {
+      if(group.video)flow.updateNode(group.video.id, {
         position: { x: Math.round(x + group.scriptSize.width + PAIR_GAP), y: Math.round(y) },
       });
     }
@@ -158,6 +159,14 @@ export function layoutCanvas(flow: FlowStore) {
       flow.updateNode(node.id, { position: { x: Math.round(mergeX), y: Math.round(mergeY) } });
       mergeY += mergeSizes[index]!.height + MERGE_STACK_GAP;
     });
+    const pairedVideoIds=new Set(shotNodes.map(node=>videoByShot.get(String(node.data?.shotId))?.id).filter((id):id is string=>!!id));
+    const placed=new Set([...shotNodes,...mergeNodes].map(node=>node.id).concat([...pairedVideoIds]));
+    const extras=nodes.filter(node=>!placed.has(node.id));
+    let extraY=STORYBOARD_ORIGIN.y+Math.max(gridHeight,mergeStackHeight)+GROUP_ROW_GAP;
+    for(const node of extras){
+      flow.updateNode(node.id,{position:{x:STORYBOARD_ORIGIN.x,y:Math.round(extraY)}});
+      extraY+=sizeOf(node).height+GROUP_ROW_GAP;
+    }
     return;
   }
   const ids = new Set(nodes.map((node) => node.id));
@@ -182,9 +191,30 @@ export function layoutCanvas(flow: FlowStore) {
 
 export type ArrangeMode = "horizontal" | "vertical" | "grid";
 
+export function planSelectionGroup(selected: ArrangeNode[], all: ArrangeNode[], padding=32, header=40) {
+  const byId=new Map(all.map(node=>[node.id,node]));
+  const selectedIds=new Set(selected.map(node=>node.id));
+  const roots=selected.filter(node=>{let parent=node.parentNode;const seen=new Set<string>();while(parent&&byId.has(parent)&&!seen.has(parent)){if(selectedIds.has(parent))return false;seen.add(parent);parent=byId.get(parent)?.parentNode;}return true;});
+  if(roots.length<2)return;
+  const absolute=(node:ArrangeNode)=>{let x=node.position.x,y=node.position.y,parent=node.parentNode;const seen=new Set<string>();while(parent&&byId.has(parent)&&!seen.has(parent)){const owner=byId.get(parent)!;x+=owner.position.x;y+=owner.position.y;seen.add(parent);parent=owner.parentNode;}return {x,y};};
+  const positions=new Map(roots.map(node=>[node.id,absolute(node)]));
+  const boxes=roots.map(node=>{const point=positions.get(node.id)!;return {...point,width:node.dimensions?.width||Number.parseFloat(String(node.style?.width||''))||node.data?.width||260,height:node.dimensions?.height||Number.parseFloat(String(node.style?.height||''))||node.data?.height||160};});
+  const left=Math.min(...boxes.map(box=>box.x)),top=Math.min(...boxes.map(box=>box.y));
+  const right=Math.max(...boxes.map(box=>box.x+box.width)),bottom=Math.max(...boxes.map(box=>box.y+box.height));
+  return {roots,positions,position:{x:left-padding,y:top-padding-header},width:right-left+padding*2,height:bottom-top+padding*2+header};
+}
+export function canGroupNodes(selected:ArrangeNode[],all:ArrangeNode[]){return !selected.some(node=>node.data?.agentManaged)&&!!planSelectionGroup(selected,all);}
+
+export function canArrangeNodes(selected: ArrangeNode[], all: ArrangeNode[]) {
+  if(selected.length<2)return false;
+  const byId=new Map(all.map(node=>[node.id,node]));
+  const root=(node:ArrangeNode)=>{let current=node;const seen=new Set<string>();while(current.parentNode&&byId.has(current.parentNode)&&!seen.has(current.parentNode)){seen.add(current.parentNode);current=byId.get(current.parentNode)!;}return current.id;};
+  return new Set(selected.map(root)).size===selected.length&&new Set(selected.map(node=>node.parentNode||'')).size===1;
+}
+
 export function arrangeSelection(flow: FlowStore, mode: ArrangeMode) {
-  const selected = flow.getSelectedNodes.value.filter((node) => node.type !== "canvasGroup");
-  if (selected.length < 2) return;
+  const selected = flow.getSelectedNodes.value;
+  if (!canArrangeNodes(selected as unknown as ArrangeNode[],flow.getNodes.value as unknown as ArrangeNode[])) return;
   const items = selected.map((node) => ({ node, size: sizeOf(node) }));
   const minX = Math.min(...items.map((item) => item.node.position.x));
   const minY = Math.min(...items.map((item) => item.node.position.y));

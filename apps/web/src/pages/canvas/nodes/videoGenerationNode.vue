@@ -21,7 +21,7 @@
         <div v-if="frameReferenceWarning" class="referenceWarning" role="status">{{ frameReferenceWarning }}</div>
         <div class="composerSources">
           <strong>输入来源</strong>
-          <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" video :disabled="running" />
+          <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" :route-params="selectedRoute?.params" video :disabled="running" />
           <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="本次生成首帧" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>{{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}</small></span></div>
           <small v-if="tailFrameCandidate">上一镜尾帧候选可在“引用与构图”中确认。</small>
         </div>
@@ -52,7 +52,8 @@
         </section>
         <details class="editSection referenceSection">
           <summary>引用与构图{{ firstFrame ? ` · ${firstFrame.name}` : '' }}</summary>
-          <small v-if="!references.length && !firstFrame" class="promptSourceHint">{{ isH3Public ? '当前模型仅支持文字生成视频。' : '从图片或文本节点连线以添加输入；两张图片依次用作首帧和尾帧。' }}</small>
+          <small v-if="adapter" class="promptSourceHint">{{ videoInputs.description }}</small>
+          <small v-else class="promptSourceHint">选择视频模型后查看支持的输入。</small>
           <div v-if="firstFrame" class="frameReference"><img :src="firstFrame.url" alt="视频首帧参考" @load="snapshotUnavailable = false" @error="snapshotUnavailable = true" /><span><strong>本次生成的首帧 · {{ firstFrameStatusText }}</strong><small>{{ firstFrame.name }}<template v-if="referenceSourceDescription"> · 来源：{{ referenceSourceDescription }}</template></small></span></div>
           <videoFraming v-model="framing" :ratio="ratio" :image-url="firstFrame?.url" :disabled="running || data.productionManaged" />
           <div v-if="followsFirstFrame" class="promptSourceHint cloudFrameHint">供应商按首帧确定比例，提交前将按上方目标处理首尾帧；返回视频仍以实测为准。</div>
@@ -132,7 +133,7 @@ import { productionContextKey } from "../productionContext";
 import { canvasNodeActionsKey } from "../canvasContext";
 import { invalidateShotTailFrame, selectShotVideoVersion } from "../shotEditing";
 import { resolveConnectedPrompt } from "../connectedInputs";
-import { canvasInputs, generationInputs, referenceError } from "../../../../../../shared/canvasInputs";
+import { canvasInputs, generationInputs, referenceError, videoInputCapability } from "../../../../../../shared/canvasInputs";
 import inputReferences from "../components/inputReferences.vue";
 import { getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord } from "../../workspace/workspaceApi";
 import { openModelSetup } from "../../../lib/modelSetup";
@@ -243,8 +244,10 @@ const prompt = computed({
   },
 });
 const connectedImageSource = computed<FrameReferenceSource | undefined>(() => {
-  const edge = flow.getEdges.value.find((item) => item.target === props.id && item.targetHandle === "image");
-  const source = edge ? flow.findNode(edge.source) : undefined;
+  // Read live edges in their saved order even while a fixed snapshot is active.
+  const liveNodes=flow.getNodes.value.map(node=>node.id===props.id?{...node,data:{...node.data,referenceMode:'live'}}:node);
+  const first = canvasInputs(liveNodes, flow.getEdges.value, props.id).find(item=>item.kind==='image'&&!item.fixed);
+  const source = first ? flow.findNode(first.sourceId) : undefined;
   if (!source || !["image", "imageGeneration"].includes(source.type || "") || typeof source.data?.url !== "string" || !source.data.url.trim()) return undefined;
   return { type: "imageNode", nodeId: source.id, url: source.data.url.trim(), name: String(source.data.mediaName || source.data.label || "参考图片") };
 });
@@ -260,7 +263,9 @@ const referenceHealth = computed(() => {
 const references = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id));
 const selectedModel = computed(() => videoModels.value.find(item => item.id === model.value));
 const modelLabel = computed(() => selectedModel.value?.displayName || '选择模型');
-const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'video' && route.enabled)?.adapterType || '');
+const selectedRoute = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'video' && route.enabled));
+const adapter = computed(() => selectedRoute.value?.adapterType || '');
+const videoInputs = computed(() => videoInputCapability(adapter.value, selectedRoute.value?.params));
 const liveReference = computed(() => props.data.referenceMode === 'live' || !props.data.referenceImageUrl);
 const firstFrame = computed(() => {
   const image = references.value.find(item => item.kind === 'image');
@@ -583,7 +588,7 @@ async function generate() {
   if (props.data.status === "running") return resume();
   let resolved;
   try { resolved = generationInputs(flow.getNodes.value, flow.getEdges.value, props.id, prompt.value);
-    const issue = referenceError(adapter.value, selectedModel.value?.modelKey || '', 'video', resolved.images.length); if (issue) throw new Error(issue);
+    const issue = referenceError(adapter.value, selectedModel.value?.modelKey || '', 'video', resolved.images.length, selectedRoute.value?.params); if (issue) throw new Error(issue);
   } catch (error) { ElMessage.warning((error as Error).message); return; }
   if (!resolved.prompt) {
     ElMessage.warning("请先填写视频提示词。");
@@ -594,7 +599,7 @@ async function generate() {
   const resolutionError = videoResolutionError(selectedModel.value, resolution.value, ratio.value);
   if (resolutionError) { ElMessage.warning(resolutionError); return; }
   let previewSignature:string|undefined;
-  if(props.data.assetIds?.length||props.data.characterLooks?.length){
+  if(props.data.assetIds?.length||props.data.characterLooks?.length||!props.data.productionManaged){
     running.value=true;
     try{
       if(!canvasActions||!await canvasActions.flushSave())throw new Error('画布尚未保存，无法核对实际输入');

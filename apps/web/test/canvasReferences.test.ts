@@ -22,6 +22,11 @@ describe('Toonflow canvas references', () => {
     expect(generationInputs(document, edges, 'video', '移动').images[1]!.url).toBe('/uploaded.png');
     expect(before.images[1]!.url).toBe('/a.png');
   });
+  test('reordered image references identify the same image that lock current first frame uses',()=>{
+    const document=structuredClone(nodes);document[3]!.data.referenceOrder=[JSON.stringify(['b','image']),JSON.stringify(['a','image'])];
+    const first=canvasInputs(document,edges,'video').find(item=>item.kind==='image')!;
+    expect(first.sourceId).toBe('b');expect(first.url).toBe('/b.png');
+  });
   test('fan-out resolves the same image separately and removing an edge removes that input', () => {
     const document = [...nodes, { id: 'second', type: 'videoGeneration', data: {} }];
     const connections = [...edges, { source: 'a', target: 'second', sourceHandle: 'image', targetHandle: 'image' }];
@@ -46,6 +51,12 @@ describe('Toonflow canvas references', () => {
     expect(referenceError('siliconflow-image', 'Kwai-Kolors/Kolors', 'image', 1)).toBe('');
     expect(referenceError('siliconflow-image', 'unknown-edit', 'image', 1)).toContain('仅支持文字');
     expect(referenceError('openai-images', 'gpt-image-1', 'image', 3)).toBe('');
+  });
+  test('video route settings can restrict frames but cannot invent unsupported inputs', () => {
+    expect(referenceError('siliconflow-video', 'MiniMaxAI/MiniMax-H3', 'video', 1, { firstFrame: false })).toContain('仅支持文字');
+    expect(referenceError('comfyui-h3-video', 'minimax-h3-local', 'video', 2, { lastFrame: false })).toContain('最多支持 1');
+    expect(referenceError('comfyui-h3-video', 'minimax-h3-local', 'video', 1, { lastFrame: false })).toBe('');
+    expect(referenceError('h3-public-video', 'h3-public-video', 'video', 1, { firstFrame: true, lastFrame: true })).toContain('仅支持文字');
   });
   test('legacy attachment links render on the image reference port and retain live reuse after saving', () => {
     const document = [

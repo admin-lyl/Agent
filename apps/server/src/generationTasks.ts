@@ -197,7 +197,7 @@ export function createGenerationTasks(options: Options) {
       let stageLabel = generationStatusLabels[status];
       if (status === "blocked") stageLabel = "项目已移除，跟踪已暂停";
       if (status === "running") stageLabel = progress.stage ? generationStageLabels[progress.stage] : "正在执行，暂未提供详细进度";
-      if (status === "checking") stageLabel = job.status === "submission_unknown" ? "提交结果待确认" : job.status === "output_pending" ? "结果保存待重试" : "暂时无法确认，正在重新查询";
+      if (status === "checking") stageLabel = job.errorCode === 'LOCAL_STATUS_TIMEOUT' ? '查询期限已到 · 请人工核对' : job.status === "submission_unknown" ? "提交结果待确认" : job.status === "output_pending" ? "结果保存待重试" : "暂时无法确认，正在重新查询";
       return { id: job.id, kind: "video", projectId: job.projectId, projectName: byProject.get(job.projectId)?.name || "项目已移除", canvasId: job.canvasId,
         projectMissing, canOpenCanvas: !projectMissing && !!canvasDocuments.get(job.canvasId),
         nodeId: job.nodeId, title: `${data?.title || data?.label || job.inputSnapshot?.prompt?.slice(0, 48) || "视频生成"}${job.clientRequestId?.startsWith("review-rework-") ? " · 审片重做" : ""}`,

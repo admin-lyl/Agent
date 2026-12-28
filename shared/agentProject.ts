@@ -57,7 +57,7 @@ export type AgentRun = { id: string; status: 'queued' | 'planning' | 'running' |
   attachmentIds?: string[]; referenceIds?: string[]; referenceSnapshots?: AgentReferenceSnapshot[];
   error?: string; errorCode?: string; startedAt: number; attemptStartedAt?: number; finishedAt?: number; taskCount: number; planned: boolean;
   only?: { kind: AgentTask['kind']; targetId: string }; batch?: { kind: 'image' | 'video'; targetIds: string[] }; skillReads?: AgentSkillRead[]; loop?: AgentLoopProgress;
-  toolDriven?: boolean; operations?: AgentOperation[]; checkpoints?: AgentCheckpoint[]; filmSignature?: string; filmCreatedAt?: number };
+  toolDriven?: boolean; operations?: AgentOperation[]; checkpoints?: AgentCheckpoint[]; confirmationInvalidated?: boolean; filmSignature?: string; filmCreatedAt?: number };
 export type AgentStage = AgentRun['phase'];
 export type AgentOperation = { id: string; tool: string; signature: string; status: 'running' | 'done' | 'failed' | 'interrupted';
   input?: Record<string, unknown>; result?: unknown; errorCode?: string; createdAt: number; updatedAt: number };

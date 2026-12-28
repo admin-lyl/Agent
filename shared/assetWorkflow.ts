@@ -80,11 +80,28 @@ export function assetWorkflowIssues(artifacts: AgentArtifacts): Array<{ targetId
   const assets = artifacts.assets;
   for (const asset of assets) {
     const parent = assets.find(item => item.id === asset.parentId);
-    if (asset.kind === 'look' && asset.parentId && parent?.kind !== 'character') issues.push({ targetId: asset.id, title: asset.title, message: '造型的上游必须是人物身份' });
-    if (asset.kind === 'view' && asset.parentId && !['character','look','product','prop','scene'].includes(parent?.kind || '')) issues.push({ targetId: asset.id, title: asset.title, message: '视图的上游资产类型无效' });
+    if (asset.kind === 'look' && parent?.kind !== 'character') issues.push({ targetId: asset.id, title: asset.title, message: '造型的上游必须是人物身份' });
+    if (asset.kind === 'view' && !['character','look','product','prop','scene'].includes(parent?.kind || '')) issues.push({ targetId: asset.id, title: asset.title, message: '视图的上游资产类型无效' });
   }
   for (const shot of artifacts.shots) for (const message of shotAssetIssues(artifacts, shot)) issues.push({ targetId: shot.id, title: shot.title, message });
   return issues;
+}
+
+/** Adjacent-shot continuity needs human review because a costume change may be intentional. */
+export function shotContinuityIssues(artifacts: AgentArtifacts): Array<{ targetId: string; title: string; message: string }> {
+  const result: Array<{ targetId: string; title: string; message: string }> = [];
+  const assets = artifacts.assets;
+  for (let index = 1; index < artifacts.shots.length; index++) {
+    const previous = artifacts.shots[index - 1]!, current = artifacts.shots[index]!;
+    for (const character of assets.filter(item => item.kind === 'character' && previous.assetIds.includes(item.id) && current.assetIds.includes(item.id))) {
+      const look = (shot: AgentShot) => shot.characterLooks?.find(item => item.characterId === character.id)?.lookId
+        || shot.assetIds.find(id => assets.some(item => item.id === id && item.kind === 'look' && item.parentId === character.id));
+      const before = look(previous), after = look(current);
+      if (before && !after) result.push({ targetId: current.id, title: current.title, message: `人物「${character.title}」在上一镜使用造型，本镜缺少造型绑定，请确认是否只用人物主参考` });
+      else if (before && after && before !== after) result.push({ targetId: current.id, title: current.title, message: `人物「${character.title}」与上一镜造型不同，请确认换装发生在此镜头前` });
+    }
+  }
+  return result;
 }
 
 export function assetProductionPrompt(asset: AgentAsset): string {

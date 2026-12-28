@@ -50,6 +50,27 @@ function qwen(overrides: Record<string, unknown> = {}) {
 }
 const save = (body: unknown) => request("/api/settings/setup/connection", body);
 
+test('quick setup never reuses another deployment location', async () => {
+  const first = await save(input());
+  store.saveProvider({ ...first.data.provider, models: undefined, location: 'self-hosted', credentialAction: 'keep' }, first.data.provider.id);
+  const saved = await save(input());
+  expect(saved.status).toBe(200);
+  expect(saved.data.provider.id).not.toBe(first.data.provider.id);
+  expect(store.provider(first.data.provider.id).location).toBe('self-hosted');
+});
+
+test('quick setup retries reject headers, deployment or protocol changes without rebinding requests', async () => {
+  for (const change of [{ headers: { 'X-Project': 'later-project' } }, { location: 'self-hosted' }, { providerType: 'different-protocol' }]) {
+    const body = input({ baseUrl: `${remote.url}replay-${crypto.randomUUID()}` });
+    const first = await save(body);
+    store.saveProvider({ ...first.data.provider, models: undefined, ...change, credentialAction: 'keep' }, first.data.provider.id);
+    const before = store.provider(first.data.provider.id);
+    expect(await save(body)).toMatchObject({ status: 409, errorCode: 'IDEMPOTENCY_CONFLICT' });
+    expect(store.provider(first.data.provider.id)).toEqual(before);
+    expect(runtime.database.query('SELECT providerId FROM model_setup_requests WHERE requestId=?').get(body.requestId)).toEqual({ providerId: before.id });
+  }
+});
+
 test("reopening quick setup reuses IDs, names, timeout, route parameters and disabled state", async () => {
   const first = await save(input());
   const provider = store.saveProvider({ ...first.data.provider, models: undefined, name: "My named connection", timeoutMs: 45000, enabled: false, credentialAction: "keep" }, first.data.provider.id);

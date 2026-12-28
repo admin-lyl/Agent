@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { attachmentFixture } from './fixtures/creationAttachments';
 import { fixturePng } from './fixtures/imageCreation';
 import { startServer } from '../src/runtime';
-import { attachmentLimits, textModelSupportsImages } from '../../../shared/creationAttachments';
+import { textModelSupportsImages } from '../../../shared/creationAttachments';
 
 let directory: string;
 let fixture: Awaited<ReturnType<typeof attachmentFixture>>;
@@ -49,8 +49,7 @@ test('uploads before choosing workspace, validates formats/size/encoding, dedupl
   expect((await upload('fake.png', 'not an image')).status).toBe(400);
   expect((await upload('empty.txt', '')).status).toBe(400);
   expect((await upload('binary.txt', Buffer.from([0xff, 0x00]))).status).toBe(400);
-  expect((await upload('big.md', 'x'.repeat(attachmentLimits.textBytes + 1))).status).toBe(400);
-  expect((await upload('big.png', Buffer.alloc(attachmentLimits.imageBytes + 1))).status).toBeGreaterThanOrEqual(400);
+  expect((await upload('big.md', 'x'.repeat(400_001))).status).toBe(201);
   const utf16 = (await upload('中文.txt', Buffer.concat([Buffer.from([255,254]), Buffer.from('中文要求', 'utf16le')]))).data;
   expect(await (await fetch(fixture.runtime.url + '/api/creation-attachments/' + utf16.id + '/content')).text()).toBe('中文要求');
   expect((await api('/api/creation-attachments/not-an-id')).status).toBe(400);
@@ -80,7 +79,7 @@ test('OpenAI and Anthropic optimization receive image bytes and decoded text; no
   expect(sentInput(fixture.textRequests.at(-1)).prompt).toContain('蓝色玻璃茶杯');
 });
 
-test('JSON attachments preserve text in previews, model context and project assets with text size limits', async () => {
+test('JSON attachments preserve text in previews, model context and project assets', async () => {
   const source = '{\n  "角色": "红衣女孩",\n  "镜头": [{ "描述": "雨夜车站", "时长": 5 }]\n}\n';
   const uploaded = await upload('分镜.JSON', source);
   expect(uploaded.status).toBe(201);
@@ -91,7 +90,7 @@ test('JSON attachments preserve text in previews, model context and project asse
   const utf16 = await upload('角色.json', Buffer.concat([Buffer.from([255,254]), Buffer.from(source, 'utf16le')]));
   expect(utf16.status).toBe(201);
   expect(await (await fetch(fixture.runtime.url + '/api/creation-attachments/' + utf16.data.id + '/content')).text()).toBe(source);
-  expect((await upload('过大.json', JSON.stringify({ text: 'x'.repeat(attachmentLimits.textBytes) }))).status).toBe(400);
+  expect((await upload('较大.json', JSON.stringify({ text: 'x'.repeat(400_000) }))).status).toBe(201);
   expect((await upload('二进制.json', Buffer.from([0xff,0x00]))).status).toBe(400);
   const optimized = await api('/api/video-prompt/optimize', { prompt, textModelId: 'text-a', attachmentIds: [uploaded.data.id] });
   expect(optimized.status).toBe(200);
@@ -164,24 +163,23 @@ test('unsupported image routes reject before project creation; opt-out retains a
   expect(canvas.edges.map((edge: any) => edge.targetHandle)).toEqual(['prompt']);
 });
 
-test('invalid or excessive references and overlong context fail without a model call', async () => {
+test('invalid references fail without a model call; long text reaches the model', async () => {
   const file = (await upload('long.txt', 'x'.repeat(12000))).data;
   const input = { prompt, textModelId: 'vision', attachmentIds: [file.id] };
-  expect((await api('/api/image-prompt/optimize', input)).errorCode).toBe('ATTACHMENT_CONTEXT_TOO_LONG');
+  expect((await api('/api/image-prompt/optimize', input)).status).toBe(200);
   expect((await api('/api/image-prompt/optimize', { ...input, attachmentIds: [file.id, file.id] })).status).toBe(400);
-  expect((await api('/api/image-prompt/optimize', { ...input, attachmentIds: Array.from({ length: 11 }, (_, i) => i.toString(16).padStart(64, '0')) })).status).toBe(400);
   expect((await api('/api/image-prompt/optimize', { ...input, attachmentIds: ['..\\secret'] })).status).toBe(400);
   expect((await api('/api/image-prompt/optimize', { ...input, attachmentIds: ['f'.repeat(64)] })).errorCode).toBe('ATTACHMENT_MISSING');
-  expect(fixture.textRequests).toHaveLength(0);
+  expect(fixture.textRequests.length).toBeGreaterThan(0);
 });
 
 test('desktop drafts and attachment contents survive backend restart on a new port', async () => {
   const attachments = await references();
   const jsonText = '{"人物":"红衣女孩"}';
   attachments.push((await upload('角色.json', jsonText)).data);
-  const draft = { version: 1, draftId: 'draft', prompt, textMode: 'model', textModelId: 'vision', saveDirectory: '', attachments, useAttachmentImages: false };
+  const draft = { version: 1, draftId: 'draft', prompt, textMode: 'model', textModelId: 'vision', saveDirectory: '', videoResolution: '720p', attachments, useAttachmentImages: false };
   expect((await api('/api/ui-state/h3-creation-draft-v1', { value: draft }, 'PUT')).status).toBe(200);
-  const studio = { version: 1, draftId: 'studio', prompt, generationType: 'video', textChoice: 'vision', imageModelId: 'gpt-image', params, originalPrompt: '', suggestion: null, creation: null, attachments, useAttachmentImages: false };
+  const studio = { version: 1, draftId: 'studio', prompt, generationType: 'video', textChoice: 'vision', imageModelId: 'gpt-image', videoResolution: '720p', params, originalPrompt: '', suggestion: null, creation: null, attachments, useAttachmentImages: false };
   expect((await api('/api/ui-state/h3-studio-draft-v1', { value: studio }, 'PUT')).status).toBe(200);
   await fixture.runtime.close(); runtimeClosed = true;
   const restarted = await startServer({ dataDirectory: directory });

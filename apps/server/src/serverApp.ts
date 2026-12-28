@@ -883,7 +883,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     const selectedDirectory = input.directory.trim() || workspaceRoot();
     if (!selectedDirectory) throw modelError("WORKSPACE_REQUIRED", "请先选择工作目录", 400);
     const model = modelStore.resolve(input.modelId, "image");
-    const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+    const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
     const imageFiles = prepared.files.filter(file => file.kind === 'image' && input.useAttachmentImages !== false);
     prepareMediaInput({ clientRequestId: input.requestId, taskType: "image", modelId: input.modelId, projectId: "pending", canvasId: "pending", nodeId: "pending", prompt: prepared.prompt, params: input.params,
       images: imageFiles.map(file => ({ url: `/api/creation-attachments/${file.id}/content`, name: file.name })) }, model);
@@ -1471,7 +1471,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
   app.post("/api/storyboard/analyze", tracked(async (req, res, next) => {
     try {
       const input = z.object({ prompt: z.string().trim().min(1).max(12_000), attachmentIds: attachmentIdsSchema.optional(), useAttachmentImages: z.boolean().optional() }).parse(req.body);
-      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
       const prompt = prepared.prompt;
       const selected = req.body.textMode !== 'rules' && (req.body.textMode === 'model' || req.body.textModelId) ? modelStore.resolve(req.body.textModelId, 'text') : undefined;
       if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined)) throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
@@ -1538,7 +1538,7 @@ export function createApp(database: Database, options: { dataDirectory: string; 
     try {
       const input = storyboardPlanSchema.parse(req.body);
       const selected = input.textMode !== "rules" && (input.textMode === "model" || input.textModelId) ? modelStore.resolve(input.textModelId, "text") : undefined;
-      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, 12_000, input.useAttachmentImages !== false);
+      const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
       input.prompt = prepared.prompt;
       if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined)) throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
       let planned: Awaited<ReturnType<typeof requestH3Storyboard>> = null;

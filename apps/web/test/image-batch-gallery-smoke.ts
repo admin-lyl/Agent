@@ -148,33 +148,24 @@ try {
   await evaluate("document.querySelector('[data-id=\"legacy-video-landscape\"] .assetMedia video').click()");
   await until("document.querySelector('[data-id=\"legacy-video-landscape\"] .nodeSkeleton').classList.contains('selected')", 'ordinary video selected');
   await Bun.sleep(350);
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.nodeComposer')).display"), 'none', 'ordinary video selection keeps the lower editor closed');
-  await until("document.querySelector('.selectionToolbar')?.getClientRects().length>0", 'ordinary video toolbar');
-  assert(await evaluate("['添加到素材库','从素材库选择','替换视频'].every(label=>[...document.querySelectorAll('.selectionToolbar button')].some(button=>button.textContent.trim()===label))"), 'ordinary video exposes available media actions above the node');
-  assert(await evaluate("(()=>{const r=document.querySelector('.selectionToolbar').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()"), 'video toolbar fits the desktop viewport');
-  await screenshot('ordinary-video-toolbar');
+  await until("getComputedStyle(document.querySelector('.nodeComposer')).display==='block'&&!!document.querySelector('.nodeComposer .assetComposer')", 'ordinary video composer');
+  assert.equal(await evaluate("!!document.querySelector('.selectionToolbar')"), false, 'ordinary video has one editor');
+  assert(await evaluate("['素材库','更换','添加到素材库'].every(label=>[...document.querySelectorAll('.nodeComposer button')].some(button=>button.textContent.trim()===label))"), 'ordinary video exposes media actions in composer');
+  assert(await evaluate("(()=>{const r=document.querySelector('.nodeComposer').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()"), 'video composer fits the desktop viewport');
+  await screenshot('ordinary-video-composer');
   assert.equal(await evaluate("!!document.querySelector('.el-image-viewer__wrapper,.el-dialog__wrapper')"), false, 'clicking an ordinary video does not open a media dialog');
   await evaluate("document.querySelector('[data-id=\"legacy-landscape\"] .assetMedia img').click()");
   await until("document.querySelector('[data-id=\"legacy-landscape\"] .nodeSkeleton').classList.contains('selected')", 'ordinary image selected');
   await Bun.sleep(350);
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.nodeComposer')).display"), 'none', 'ordinary image selection keeps the lower editor closed');
-  await until("document.querySelector('.selectionToolbar')?.getClientRects().length>0", 'ordinary image toolbar');
-  assert(await evaluate("['添加到素材库','从素材库选择','替换图片','编辑图片','图生图','转视频'].every(label=>[...document.querySelectorAll('.selectionToolbar button')].some(button=>button.textContent.trim()===label))"), 'ordinary image exposes available media actions above the node');
-  await screenshot('ordinary-image-toolbar');
+  await until("getComputedStyle(document.querySelector('.nodeComposer')).display==='block'&&!!document.querySelector('.nodeComposer .assetComposer')", 'ordinary image composer');
+  assert.equal(await evaluate("!!document.querySelector('.selectionToolbar')"), false, 'ordinary image has one editor');
+  assert(await evaluate("['素材库','更换','添加到素材库','编辑图片','图生图','转视频'].every(label=>[...document.querySelectorAll('.nodeComposer button')].some(button=>button.textContent.trim()===label))"), 'ordinary image exposes media actions in composer');
+  await screenshot('ordinary-image-composer');
   for (const width of [1440, 1024, 768, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
-    if (width > 1100) {
-      await until("(()=>{const toolbar=document.querySelector('.selectionToolbar'),node=document.querySelector('.vue-flow__node[data-id=legacy-landscape]');if(!toolbar||!node)return false;const t=toolbar.getBoundingClientRect(),n=node.getBoundingClientRect();return t.left>=-1&&t.right<=innerWidth+1&&t.top>=63&&(t.bottom<=n.top+1||t.top>=n.bottom+1)})()", `image toolbar fits above or below the node at ${width}px`);
-    } else {
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.selectionToolbar')).display"), 'none', `toolbar stays out of the assistant overlay at ${width}px`);
-      if (width === 390) {
-        await evaluate("document.querySelector('.creationAssistant button[aria-label=\"收起创作助手\"]')?.click()");
-        await until("document.querySelector('.selectionToolbar')?.getClientRects().length>0", 'toolbar returns after collapsing the assistant');
-        await until("(()=>{const toolbar=document.querySelector('.selectionToolbar'),node=document.querySelector('.vue-flow__node[data-id=legacy-landscape]');if(!toolbar||!node)return false;const t=toolbar.getBoundingClientRect(),n=node.getBoundingClientRect();return t.left>=-1&&t.right<=innerWidth+1&&t.top>=63&&(t.bottom<=n.top+1||t.top>=n.bottom+1)})()", 'mobile toolbar fits above or below the node after collapsing assistant');
-        await screenshot('ordinary-image-toolbar-390');
-      }
-    }
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('.nodeComposer')).display"), 'none', `image keeps the lower editor closed at ${width}px`);
+    await until("(()=>{const e=document.querySelector('.nodeComposer');if(getComputedStyle(e).display==='none')return false;const r=e.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1})()", `image composer fits at ${width}px`);
+    assert.equal(await evaluate("!!document.querySelector('.selectionToolbar')"), false, `no duplicate media toolbar at ${width}px`);
+    if (width === 390) await screenshot('ordinary-image-composer-390');
   }
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate("!!document.querySelector('.el-image-viewer__wrapper')"), false, 'clicking an ordinary image does not open a lightbox');

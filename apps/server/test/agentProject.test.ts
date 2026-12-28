@@ -7,8 +7,9 @@ import {fixturePng} from './fixtures/imageCreation';
 import {agentNodeId,defaultAgentSettings,type AgentState} from '../../../shared/agentProject';
 import {startServer} from '../src/runtime';
 import {selectAgentModel} from '../src/agentModels';
+import {agentStageSignature} from '../src/agent/actions';
 import {targetDimensions} from '../../../shared/resolutionProfiles';
-import {assetWorkflowIssues} from '../../../shared/assetWorkflow';
+import {assetWorkflowIssues,shotContinuityIssues} from '../../../shared/assetWorkflow';
 let dir:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;
 beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'h3-agent-'));fixture=await attachmentFixture(dir);fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});});
 afterEach(async()=>{await fixture.close();if(dirname(dir)!==resolve(tmpdir()))throw Error('Unexpected test path');rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
@@ -46,8 +47,26 @@ test('one character can wear two looks while views stay bound to the correct loo
  expect(state.tasks.find(task=>task.targetId==='casual-front')?.references[0]?.assetId).toBe('casual');
  const preview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'image',targetId:'shot-1'})).data;
  expect(preview.references.map((ref:any)=>ref.assetId)).toEqual(['person','casual','casual-front']);expect(preview.issues).toEqual([]);
+ const videoPreview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'video',targetId:'shot-1'})).data;
+ expect(videoPreview.videoInputCapability).toMatchObject({firstFrame:true,lastFrame:true,referenceImages:false});
+ expect(videoPreview.videoReferenceNote).toContain('间接');expect(videoPreview.references).toHaveLength(1);
+ expect(videoPreview.references[0].role).toBe('视频首帧');expect(videoPreview.issues).toEqual([]);
  const wrong=structuredClone(state.artifacts);wrong.shots[0].assetIds.push('uniform-back');
  expect((await api(endpoint(detail.id),{revision:state.revision,artifacts:wrong},'PUT')).errorCode).toBe('REFERENCE_INVALID');
+});
+
+test('adjacent shots with the same character flag an unexplained look change or missing look',()=>{
+ const artifacts=plan() as any;
+ artifacts.assets=[
+  {id:'person',kind:'character',title:'小林',prompt:'固定面容',referenceIds:[],locked:false},
+  {id:'casual',kind:'look',title:'便装',parentId:'person',prompt:'便装',referenceIds:[],locked:false},
+  {id:'uniform',kind:'look',title:'制服',parentId:'person',prompt:'制服',referenceIds:[],locked:false},
+ ];
+ artifacts.shots[0].assetIds=['person','casual'];artifacts.shots[0].characterLooks=[{characterId:'person',lookId:'casual'}];
+ artifacts.shots[1].assetIds=['person','uniform'];artifacts.shots[1].characterLooks=[{characterId:'person',lookId:'uniform'}];
+ expect(shotContinuityIssues(artifacts).some(issue=>issue.targetId==='shot-2'&&issue.message.includes('换装'))).toBe(true);
+ artifacts.shots[1].characterLooks=[];artifacts.shots[1].assetIds=['person'];
+ expect(shotContinuityIssues(artifacts).some(issue=>issue.targetId==='shot-2'&&issue.message.includes('造型'))).toBe(true);
 });
 
 test('production preview shows every use of a shared source image while submitting it once',async()=>{
@@ -237,6 +256,118 @@ test('removal validates the whole edit and blocks locked dependencies, stale rev
  state.tasks.push({id:'uncertain',targetId:'shot-2',kind:'image',signature:'unknown',nodeId:'node',requestId:crypto.randomUUID(),modelId:'gpt-image',modelName:'GPT',modelSignature:'snapshot',prompt:'',params:{},references:[],status:'submission_unknown',createdAt:Date.now()});
  fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
  expect((await remove([{kind:'shot',id:'shot-2'}])).errorCode).toBe('AGENT_MEDIA_PENDING');
+});
+
+test('removing a character removes dependent looks and views instead of orphaning them',async()=>{
+ const artifacts=plan() as any;artifacts.assets=[
+  {id:'person',kind:'character',title:'人物',prompt:'人物',referenceIds:[],locked:false},
+  {id:'look',kind:'look',title:'造型',parentId:'person',prompt:'造型',referenceIds:[],locked:false},
+  {id:'view',kind:'view',title:'背面',parentId:'look',prompt:'背面',referenceIds:[],locked:false},
+ ];fixture.controls.rewrite={reply:'已规划',goal:'plan',artifacts};const {detail}=await create();let state=await wait(detail.id);
+ expect(state.artifacts.assets).toHaveLength(3);
+ state=(await api(endpoint(detail.id,'/remove'),{requestId:crypto.randomUUID(),revision:state.revision,targets:[{kind:'asset',id:'person'}]})).data;
+ expect(state.artifacts.assets).toEqual([]);
+});
+
+test('removing a parent asset cannot change a locked shot through its dependent look',async()=>{
+ const artifacts=plan() as any;artifacts.assets=[
+  {id:'person',kind:'character',title:'人物',prompt:'人物',referenceIds:[],locked:false},
+  {id:'look',kind:'look',title:'造型',parentId:'person',prompt:'造型',referenceIds:[],locked:false},
+ ];artifacts.shots[0].assetIds=['person','look'];artifacts.shots[0].characterLooks=[{characterId:'person',lookId:'look'}];artifacts.shots[0].locked=true;
+ fixture.controls.rewrite={reply:'方案',goal:'plan',artifacts};const {detail}=await create();const state=await wait(detail.id);
+ expect((await api(endpoint(detail.id,'/remove'),{requestId:crypto.randomUUID(),revision:state.revision,targets:[{kind:'asset',id:'person'}]})).errorCode).toBe('TARGET_LOCKED');
+});
+
+test('editing a staged project invalidates its pending confirmation',async()=>{
+ fixture.controls.rewrite={reply:'分阶段方案',goal:'film',artifacts:plan()};const {detail}=await create([],{mode:'staged'});let state=await wait(detail.id);
+ state.run!.checkpoints=[{stage:'assets',revision:state.revision,signature:agentStageSignature(state,'assets'),status:'awaiting_confirmation',summary:'检查资产',createdAt:Date.now()}];
+ fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ const shot=state.artifacts.shots[0]!;
+ state=(await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:state.artifacts.shots.map(item=>item.id===shot.id?{...item,script:item.script+' 已编辑'}:item)}},'PUT')).data;
+ expect(state.run?.confirmationInvalidated).toBe(true);
+ expect((await api(endpoint(detail.id,'/resume'),{revision:state.revision,conversationId:state.run?.conversationId})).errorCode).toBe('AGENT_STAGE_STALE');
+});
+
+test('removing project content invalidates a valid pending stage confirmation',async()=>{
+ fixture.controls.rewrite={reply:'分阶段方案',goal:'film',artifacts:plan()};const {detail}=await create([],{mode:'staged'});let state=await wait(detail.id);
+ state.run!.checkpoints=[{stage:'assets',revision:state.revision,signature:agentStageSignature(state,'assets'),status:'awaiting_confirmation',summary:'检查资产',createdAt:Date.now()}];
+ fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ state=(await api(endpoint(detail.id,'/remove'),{requestId:crypto.randomUUID(),revision:state.revision,targets:[{kind:'shot',id:'shot-2'}]})).data;
+ expect(state.artifacts.shots.map(shot=>shot.id)).toEqual(['shot-1']);
+ expect(state.run?.confirmationInvalidated).toBe(true);
+ expect(state.run?.checkpoints).toEqual([]);
+ expect((await api(endpoint(detail.id,'/resume'),{revision:state.revision,conversationId:state.run?.conversationId})).errorCode).toBe('AGENT_STAGE_STALE');
+});
+
+test('editing canvas reference connections invalidates a valid pending stage confirmation',async()=>{
+ const image=await upload('bag.png',fixturePng(1)),scene=await upload('office.png',fixturePng(2));
+ fixture.controls.rewrite={reply:'分阶段方案',goal:'film',artifacts:plan(image.id)};
+ const {detail}=await create([image.id,scene.id],{mode:'staged'});let state=await wait(detail.id);
+ state.run!.checkpoints=[{stage:'assets',revision:state.revision,signature:agentStageSignature(state,'assets'),status:'awaiting_confirmation',summary:'检查资产',createdAt:Date.now()}];
+ fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ const graph=(await api('/api/canvases/'+state.canvasId)).data,target=agentNodeId('image','shot-2');
+ graph.edges=graph.edges.filter((edge:any)=>!(edge.target===target&&edge.targetHandle==='reference'));
+ graph.edges.push({id:'manual-ref',source:agentNodeId('ref',scene.id),target,sourceHandle:'image',targetHandle:'reference'});
+ const edited=await api('/api/canvases/'+state.canvasId,graph,'PUT');expect(edited.status,edited.message).toBe(200);
+ state=(await api(endpoint(detail.id))).data;
+ expect(state.artifacts.shots[1]?.referenceIds).toEqual([scene.id]);
+ expect(state.run?.confirmationInvalidated).toBe(true);
+ expect(state.run?.checkpoints).toEqual([]);
+ expect((await api(endpoint(detail.id,'/resume'),{revision:state.revision,conversationId:state.run?.conversationId})).errorCode).toBe('AGENT_STAGE_STALE');
+});
+
+test('review-only changes preserve a pending proposal',async()=>{
+ fixture.controls.rewrite={reply:'初始方案',goal:'images',artifacts:plan()};const {detail}=await create();let state=await wait(detail.id);
+ fixture.controls.rewrite={reply:'待采用改稿',goal:'plan',artifacts:{...state.artifacts,shots:state.artifacts.shots.map(shot=>shot.id==='shot-2'?{...shot,script:'新脚本'}:shot)}};
+ await api(endpoint(detail.id,'/messages'),{requestId:crypto.randomUUID(),revision:state.revision,message:'修改第二镜',scopeShotId:'shot-2'});state=await wait(detail.id);
+ const proposal=state.proposals!.at(-1)!;expect(proposal?.status).toBe('pending');
+ const task=state.tasks.find(item=>item.kind==='image'&&item.targetId==='shot-1')!;
+ state=(await api(endpoint(detail.id,'/review'),{revision:state.revision,canvasId:state.canvasId,kind:'image',targetId:'shot-1',status:'approved',taskId:task.id})).data;
+ const applied=await api(endpoint(detail.id,'/proposals'),{requestId:crypto.randomUUID(),revision:state.revision,canvasId:state.canvasId,proposalId:proposal.id});
+ expect(applied.status,applied.message).toBe(200);expect(applied.data.artifacts.shots[1].script).toBe('新脚本');
+});
+
+test('rejects reordering a locked shot and recovers the paused run selected by conversation',async()=>{
+ fixture.controls.rewrite={reply:'方案',goal:'film',artifacts:plan()};const {detail}=await create([],{mode:'staged'});let state=await wait(detail.id);
+ const locked=state.artifacts.shots.map((shot,index)=>({...shot,locked:index===0}));
+ state=(await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:locked}},'PUT')).data;
+ const reversed=[...state.artifacts.shots].reverse();
+ expect((await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:reversed}},'PUT')).errorCode).toBe('TARGET_LOCKED');
+ const conversation=await api(endpoint(detail.id,'/conversations'),{requestId:crypto.randomUUID()});
+ const conversationId=crypto.randomUUID();state.conversations!.push({id:conversationId,title:'测试会话',createdAt:Date.now(),updatedAt:Date.now()});
+ state.runs=[{...state.run,id:crypto.randomUUID(),conversationId:'default',status:'paused',phase:'assets',planned:true,toolDriven:false},{...state.run,id:crypto.randomUUID(),conversationId,status:'paused',phase:'images',planned:true,toolDriven:false,confirmationInvalidated:true}];
+ state.run=state.runs[0];fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ const resumed=await api(endpoint(detail.id,'/resume'),{revision:state.revision,conversationId});
+ expect(resumed.errorCode).toBe('AGENT_STAGE_STALE');
+});
+
+test('resuming conversation A restores its paused run after conversation B finishes',async()=>{
+ fixture.controls.rewrite={reply:'初始方案',goal:'plan',artifacts:plan()};const {detail}=await create();let state=await wait(detail.id);
+ const a=crypto.randomUUID(),b=crypto.randomUUID();state.conversations!.push({id:a,title:'A',createdAt:Date.now(),updatedAt:Date.now()},{id:b,title:'B',createdAt:Date.now(),updatedAt:Date.now()});
+ const paused={...state.run!,id:crypto.randomUUID(),conversationId:a,status:'paused' as const,phase:'planning' as const,planned:false,toolDriven:true};
+ state.runs=[...state.runs||[],paused];fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ fixture.controls.rewrite={reply:'B 已完成',goal:'plan',artifacts:null};
+ expect((await api(endpoint(detail.id,'/messages'),{requestId:crypto.randomUUID(),revision:state.revision,conversationId:b,message:'B 的消息'})).status).toBe(200);
+ for(let i=0;i<100;i++){state=(await api(endpoint(detail.id)+'?conversationId='+b)).data;if(state.run?.conversationId===b&&state.run.status==='done')break;await Bun.sleep(20);}
+ expect(state.run?.conversationId).toBe(b);expect(state.run?.status).toBe('done');
+ const resumed=await api(endpoint(detail.id,'/resume'),{revision:state.revision,canvasId:state.canvasId,conversationId:a});expect(resumed.status,resumed.message).toBe(200);
+ for(let i=0;i<100;i++){state=(await api(endpoint(detail.id)+'?conversationId='+a)).data;if(state.run?.id===paused.id&&state.run.status==='done')break;await Bun.sleep(20);}
+ expect(state.run?.id).toBe(paused.id);expect(state.run?.conversationId).toBe(a);
+});
+
+test('planning tells the model when older conversation turns were trimmed',async()=>{
+ fixture.controls.rewrite={reply:'已收到',goal:'plan',artifacts:null};const {detail}=await create();let state=await wait(detail.id);
+ state.messages.push(...Array.from({length:15},(_,index)=>({id:'old-'+index,role:(index%2?'assistant':'user') as 'assistant'|'user',text:'历史第 '+index+' 条',conversationId:'default',canvasId:state.canvasId,createdAt:Date.now()+index})));
+ fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
+ await api(endpoint(detail.id,'/messages'),{requestId:crypto.randomUUID(),revision:state.revision,message:'继续'});await wait(detail.id);
+ const context=requestContext(fixture.textRequests.at(-1));expect(context.history).toHaveLength(13);expect(context.history[0].text).toContain('较早的 5 条');
+});
+
+test('omitted project images are reported even when planning fails',async()=>{
+ const images=[];for(let index=0;index<11;index++)images.push(await upload('failed-reference-'+index+'.png',fixturePng(index%4)));
+ fixture.controls.rewrite={reply:'规划失败',goal:'plan',artifacts:null};fixture.controls.badRewrite=true;const {detail}=await create(images.slice(0,10).map(item=>item.id));let state=await wait(detail.id);
+ fixture.controls.badRewrite=true;await api(endpoint(detail.id,'/messages'),{requestId:crypto.randomUUID(),revision:state.revision,attachmentIds:[images[10]!.id]});state=await wait(detail.id,['failed']);
+ expect(state.messages.find(message=>message.id===state.run?.id)?.inputNote).toContain('1 张项目图片未传入');
 });
 
 test('generated references remain connected when their source shot is removed',async()=>{

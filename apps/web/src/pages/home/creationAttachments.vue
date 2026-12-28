@@ -1,8 +1,7 @@
 <template>
   <input ref="fileInput" class="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="disabled" @change="selectFiles" />
-  <div v-if="items.length" class="creationAttachments">
-    <div class="attachmentHeading">
-      <span>创作附件 · {{ items.length }}/{{ attachmentLimits.count }}</span>
+  <div v-if="items.length" class="creationAttachments" :class="{ compact }">
+    <div v-if="items.some(item => item.attachment?.kind === 'image') && !readonly" class="attachmentHeading">
       <label v-if="items.some(item => item.attachment?.kind === 'image') && !readonly"><input v-model="useImages" type="checkbox" :disabled="disabled" />使用图片参考</label>
     </div>
     <div class="attachmentList" aria-label="创作附件">
@@ -31,9 +30,9 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { IconFileText, IconX } from '@tabler/icons-vue';
-import { attachmentAccept, attachmentFileError, attachmentLimits, type CreationAttachment } from '../../../../../shared/creationAttachments';
+import { attachmentAccept, attachmentFileError, type CreationAttachment } from '../../../../../shared/creationAttachments';
 
-const props = defineProps<{ disabled?: boolean; readonly?: boolean }>();
+const props = defineProps<{ disabled?: boolean; readonly?: boolean; compact?: boolean }>();
 const model = defineModel<CreationAttachment[]>({ default: () => [] });
 const useImages = defineModel<boolean>('useImages', { default: true });
 const emit = defineEmits<{ busy: [value: boolean] }>();
@@ -98,7 +97,6 @@ function add(files: File[]) {
     const error = attachmentFileError(file.name, file.size);
     if (error) { ElMessage.warning(`${file.name}：${error}`); continue; }
     if (items.value.some(item => item.file?.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) { ElMessage.info('该文件正在添加'); continue; }
-    if (items.value.length >= attachmentLimits.count) { ElMessage.warning('每次最多添加 10 个附件'); break; }
     items.value.push({ key: crypto.randomUUID(), name: file.name, file, status: 'uploading' });
     void process(items.value.at(-1)!);
   }
@@ -136,7 +134,7 @@ defineExpose({ open: () => fileInput.value?.click(), add, paste, flush });
 
 <style scoped>
 .creationAttachments { margin: 0 0 14px; cursor: default; }
-.attachmentHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px; color:var(--h3-text-muted); font-size:11px; }
+.attachmentHeading { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-bottom:10px; color:var(--h3-text-muted); font-size:11px; }
 .attachmentHeading label { display:flex; align-items:center; gap:5px; cursor:pointer; }
 .attachmentHeading input { accent-color:var(--h3-accent); }
 .attachmentList { display:flex; gap:10px; overflow-x:auto; padding:5px 3px 6px; }
@@ -151,6 +149,16 @@ defineExpose({ open: () => fileInput.value?.click(), add, paste, flush });
 .attachmentRetry { border:0; background:none; color:var(--h3-text); cursor:pointer; }
 .attachmentNote,.attachmentError { margin:7px 0 0; color:var(--h3-text-muted); font-size:11px; line-height:1.6; }
 .attachmentError { color:var(--h3-danger); }
+.creationAttachments.compact { display:flex; align-items:center; gap:8px; width:100%; height:38px; margin:0; }
+.compact .attachmentHeading { order:2; flex:0 0 auto; margin:0 0 0 auto; }
+.compact .attachmentList { flex:1; min-width:0; gap:7px; padding:3px 3px 4px; }
+.compact .attachmentItem { flex-basis:112px; height:30px; padding:3px 7px; border-radius:7px; }
+.compact .attachmentPreview { height:22px; gap:5px; }
+.compact .attachmentPreview img { width:22px; height:22px; border-radius:4px; }
+.compact .attachmentPreview svg { flex-basis:18px; width:18px; height:22px; }
+.compact .attachmentRemove { right:-3px; top:-5px; width:16px; height:16px; }
+.compact .attachmentState,.compact .attachmentRetry { position:absolute; left:27px; bottom:0; margin:0; font-size:9px; }
+.compact .attachmentNote,.compact .attachmentError { position:absolute; top:38px; left:3px; max-width:calc(100% - 6px); margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .attachmentLargeImage { display:block; max-width:100%; max-height:70vh; margin:auto; object-fit:contain; }
 .attachmentText { max-height:65vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; line-height:1.7; }
 button:disabled { cursor:default; opacity:.5; }

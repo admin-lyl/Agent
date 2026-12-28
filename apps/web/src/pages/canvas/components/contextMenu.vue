@@ -57,12 +57,12 @@ watch(() => props.visible, async (visible) => {
   if (!visible) return;
   await nextTick();
   left.value = Math.max(8, Math.min(props.x, window.innerWidth - width.value - 8));
-  top.value = Math.max(8, Math.min(props.y, window.innerHeight - height.value - 8));
+  top.value = Math.max(8, Math.min(props.y, Math.max(8,window.innerHeight - Math.min(height.value,window.innerHeight-16) - 8)));
 });
 
 watch([() => props.x, () => props.y], ([x, y]) => {
   left.value = Math.max(8, Math.min(x, window.innerWidth - width.value - 8));
-  top.value = Math.max(8, Math.min(y, window.innerHeight - height.value - 8));
+  top.value = Math.max(8, Math.min(y, Math.max(8,window.innerHeight - Math.min(height.value,window.innerHeight-16) - 8)));
 });
 
 defineExpose({ contains: (target: Node) => !!panel.value?.contains(target) });

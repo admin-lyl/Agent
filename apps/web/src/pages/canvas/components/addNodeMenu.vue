@@ -4,7 +4,7 @@
       v-if="visible"
       ref="panel"
       class="canvasMenuPanel addNodeMenu"
-      :style="{ left: `${left}px`, top: `${top}px` }"
+      :style="{ left: `${left}px`, top: `${top}px`, maxHeight: `${Math.max(80, windowHeight - 16)}px` }"
       role="dialog"
       aria-label="添加节点"
       @pointerdown.stop
@@ -70,6 +70,12 @@ const query = ref("");
 const activeKey = ref<string>();
 const left = ref(props.x);
 const top = ref(props.y);
+const windowHeight=ref(window.innerHeight);
+function place(x:number,y:number){
+  windowHeight.value=window.innerHeight;
+  left.value=Math.max(8,Math.min(x,window.innerWidth-308));
+  top.value=Math.max(8,Math.min(y,window.innerHeight-Math.min(panel.value?.offsetHeight||420,window.innerHeight-16)-8));
+}
 
 const filtered = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase();
@@ -92,16 +98,15 @@ watch(() => props.visible, async (visible) => {
   if (!visible) return;
   query.value = "";
   activeKey.value = undefined;
-  left.value = Math.min(props.x, window.innerWidth - 300);
-  top.value = Math.min(props.y, window.innerHeight - 420);
+  place(props.x,props.y);
   await nextTick();
+  place(props.x,props.y);
   searchInput.value?.focus();
 });
 
 watch([() => props.x, () => props.y], ([x, y]) => {
   if (!props.visible) return;
-  left.value = Math.min(x, window.innerWidth - 300);
-  top.value = Math.min(y, window.innerHeight - 420);
+  place(x,y);
 });
 
 watch(activeItem, (item) => {

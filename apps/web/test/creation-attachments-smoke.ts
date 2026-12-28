@@ -33,7 +33,7 @@ async function until(expression: string, label: string) {
   throw Error(label + ': ' + await evaluate('document.body.innerText.slice(-4500)'));
 }
 async function click(label: string, scope = 'body') {
-  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
+  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.getAttribute('aria-label')===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
   await until(`!!(${target}) && !(${target}).disabled`, 'Button unavailable: ' + label); await evaluate(`(${target}).click()`);
 }
 async function fill(value: string) { await evaluate(`(()=>{const e=document.querySelector('.promptComposer textarea');e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));})()`); }
@@ -57,6 +57,23 @@ async function pickFiles(files: string[]) {
 }
 async function canvas() { return evaluate("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data)"); }
 const nodeSelector = (id: string) => `.vue-flow__node[data-id="${id}"]`;
+async function selectNode(id: string) {
+  await until(`!!document.querySelector(${JSON.stringify(nodeSelector(id) + ' .titleBar')})`, 'node ready to select: ' + id);
+  await evaluate(`document.querySelector(${JSON.stringify(nodeSelector(id) + ' .titleBar')}).click()`);
+  await until(`document.querySelector(${JSON.stringify(nodeSelector(id))})?.classList.contains('selected')&&!!document.querySelector('.nodeComposer')&&getComputedStyle(document.querySelector('.nodeComposer')).display!=='none'`, 'selected node composer');
+}
+async function confirmGeneration() {
+  await until(`[...document.querySelectorAll('.el-dialog')].some(e=>e.getClientRects().length&&e.textContent.includes('核对生成提交计划'))`, 'generation preview');
+  await click('确认并生成','.el-dialog__footer');
+}
+async function generateNode(id: string, kind: 'image' | 'video') {
+  await selectNode(id);
+  const label=kind==='image'?'生成图片':'生成视频';
+  await until(`[...document.querySelectorAll('.nodeComposer button')].some(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}&&!e.disabled)`, 'composer ready to generate: '+label);
+  await evaluate(`[...document.querySelectorAll('.nodeComposer button')].find(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}&&!e.disabled).click()`);
+  await confirmGeneration();
+  if(kind==='image')await evaluate("document.querySelector('.nodeComposer .composerMore').open=true");
+}
 async function savedCanvas() { await until("document.querySelector('.saveState')?.textContent==='已保存'", 'canvas save'); return canvas(); }
 async function newBranch(type: 'imageGeneration' | 'videoGeneration', before: any) {
   await until(`document.querySelectorAll('.vue-flow__node-${type}').length===${before.nodes.filter((n: any) => n.type === type).length + 1}`, 'reuse creates one node');
@@ -75,7 +92,7 @@ async function selectSources(ids: string[]) {
   await until(`document.querySelectorAll('.vue-flow__node.selected').length===${ids.length}`, 'reuse source selection');
 }
 async function settleVideo(id: string, count: number) {
-  await until(`document.querySelector('${nodeSelector(id)} .footerHint')?.textContent.includes('fixture video failure')`, 'mock video completed');
+  await until(`document.querySelector('${nodeSelector(id)}')?.textContent.includes('fixture video failure')`, 'mock video completed');
   assert.equal(fixture.videoRequests.length, count);
 }
 
@@ -92,6 +109,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: runtime.url }); await ready();
   assert((await evaluate("document.querySelector('.promptSubmit').textContent")).includes('选择工作目录'));
+  const emptyComposerSize = await evaluate("(()=>{const r=document.querySelector('.promptComposer').getBoundingClientRect();return {width:r.width,height:r.height}})()");
   const pngPath = join(directory, '外观.png'), textPath = join(directory, '创作要求.md');
   writeFileSync(pngPath, fixturePng(1)); writeFileSync(textPath, '# 产品要求\n蓝色玻璃茶杯，背景纯白。');
   // Verify the paperclip delegates to the native file input without opening an app modal.
@@ -108,6 +126,8 @@ try {
   await removeAll();
   passed.push('JSON file picker, original structured text preview and draft restoration');
   await pickFiles([pngPath, textPath]); await count(2);
+  assert.deepEqual(await evaluate("(()=>{const r=document.querySelector('.promptComposer').getBoundingClientRect();return {width:r.width,height:r.height}})()"), emptyComposerSize, 'Attachments do not resize the composer');
+  assert.equal(await evaluate("document.querySelector('.promptComposer').innerText.includes('创作附件')"), false, 'Attachment heading is hidden');
   await pickFiles([pngPath]); await count(2);
   await evaluate("document.querySelector('button[aria-label=\"预览 创作要求.md\"]').click()");
   await until("document.querySelector('.attachmentText')?.textContent.includes('蓝色玻璃茶杯')", 'text preview');
@@ -132,7 +152,7 @@ try {
   await count(2); await Bun.sleep(450); await count(2);
   await addText('unsupported.pdf'); await count(2);
   for (let i = 0; i < 9; i++) await addText(`要求${i}.txt`);
-  await count(10);
+  await count(11);
   await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 960, deviceScaleFactor: 1, mobile: false });
   await screenshot('attachments-narrow');
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.attachmentList').getBoundingClientRect().right<=innerWidth"));
@@ -172,35 +192,34 @@ try {
   const sourceText = videoCanvas.nodes.find((n: any) => n.type === 'text' && n.data.attachmentId);
   fixture.store.saveDefaults({ text: 'vision', image: 'gpt-image', video: 'cloud-video', textMode: 'model' });
   fixture.controls.videoStatus = 'Failed'; // Local endpoint accepts the request, then settles without GPU work.
-  await click('生成图片', nodeSelector(sourceText.id) + ' .textActions');
+  await selectNode(sourceText.id); await click('生成图片', '.nodeComposer .textActions');
   const textImage = await newBranch('imageGeneration', videoCanvas);
   assert.equal(fixture.imageRequests.length, 0, 'Creating the connected node must not submit the model');
   assert.equal(textImage.data.prompt, '');
   assert((await savedCanvas()).edges.some((e: any) => e.source === sourceText.id && e.target === textImage.id && e.targetHandle === 'prompt'));
-  await click('生成图片', nodeSelector(textImage.id) + ' .nodeFooter');
-  await until(`!!document.querySelector('${nodeSelector(textImage.id)} .candidate')`, 'image from attached text');
+  await generateNode(textImage.id,'image');
+  await until(`!!document.querySelector('.nodeComposer .candidate')`, 'image from attached text');
   assert.equal(fixture.imageRequests.length, 1);
   assert.equal(fixture.imageRequests[0].prompt.match(/蓝色玻璃茶杯/g).length, 1);
   assert.equal(fixture.imageRequests[0].references, undefined);
 
   let before = await savedCanvas();
-  await click('生成视频', nodeSelector(sourceText.id) + ' .textActions');
+  await selectNode(sourceText.id); await click('生成视频', '.nodeComposer .textActions');
   const textVideo = await newBranch('videoGeneration', before);
   assert.equal(fixture.videoRequests.length, 0);
-  await evaluate(`document.querySelector('${nodeSelector(textVideo.id)} [aria-label="编辑视频参数"]').click()`);
-  await click('生成视频', nodeSelector(textVideo.id) + ' .generationPanel');
+  await generateNode(textVideo.id,'video');
   await settleVideo(textVideo.id, 1);
   assert.equal(fixture.videoRequests[0].prompt.match(/蓝色玻璃茶杯/g).length, 1);
   assert.equal(fixture.videoRequests[0].images, undefined);
   passed.push('Text attachment quick actions create connected image/video nodes and submit their text without copying prompts');
 
   before = await savedCanvas();
-  await click('转视频', nodeSelector(sourceImage.id) + ' .imageTools');
+  await selectNode(sourceImage.id); await click('转视频', '.nodeComposer .imageTools');
   const imageVideo = await newBranch('videoGeneration', before);
   assert.equal(fixture.videoRequests.length, 1);
-  await evaluate(`document.querySelector('${nodeSelector(imageVideo.id)} [aria-label="编辑视频描述"]').click()`);
-  await fillNode(nodeSelector(imageVideo.id) + ' .genPrompt', '保持杯子外观，镜头缓慢推进');
-  await click('生成视频', nodeSelector(imageVideo.id) + ' .generationPanel');
+  await selectNode(imageVideo.id);
+  await fillNode('.nodeComposer .genPrompt', '保持杯子外观，镜头缓慢推进');
+  await generateNode(imageVideo.id,'video');
   await settleVideo(imageVideo.id, 2);
   assert.equal(fixture.videoRequests[1].images[0].role, 'first_frame');
   const preparedImageFrame = Buffer.from(fixture.videoRequests[1].images[0].url.split(',')[1], 'base64');
@@ -215,17 +234,15 @@ try {
   const mixedEdges = (await savedCanvas()).edges.filter((e: any) => e.target === mixedImage.id);
   assert.deepEqual(mixedEdges.map((e: any) => e.targetHandle).sort(), ['prompt', 'reference']);
   assert.equal(fixture.imageRequests.length, 1);
-  await fillNode(nodeSelector(sourceText.id) + ' textarea', '翠绿陶瓷茶杯，背景纯白。');
-  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]').click()`);
-  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceSection summary').click()`);
-  await until(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceList')?.textContent.includes('翠绿陶瓷茶杯')`, 'live text reuse');
+  await selectNode(sourceText.id);
+  await fillNode('.nodeComposer textarea[aria-label="文本内容"]', '翠绿陶瓷茶杯，背景纯白。');
+  await selectNode(mixedImage.id);
+  await until(`document.querySelector('.nodeComposer .inputReferences')?.textContent.includes('翠绿陶瓷茶杯')`, 'live text reuse');
   await savedCanvas(); await send('Page.reload'); await Bun.sleep(300);
-  await until(`!!document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]')`, 'image editor restored closed');
-  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} [aria-label="编辑图片描述"]').click()`);
-  await evaluate(`document.querySelector('${nodeSelector(mixedImage.id)} .referenceSection summary').click()`);
-  await until(`document.querySelectorAll('${nodeSelector(mixedImage.id)} .referenceList article').length===2`, 'reuse references survive restart');
-  await click('生成图片', nodeSelector(mixedImage.id) + ' .nodeFooter');
-  await until(`!!document.querySelector('${nodeSelector(mixedImage.id)} .candidate')`, 'mixed reference generation');
+  await selectNode(mixedImage.id);
+  await until(`document.querySelectorAll('.nodeComposer .referenceList article').length===2`, 'reuse references survive restart');
+  await generateNode(mixedImage.id,'image');
+  await until(`!!document.querySelector('.nodeComposer .candidate')`, 'mixed reference generation');
   assert.deepEqual(fixture.imageRequests[1].references, [fixturePng(1).toString('base64')]);
   assert.equal(fixture.imageRequests[1].prompt.match(/翠绿陶瓷茶杯/g).length, 1);
   assert(!fixture.imageRequests[1].prompt.includes('蓝色玻璃茶杯'));
@@ -235,8 +252,7 @@ try {
   before = await savedCanvas();
   await selectSources([sourceImage.id, sourceText.id]); await click('生成视频', '.selectionToolbar');
   const mixedVideo = await newBranch('videoGeneration', before);
-  await evaluate(`document.querySelector('${nodeSelector(mixedVideo.id)} [aria-label="编辑视频参数"]').click()`);
-  await click('生成视频', nodeSelector(mixedVideo.id) + ' .generationPanel'); await settleVideo(mixedVideo.id, 3);
+  await generateNode(mixedVideo.id,'video'); await settleVideo(mixedVideo.id, 3);
   const preparedMixedFrame = Buffer.from(fixture.videoRequests[2].images[0].url.split(',')[1], 'base64');
   assert.deepEqual([preparedMixedFrame.readUInt32BE(16), preparedMixedFrame.readUInt32BE(20)], [1280, 720]);
   assert.equal(fixture.videoRequests[2].prompt.match(/翠绿陶瓷茶杯/g).length, 1);
@@ -255,7 +271,12 @@ try {
   await until("document.querySelector('.promptSubmit').textContent.includes('重试打开创作') && !document.querySelector('.promptSubmit').disabled", 'lost creation response');
   await count(2); assert.equal(await evaluate("document.querySelector('.promptComposer textarea').value"), '生成参考商品图片');
   await reload(); await count(2); await click('重试打开创作', '.promptComposer');
-  await until("!!document.querySelector('.candidate')", 'image generation');
+  await until("!!document.querySelector('.vue-flow__node-imageGeneration')", 'image generation canvas');
+  const imageCanvasForResults = await canvas();
+  const imageGeneration = imageCanvasForResults.nodes.find((n: any) => n.type === 'imageGeneration');
+  await selectNode(imageGeneration.id);
+  await evaluate("document.querySelector('.nodeComposer .composerMore').open=true");
+  await until("!!document.querySelector('.nodeComposer .candidate')", 'image generation');
   assert.equal(fixture.imageRequests.length, imagesBeforeCreation + 1);
   assert.deepEqual(fixture.imageRequests.at(-1).references, [fixturePng(1).toString('base64')]);
   assert(fixture.imageRequests.at(-1).prompt.includes('蓝色玻璃茶杯'));

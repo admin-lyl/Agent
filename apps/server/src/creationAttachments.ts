@@ -4,14 +4,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { attachmentFileError, attachmentLimits, isTextAttachment, type CreationAttachment } from '../../../shared/creationAttachments';
+import { attachmentFileError, isTextAttachment, type CreationAttachment } from '../../../shared/creationAttachments';
 import { modelError } from './modelStore';
 import { isWithin } from './assets';
 
 export const attachmentIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
-export const attachmentIdsSchema = z.array(attachmentIdSchema).max(attachmentLimits.count).refine(ids => new Set(ids).size === ids.length, '请勿重复引用同一附件');
-export const attachmentSchema = z.object({ id: attachmentIdSchema, name: z.string().min(1).max(255), kind: z.enum(['image','text']), mimeType: z.string().max(80), size: z.number().int().positive().max(attachmentLimits.imageBytes) }).strict();
-export const attachmentsSchema = z.array(attachmentSchema).max(attachmentLimits.count);
+export const attachmentIdsSchema = z.array(attachmentIdSchema).refine(ids => new Set(ids).size === ids.length, '请勿重复引用同一附件');
+export const attachmentSchema = z.object({ id: attachmentIdSchema, name: z.string().min(1).max(255), kind: z.enum(['image','text']), mimeType: z.string().max(80), size: z.number().int().positive() }).strict();
+export const attachmentsSchema = z.array(attachmentSchema);
 export type TextImage = { mimeType: string; data: string };
 type LoadedAttachment = CreationAttachment & { content: Buffer; text?: string };
 
@@ -72,7 +72,7 @@ export function createAttachmentStore(db: Database, dataDirectory: string) {
     db.query('INSERT OR IGNORE INTO creation_attachments VALUES(?,?)').run(id, JSON.stringify(meta));
     return meta;
   }
-  function prepare(ids: string[] | undefined, prompt: string, maxLength: number, useImages = true) {
+  function prepare(ids: string[] | undefined, prompt: string, maxLength = Number.POSITIVE_INFINITY, useImages = true) {
     const files = load(ids);
     const combined = [prompt, ...files.filter(file => file.kind === 'text').map(file => `参考文本「${file.name}」：\n${file.text}`)].join('\n\n');
     if (combined.length > maxLength) throw modelError('ATTACHMENT_CONTEXT_TOO_LONG', `描述与文本附件合计不能超过 ${maxLength} 字符，请精简附件或描述`);
@@ -103,7 +103,7 @@ export function createAttachmentStore(db: Database, dataDirectory: string) {
 }
 export type CreationAttachmentStore = ReturnType<typeof createAttachmentStore>;
 export function installCreationAttachments(app: Express, store: CreationAttachmentStore) {
-  app.post('/api/creation-attachments', express.raw({ type: 'application/octet-stream', limit: attachmentLimits.imageBytes }), (req, res) => {
+  app.post('/api/creation-attachments', express.raw({ type: 'application/octet-stream', limit: '1gb' }), (req, res) => {
     if (!Buffer.isBuffer(req.body)) throw modelError('ATTACHMENT_BODY', '请上传文件内容');
     res.status(201).json({ code: 201, data: store.save(String(req.query.name || ''), req.body), message: '附件已添加' });
   });

@@ -86,6 +86,12 @@ async function saved() {
   return storedCanvas();
 }
 async function chooseModel(selector: string, label: string) { await pointerClick(selector); await until(`[...document.querySelectorAll('.el-select-dropdown__item')].some(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)}))`,'model option'); await evaluate(`[...document.querySelectorAll('.el-select-dropdown__item')].find(e=>e.getClientRects().length&&e.textContent.includes(${JSON.stringify(label)})).click()`); }
+async function generateThroughPreview(label: string) {
+  await click(label,'.nodeComposer');
+  await until(`[...document.querySelectorAll('.el-dialog')].some(e=>e.getClientRects().length&&e.textContent.includes('核对生成提交计划'))`,'generation submission preview');
+  await click('确认并生成','.el-dialog__footer');
+  await until(`![...document.querySelectorAll('.el-dialog')].some(e=>e.getClientRects().length&&e.textContent.includes('核对生成提交计划'))`,'generation preview closes after confirmation');
+}
 try {
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await Bun.sleep(100);
@@ -174,6 +180,7 @@ try {
   passed.push('At 45% zoom, ports remain visible and the anchored composer follows a node during drag');
   await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
   await until(`document.querySelectorAll('.nodeComposer .referenceList article').length===2`,'two input cards');
+  assert((await evaluate(`document.querySelector('.nodeComposer .referenceSection').textContent`)).includes('不支持直接传入角色多视图'));
   assert((await evaluate(`document.querySelector('.nodeComposer .inputReferences').textContent`)).includes('尚未就绪'));
   const dom=await send('DOM.getDocument');const input=await send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:node('A')+' input[type=file]'});
   await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[aFile]});
@@ -181,7 +188,7 @@ try {
   await until(`!document.querySelector('.nodeComposer .inputReferences .referenceError')`,'live input updates');
   await screenshot('live-multiple-references');
   await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
-  await click('生成视频','.nodeComposer');for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
+  await generateThroughPreview('生成视频');for(let i=0;i<100&&!fixture.videoRequests.length;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests.length,1);assert.equal(fixture.videoRequests[0].images.length,2);
   assert.equal(fixture.videoRequests[0].images[0].url,'data:image/png;base64,'+aBytes.toString('base64'));
   assert.equal(fixture.videoRequests[0].images[1].url,'data:image/png;base64,'+bBytes.toString('base64'));
@@ -191,13 +198,13 @@ try {
   await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
   await evaluate(`document.querySelectorAll('.nodeComposer .referenceList button[title="向前移动引用"]')[1].click()`);
   await evaluate(`document.querySelector('.nodeComposer .referenceSection summary').click()`);
-  await click('生成视频','.nodeComposer');for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
+  await generateThroughPreview('生成视频');for(let i=0;i<100&&fixture.videoRequests.length<2;i++)await Bun.sleep(100);
   assert.equal(fixture.videoRequests[1].images[0].url,'data:image/png;base64,'+bBytes.toString('base64'));
   assert.equal(fixture.videoRequests[1].images[0].role,'first_frame');assert.equal(fixture.videoRequests[1].images[1].role,'last_frame');
   await until(`!document.querySelector('.nodeComposer .sendButton')?.classList.contains('is-loading')`,'second video settles');
   passed.push('Reordering reference cards changes first/last roles in the actual provider request');
   await pointerClick(node('G')+' .titleBar');await until(`!!document.querySelector('.nodeComposer .imageEditPanel')`,'image composer');
-  await click('生成图片','.nodeComposer');
+  await generateThroughPreview('生成图片');
   await openMoreOperations();
   await until(`document.querySelectorAll('.nodeComposer .composerMoreBody .candidate').length===2`,'two edited images');
   assert.equal(fixture.imageRequests.at(-1).references[0],aBytes.toString('base64'));
@@ -210,6 +217,12 @@ try {
   await evaluate(`document.querySelector('.nodeComposer .composerMore').open=false`);
   await assertNoImagePreview();
   await selectMediaNode('A');await assertNoImagePreview();
+  await until(`!!document.querySelector('.nodeComposer .assetComposer')`,'image material composer');
+  assert.equal(await evaluate(`!!document.querySelector('.selectionToolbar')`), false, 'Single image material uses one anchored editor');
+  await evaluate(`document.querySelector('.nodeComposer .composerHead button').click()`);
+  await until(`getComputedStyle(document.querySelector('.nodeComposer')).display==='none'`,'material composer closes');
+  await selectMediaNode('A');
+  await until(`!!document.querySelector('.nodeComposer .assetComposer')`,'image material composer reopens');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Shift',code:'ShiftLeft',modifiers:8});await selectMediaNode('B',8);await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Shift',code:'ShiftLeft'});await assertNoImagePreview();
   await until("document.querySelectorAll('.vue-flow__node.selected').length===2&&!!document.querySelector('.selectionHandle')",'multi selection');
   await drag('.selectionHandle',node('G')+' .titleBar');
@@ -235,7 +248,7 @@ try {
   await until(`!!document.querySelector('.nodeComposer .generationPanel')`,'new branch settings');
   await chooseModel('.nodeComposer .paramRow .el-select__wrapper','云端视频模型');
   await fill('.nodeComposer textarea[aria-label="视频生成提示词"]','让选中的候选画面动起来');
-  await click('生成视频','.nodeComposer');
+  await generateThroughPreview('生成视频');
   for(let i=0;i<100&&fixture.videoRequests.length<3;i++)await Bun.sleep(100);
   const outputBytes=Buffer.from(await (await fetch(fixture.runtime.url+output)).arrayBuffer());
   const expectedBranchFrame=await inspectFrame(outputBytes,'16:9',{fitMode:'cover',cropX:0.5,cropY:0.5});
@@ -273,7 +286,7 @@ try {
   await click('编辑图片','.nodeComposer');await until("document.querySelector('.imageEditor canvas')?.width===240",'mask editor');await Bun.sleep(350);await click('局部重绘','.imageEditor');
   await pointerClick('.imageEditor canvas');await fill('.imageEditor textarea','将选中部分改为柔和的红色');await click('创建编辑节点','.el-dialog');await until("!document.querySelector('.imageEditor')",'masked node created');
   doc=await saved();const masked=doc.nodes.find((n:any)=>n.data.imageEdit?.mode==='inpaint');assert(masked);assert.equal(masked.data.imageEdit.sourceUrl,doc.nodes.find((n:any)=>n.id==='G').data.url);
-  await pointerClick(node(masked.id)+' .titleBar');await click('生成图片','.nodeComposer');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'masked edit result');
+  await pointerClick(node(masked.id)+' .titleBar');await generateThroughPreview('生成图片');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'masked edit result');
   const maskedRequest=fixture.imageRequests.at(-1);assert(maskedRequest.mask);assert.equal(maskedRequest.references[0],outputBytes.toString('base64'));
   // Decode alpha in the browser, so a blank or opaque mask cannot accidentally pass.
   const alpha=await evaluate(`(async()=>{const img=new Image();img.src=${JSON.stringify(masked.data.imageEdit.maskUrl)};await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return [x.getImageData(0,0,1,1).data[3],x.getImageData(120,80,1,1).data[3]]})()`);
@@ -284,7 +297,7 @@ try {
   await click('编辑图片','.nodeComposer');await until("document.querySelector('.imageEditor canvas')?.width===240",'expand editor');await Bun.sleep(350);await click('扩图','.imageEditor');await click('创建编辑节点','.el-dialog');await until("!document.querySelector('.imageEditor')",'expansion node');
   doc=await saved();const expanded=doc.nodes.find((n:any)=>n.data.imageEdit?.mode==='expand');assert(expanded);
   const expandedImage=Buffer.from(await (await fetch(fixture.runtime.url+expanded.data.imageEdit.sourceUrl)).arrayBuffer());assert.equal(expandedImage.readUInt32BE(16),360);assert.equal(expandedImage.readUInt32BE(20),240);
-  await pointerClick(node(expanded.id)+' .titleBar');await click('生成图片','.nodeComposer');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'expanded edit result');assert(fixture.imageRequests.at(-1).mask);
+  await pointerClick(node(expanded.id)+' .titleBar');await generateThroughPreview('生成图片');await openMoreOperations();await until(`!!document.querySelector('.nodeComposer .composerMoreBody .candidate')`,'expanded edit result');assert(fixture.imageRequests.at(-1).mask);
   await screenshot('image-edit-branches');passed.push('Expansion creates a padded image with matching transparent-area mask and submits both to GPT image editing');
   assert.deepEqual(errors,[]);
   writeFileSync(join(artifacts,'result.json'),JSON.stringify({passed,errors,imageRequests:fixture.imageRequests.length,videoRequests:fixture.videoRequests.length},null,2));

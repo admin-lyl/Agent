@@ -640,6 +640,13 @@ export function createProductionManager(options: {
       let referenceImageName = typeof shot.referenceImageName === "string" ? shot.referenceImageName : undefined;
       let lastFrame: ImageReference | undefined;
       const inputNode = shot.generationNodeId ? document?.nodes?.find(node => node.id === shot.generationNodeId) : undefined;
+      if(inputNode&&!inputNode.data?.agentManaged&&(existingFile||existingAsset)){
+        if(inputNode.data?.assetNeedsUpdate)
+          throw Object.assign(new Error(`镜头 ${index+1} 的资产或分镜图待更新，请先生成并采用当前视频后再合成`),{status:409});
+        const current=options.validateCanvasVideo?.(project.id,canvas.id,inputNode.id!,referenceImageUrl);
+        if(current&&inputNode.data?.assetBindingSignature!==current)
+          throw Object.assign(new Error(`镜头 ${index+1} 的资产或分镜图待更新，请先生成并采用当前视频后再合成`),{status:409});
+      }
       if (inputNode && (!existingFile && !existingAsset || forceRegenerate)) {
         const resolved = generationInputs((document?.nodes || []).filter((node): node is typeof node & { id: string } => !!node.id), (document?.edges || []) as InputEdge[], inputNode.id!, prompt);
         if (resolved.images.length > 2) throw new Error(`镜头 ${index + 1} 的首尾帧最多使用两张图片`);

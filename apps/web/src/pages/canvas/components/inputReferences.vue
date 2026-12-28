@@ -19,13 +19,13 @@ import { computed, ref } from 'vue';
 import { useVueFlow } from '@vue-flow/core';
 import { canvasInputs, referenceError, type CanvasInput } from '../../../../../../shared/canvasInputs';
 import type { H3NodeData } from '../nodeSpecs';
-const props = defineProps<{ id: string; data: H3NodeData; adapter?: string; modelKey?: string; video?: boolean; disabled?: boolean }>();
+const props = defineProps<{ id: string; data: H3NodeData; adapter?: string; modelKey?: string; routeParams?: Record<string, unknown>; video?: boolean; disabled?: boolean }>();
 const flow = useVueFlow();
 const dragKey = ref('');
 const items = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id));
 const fixed = computed(() => props.data.referenceMode === 'fixed' || (props.data.referenceMode !== 'live' && !!props.data.referenceImageUrl));
 const valueOf = (item: CanvasInput) => item.kind === 'image' ? item.url : item.text;
-const error = computed(() => items.value.some(item => !valueOf(item)) ? '引用素材尚未就绪，补充后才能生成。' : props.adapter ? referenceError(props.adapter, props.modelKey || '', props.video ? 'video' : 'image', items.value.filter(item => item.kind === 'image').length) : '');
+const error = computed(() => items.value.some(item => !valueOf(item)) ? '引用素材尚未就绪，补充后才能生成。' : props.adapter ? referenceError(props.adapter, props.modelKey || '', props.video ? 'video' : 'image', items.value.filter(item => item.kind === 'image').length, props.routeParams) : '');
 function imageRole(item: CanvasInput) { return items.value.filter(input => input.kind === 'image').indexOf(item) === 0 ? '首帧' : '尾帧'; }
 function toggleMode() { if (!props.disabled) props.data.referenceMode = fixed.value ? 'live' : 'fixed'; }
 function move(key: string, index: number) {

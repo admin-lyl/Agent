@@ -63,10 +63,11 @@
           </div>
           <form v-show="creationEntry === 'conversation'" id="conversation-entry-panel" role="tabpanel" aria-labelledby="conversation-entry-tab" class="promptComposer" :class="{ draggingAttachments }" @submit.prevent="startCreating" @click="focusComposer" @dragenter="dragAttachments" @dragover="dragAttachments" @dragleave="leaveAttachments" @drop="dropAttachments">
             <div v-if="draggingAttachments" class="attachmentDropOverlay">松开添加图片或文本附件</div>
-            <creationAttachments ref="attachmentsRef" v-model="attachments" v-model:use-images="useAttachmentImages" :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @busy="attachmentsBusy = $event" />
+            <creationAttachments ref="attachmentsRef" v-model="attachments" v-model:use-images="useAttachmentImages" compact :disabled="creating || !!imageCreation || !!agentCreation || !studioReadyState" @busy="attachmentsBusy = $event" />
             <textarea
               ref="promptEl"
               v-model="prompt"
+              :class="{ withAttachments: attachments.length || attachmentsBusy }"
               :placeholder="creationCopy.placeholder"
               :aria-label="generationType === 'agent' ? 'Agent 创作需求' : generationType === 'image' ? '图片创作描述' : '视频创作描述'"
               :disabled="creating || !!imageCreation || !!agentCreation"
@@ -963,9 +964,11 @@ onBeforeUnmount(() => {
 .attachmentButton:disabled { opacity: .45; cursor: default; }
 .attachmentButton:focus-visible { outline: 2px solid var(--h3-accent); outline-offset: 2px; }
 .attachmentDropOverlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; border: 1px dashed var(--h3-accent); border-radius: inherit; background: color-mix(in srgb, var(--h3-surface-raised) 94%, transparent); color: var(--h3-text); font-size: 14px; pointer-events: none; }
-.attachmentModelHint { margin: 6px 0 12px; color: var(--h3-warning); font-size: 11px; line-height: 1.6; }
+.attachmentModelHint { position:absolute; z-index:1; top:54px; left:18px; right:18px; margin:0; color:var(--h3-warning); font-size:11px; line-height:1.4; pointer-events:none; }
 .promptComposer:focus-within { border-color: var(--h3-accent-border); box-shadow: 0 0 0 3px color-mix(in srgb, var(--h3-accent) 4%, transparent), 0 8px 24px #00000014; }
 .promptComposer textarea { display: block; width: 100%; min-height: 88px; padding: 0; border: 0; outline: none; background: transparent; color: var(--h3-text); font: inherit; font-size: 14px; line-height: 1.8; resize: none; }
+.promptComposer :deep(.creationAttachments.compact) { position:absolute; top:12px; left:18px; width:calc(100% - 36px); }
+.promptComposer textarea.withAttachments { height:88px; min-height:88px; padding-top:42px; box-sizing:border-box; }
 .promptComposer textarea::placeholder { color: var(--h3-text-muted); }
 .promptFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 14px; }
 .promptTools { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1066,6 +1069,8 @@ onBeforeUnmount(() => {
   .heroSection h1 { font-size: 26px; }
   .heroCopy { min-height: 48px; margin-bottom: 20px; font-size: 12px; }
   .promptComposer { padding: 14px 12px 10px; }
+  .promptComposer :deep(.creationAttachments.compact) { top:8px; left:12px; width:calc(100% - 24px); }
+  .attachmentModelHint { top:48px; left:12px; right:12px; }
   .promptTools { gap: 6px; }
   .workspaceChip { max-width: 124px; }
   .promptMeta { flex-direction: column; align-items: flex-start; }

@@ -11,17 +11,10 @@
       @dblclick.stop
       @contextmenu.prevent.stop>
       <div class="toolbarActions">
-        <el-button v-if="selectedImage" text @click="actions?.editImage(selectedImage.id)">编辑图片</el-button>
         <template v-if="canReuse">
-          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入图片生成`" @click="actions?.branchInputs(selected.map(node => node.id), 'imageGeneration')">{{ selectedImage ? '图生图' : '生成图片' }}</el-button>
-          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入视频生成，图片作为首尾帧`" @click="actions?.branchInputs(selected.map(node => node.id), 'videoGeneration')">{{ selectedImage ? '转视频' : '生成视频' }}</el-button>
+          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入图片生成`" @click="actions?.branchInputs(selected.map(node => node.id), 'imageGeneration')">生成图片</el-button>
+          <el-button text :title="`将选中的 ${selected.length} 个素材自动带入视频生成，图片作为首尾帧`" @click="actions?.branchInputs(selected.map(node => node.id), 'videoGeneration')">生成视频</el-button>
           <span class="toolbarDivider" />
-        </template>
-        <template v-if="selectedMedia">
-          <el-button v-if="selectedMedia.data.url" text @click="actions?.saveNodeToAssets(selectedMedia.id)">添加到素材库</el-button>
-          <el-button text @click="actions?.pickAssetForNode(selectedMedia.id)">从素材库选择</el-button>
-          <el-button text @click="actions?.replaceNodeMedia(selectedMedia.id)">{{ selectedMedia.data.url ? '替换' : '上传' }}{{ selectedMedia.type === 'video' ? '视频' : '图片' }}</el-button>
-          <span class="toolbarDivider" aria-hidden="true" />
         </template>
         <template v-if="canArrange">
         <el-button text :icon="IconLayoutColumns" :disabled="!canArrange" @click="emit('arrange', 'horizontal')">水平排列</el-button>
@@ -43,6 +36,7 @@
 import { computed, inject } from "vue";
 import { canvasNodeActionsKey } from '../canvasContext';
 import { reusableInputKind } from '../../../../../../shared/canvasInputs';
+import { canArrangeNodes, canGroupNodes, type ArrangeNode } from '../arrange';
 import { getRectOfNodes, useVueFlow } from "@vue-flow/core";
 import {
   IconBoxMultiple,
@@ -64,14 +58,12 @@ const emit = defineEmits<{
 }>();
 const flow = useVueFlow();
 const selected = computed(() => flow.getSelectedNodes.value);
-const visible = computed(() => selected.value.length > 1 || selectedMedia.value !== undefined || selected.value.length === 1 && ['unknown', 'canvasGroup'].includes(selected.value[0]?.type || ''));
-const canArrange = computed(() => selected.value.length > 1);
+const visible = computed(() => selected.value.length > 1 || selected.value.length === 1 && ['unknown', 'canvasGroup'].includes(selected.value[0]?.type || ''));
+const canArrange = computed(() => canArrangeNodes(selected.value as unknown as ArrangeNode[],flow.getNodes.value as unknown as ArrangeNode[]));
 const actions = inject(canvasNodeActionsKey);
-const selectedMedia = computed(() => selected.value.length === 1 && ['image', 'video'].includes(selected.value[0]?.type || '') ? selected.value[0] : undefined);
 const canReuse = computed(() => selected.value.length > 0 && selected.value.every(node => reusableInputKind(node)));
-const selectedImage = computed(() => selected.value.length === 1 && ['image', 'imageGeneration'].includes(selected.value[0]?.type || '') && selected.value[0]?.data.url ? selected.value[0] : undefined);
 const hasGroup = computed(() => selected.value.some((node) => node.type === "canvasGroup"));
-const canGroup = computed(() => selected.value.filter((node) => node.type !== "canvasGroup").length > 1);
+const canGroup = computed(() => canGroupNodes(selected.value as unknown as ArrangeNode[],flow.getNodes.value as unknown as ArrangeNode[]));
 
 const toolbarStyle = computed(() => {
   const nodes = selected.value;
@@ -79,7 +71,7 @@ const toolbarStyle = computed(() => {
   const rect = getRectOfNodes(nodes);
   const topPoint = flow.flowToScreenCoordinate({ x: rect.x + rect.width / 2, y: rect.y });
   const bottomPoint = flow.flowToScreenCoordinate({ x: rect.x + rect.width / 2, y: rect.y + rect.height });
-  const halfWidth = Math.min((window.innerWidth - 24) / 2, canArrange.value ? 460 : canReuse.value ? 320 : selectedMedia.value ? 230 : 130);
+  const halfWidth = Math.min((window.innerWidth - 24) / 2, canArrange.value ? 460 : canReuse.value ? 320 : 130);
   const toolbarHeight = document.querySelector<HTMLElement>(".selectionToolbar")?.offsetHeight || 48;
   const safeTop = 64;
   const safeBottom = window.innerHeight - 56;

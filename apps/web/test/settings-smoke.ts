@@ -268,6 +268,41 @@ try {
   }
 
   await selectCategory("文本模型");
+  const duplicateUrl = `${mock.url}CaseSensitiveService/v1`;
+  const duplicates = [];
+  for (const name of ['旧连接甲', '另一个账户']) duplicates.push(await api('/api/settings/providers', {
+    name, providerType: 'custom', location: 'local', baseUrl: duplicateUrl, authType: 'bearer', credentialAction: 'replace', credential: 'fixture-' + name,
+    models: [{ modelKey: 'ui-text', displayName: '旧模型', routes: [{ taskType: 'text', adapterType: 'openai-chat' }] }],
+  }));
+  await click('关闭');await openSettings();
+  await until("[...document.querySelectorAll('.providerCard')].filter(card => card.textContent.includes('疑似重复连接')).length === 2", 'Same-address historical connections were not identified');
+  const beforeDuplicates = await api('/api/settings/providers');
+  await click('添加供应商 / 复用连接');await click('自定义 API', '.el-dialog');
+  await fill('.editorCard input[placeholder="https://api.siliconflow.cn/v1"]', duplicateUrl + '/');
+  await until("document.querySelectorAll('.connectionSuggestions button').length === 2", 'New connection did not suggest saved connections');
+  for (const width of [1440, 1024, 768, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await Bun.sleep(100);
+    assert(await evaluate("(() => { const item=document.querySelector('.connectionSuggestions'); const box=item.getBoundingClientRect(); return box.left>=0 && box.right<=innerWidth+1 && item.scrollWidth<=item.clientWidth+1; })()"), `Connection suggestions overflow at ${width}px`);
+    await screenshot(`connection-suggestions-${width}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await fill('.editorCard input[placeholder="https://api.siliconflow.cn/v1"]', duplicateUrl.replace('CaseSensitive', 'casesensitive'));
+  await until("!document.querySelector('.connectionSuggestions')", 'Different service path case was treated as a duplicate');
+  await fill('.editorCard input[placeholder="https://api.siliconflow.cn/v1"]', duplicateUrl);
+  await click('打开连接：旧连接甲', '.connectionSuggestions');
+  await until("document.querySelector('.modelRow')?.textContent.includes('旧模型')", 'Saved connection was not opened for model reuse');
+  assert.deepEqual(await api('/api/settings/providers'), beforeDuplicates, 'Opening a connection modified historical IDs or configuration');
+  await click('返回列表');
+  passed.push('Same-address connections show warnings and explicit reuse at four widths; case-sensitive paths stay separate and history is unchanged');
+  for (const provider of duplicates) {
+    for (const model of provider.models) {
+      const response = await fetch(runtime!.url + '/api/settings/models/' + model.id, { method: 'DELETE' });
+      assert(response.ok, 'Could not remove an isolated model fixture');
+    }
+    const response = await fetch(runtime!.url + '/api/settings/providers/' + provider.id, { method: 'DELETE' });
+    assert(response.ok, 'Could not remove an isolated connection fixture');
+  }
   await click("连接本地模型");
   await until("document.querySelectorAll('.localServices button').length === 3", "Text services were not filtered");
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.localServices strong')].map(item => item.textContent)"), ["Ollama", "LM Studio", "本地 Qwen 分镜服务"]);

@@ -3,6 +3,7 @@
     <div v-if="plan" class="generationPreview">
       <strong>{{ plan.taskType==='image'?'分镜图':'视频' }} · {{ plan.modelName }}</strong>
       <p v-if="plan.videoReferenceNote">{{ plan.videoReferenceNote }}</p>
+      <p v-if="plan.characterReferenceNote">{{ plan.characterReferenceNote }}</p>
       <div class="references"><div v-for="(reference,index) in plan.references" :key="reference.url"><el-image :src="reference.url" fit="contain" :preview-src-list="plan.references.map(item=>item.url)" :initial-index="index" preview-teleported /><strong>{{ reference.role }}</strong><small>{{ reference.name }}</small></div></div>
       <p v-if="!plan.references.length">本次没有图片参考。</p>
       <details open><summary>实际参数</summary><pre>{{ JSON.stringify(plan.params,null,2) }}</pre></details>

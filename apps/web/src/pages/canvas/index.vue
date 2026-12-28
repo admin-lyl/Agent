@@ -255,7 +255,7 @@ import {
   type NodeType,
 } from "./nodeSpecs";
 import { compactNodeWidth, createNode, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, storedNodeWidth, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
-import { arrangeSelection, layoutCanvas, planCanvasLayout, type ArrangeNode } from "./arrange";
+import { arrangeSelection, canArrangeNodes, canGroupNodes, layoutCanvas, planCanvasLayout, planSelectionGroup, type ArrangeNode } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { createHistoryDocument } from './historyDocument';
 import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
@@ -288,7 +288,7 @@ let observedComposerElement: HTMLElement | undefined;
 let observedNodeElement: HTMLElement | undefined;
 const observedBoundsElements = new Set<HTMLElement>();
 const composerSelection = computed(() => flow.getSelectedNodes.value.length === 1 ? flow.getSelectedNodes.value[0] : undefined);
-const composerVisible = computed(() => activeView.value === 'canvas' && !!composerSelection.value && !['unknown', 'canvasGroup', 'image', 'video'].includes(composerSelection.value.type || ''));
+const composerVisible = computed(() => activeView.value === 'canvas' && !!composerSelection.value && !['unknown', 'canvasGroup'].includes(composerSelection.value.type || ''));
 const composerHasExtras = computed(() => ['imageGeneration', 'videoGeneration', 'storyboardShot', 'videoMerge'].includes(composerSelection.value?.type || '') || !!composerSelection.value?.data.agentKind);
 const composerTitle = computed(() => String(composerSelection.value?.data.label || '节点'));
 const composerStatus = computed(() => String(composerSelection.value?.data.message || composerSelection.value?.data.taskStatus || ''));
@@ -685,7 +685,7 @@ const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument(
   nodes.value = parsed.nodes.map(normalizeCanvasNode);
   edges.value = parsed.edges as CanvasEdge[];
   if (parsed.viewport && Number.isFinite(parsed.viewport.x) && Number.isFinite(parsed.viewport.y) && Number.isFinite(parsed.viewport.zoom)) {
-    flow.setViewport(parsed.viewport);
+    await flow.setViewport(parsed.viewport);
   }
   await nextTick();
   lastAgentGeometry = JSON.stringify(nodes.value.filter(node => node.data.agentManaged).map(node => [node.id,node.parentNode,node.data.layoutCollapsed,node.data.shotNumber,node.data.layoutSize]));
@@ -1374,16 +1374,18 @@ function onPaneContextMenu(event: MouseEvent) {
 function onSelectionContextMenu({ event, nodes: selection }: { event: MouseEvent; nodes: GraphNode[] }) {
   event.preventDefault();
   const mediaCount = selection.filter((node) => typeof node.data?.url === "string" && !!node.data.url).length;
+  const canArrange=canArrangeNodes(selection as unknown as ArrangeNode[],nodes.value as unknown as ArrangeNode[]);
+  const canGroup=canGroupNodes(selection as unknown as ArrangeNode[],nodes.value as unknown as ArrangeNode[]);
   showContextMenu(event.clientX, event.clientY, [
     { key: "duplicate", label: "创建副本" },
     { key: "compact", label: "整理为紧凑节点…" },
-    { key: "horizontal", label: "水平排列", disabled: selection.length < 2 },
-    { key: "vertical", label: "垂直排列", disabled: selection.length < 2 },
-    { key: "grid", label: "宫格排列", disabled: selection.length < 2 },
+    { key: "horizontal", label: "水平排列", disabled: !canArrange },
+    { key: "vertical", label: "垂直排列", disabled: !canArrange },
+    { key: "grid", label: "宫格排列", disabled: !canArrange },
     { key: "divider", label: "" },
     { key: "saveAsset", label: `添加到素材库${mediaCount > 1 ? `（${mediaCount} 个）` : ""}`, disabled: !mediaCount },
     { key: "divider", label: "" },
-    { key: "group", label: "打组", disabled: selection.filter((node) => node.type !== "canvasGroup").length < 2 },
+    { key: "group", label: "打组", disabled: !canGroup },
     { key: "ungroup", label: "解组", disabled: !selection.some((node) => node.type === "canvasGroup") },
     { key: "delete", label: "删除选中节点", danger: true },
   ], "selection", flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
@@ -1568,6 +1570,7 @@ function createAtCenter(type: NodeType) {
 }
 
 function deselectAll() {
+  edgeMenu.value=undefined;
   flow.removeSelectedNodes(flow.getSelectedNodes.value);
 }
 
@@ -1684,27 +1687,24 @@ function deleteSelection() {
 }
 
 function groupSelection() {
-  const selected = flow.getSelectedNodes.value.filter((node) => node.type !== "canvasGroup");
-  if (selected.length < 2) return;
+  const selected = flow.getSelectedNodes.value;
   if(selected.some(node=>node.data.agentManaged))return void ElMessage.info('工程按镜头场景分组，可让项目 Agent 调整所属场景');
-  const rect = getRectOfNodes(selected);
-  const padding = 32;
-  const header = 40;
+  const plan=planSelectionGroup(selected as unknown as ArrangeNode[],nodes.value as unknown as ArrangeNode[]);
+  if(!plan)return;
   const groupId = crypto.randomUUID();
-  const position = { x: rect.x - padding, y: rect.y - padding - header };
+  const position=plan.position;
   const group = {
     id: groupId,
     type: "canvasGroup",
     position,
-    style: { width: `${rect.width + padding * 2}px`, height: `${rect.height + padding * 2 + header}px` },
+    style: { width: `${plan.width}px`, height: `${plan.height}px` },
     data: { label: "分组", color: "#808080", opacity: 25 },
   } as CanvasNode;
-  const origins = new Map(selected.map((node) => [node.id, { ...node.position }]));
-  nodes.value = [
+  const regrouped = [
     group,
     ...nodes.value.map((node) => {
-      if (!origins.has(node.id)) return node;
-      const origin = origins.get(node.id)!;
+      if (!plan.positions.has(node.id)) return node;
+      const origin = plan.positions.get(node.id)!;
       return {
         ...node,
         parentNode: groupId,
@@ -1713,6 +1713,8 @@ function groupSelection() {
       };
     }),
   ];
+  const oldParents=new Set(plan.roots.map(node=>node.parentNode).filter((id):id is string=>!!id));
+  nodes.value=regrouped.filter(node=>!oldParents.has(node.id)||regrouped.some(child=>child.parentNode===node.id));
   ElMessage.success("已打组");
 }
 
@@ -2072,6 +2074,9 @@ function onKeydown(event: KeyboardEvent) {
   const editing = target?.closest("input, textarea, select, [contenteditable='true'], .el-select");
   if (event.key === "Control" && !editing) controlPressed.value = true;
   if (event.key === 'Escape') {
+    if(addMenu.visible){event.preventDefault();event.stopImmediatePropagation();closeAddMenu();return;}
+    if(ctxMenu.visible){event.preventDefault();event.stopImmediatePropagation();closeContextMenu();return;}
+    if(edgeMenu.value){event.preventDefault();event.stopImmediatePropagation();edgeMenu.value=undefined;return;}
     // Let an active Element Plus modal, menu, or media viewer handle its own dismissal.
     if (hasVisibleCanvasOverlay()) return;
     if (composerVisible.value) {

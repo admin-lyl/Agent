@@ -42,7 +42,7 @@ function inferredSubjects(subjects: OptimizationSubject[], prompt: string): Opti
 }
 async function optimizePrompt(store: ModelStore, input: { prompt: string; textModelId: string; options: OptimizationOptions; attachmentIds?: string[]; useAttachmentImages?: boolean }, mode: 'image' | 'video', attachments?: CreationAttachmentStore) {
   if (input.attachmentIds?.length && !attachments) throw modelError('ATTACHMENT_UNAVAILABLE', '附件服务不可用');
-  const prepared = attachments?.prepare(input.attachmentIds, input.prompt, mode === 'image' ? 12_000 : 100_000, input.useAttachmentImages !== false);
+  const prepared = attachments?.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
   const modelInput = { ...input, prompt: prepared?.prompt ?? input.prompt };
   const images = prepared?.images;
   const model = store.resolve(input.textModelId, "text");

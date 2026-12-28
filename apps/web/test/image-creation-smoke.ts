@@ -32,7 +32,7 @@ async function until(expression: string, label: string) {
     ' DRAFT: ' + await evaluate("localStorage.getItem('h3-studio-draft-v1')"));
 }
 async function click(label: string, scope = 'body') {
-  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
+  const target = `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(e=>e.getClientRects().length && (e.textContent.trim()===${JSON.stringify(label)} || e.getAttribute('aria-label')===${JSON.stringify(label)} || e.querySelector(':scope > span')?.textContent.trim()===${JSON.stringify(label)}))`;
   await until(`!!(${target}) && !(${target}).disabled`, 'Button unavailable: ' + label); await evaluate(`(${target}).click()`);
 }
 async function fill(selector: string, value: string, event = 'input') {
@@ -41,7 +41,45 @@ async function fill(selector: string, value: string, event = 'input') {
 }
 async function screenshot(name: string) { const result = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(artifacts, name + '.png'), Buffer.from(result.data, 'base64')); }
 async function reload() { await send('Page.reload'); await Bun.sleep(300); await until("document.readyState==='complete' && !document.querySelector('.appShell')?.inert", 'reload'); }
-async function openParameters() { await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`); await until(`!!(${visible('.imageSettings')})`, 'parameter panel'); }
+async function canvasNode(type: 'imageGeneration' | 'videoGeneration') {
+  const document = await storedCanvas();
+  const node = document.nodes.find((n: any) => n.type === type);
+  assert(node, `Canvas ${type} node exists`);
+  return node;
+}
+async function selectCanvasNode(id: string) {
+  const selector = `.vue-flow__node[data-id="${id}"]`;
+  await until(`!!document.querySelector(${JSON.stringify(selector + ' .titleBar')})`, 'canvas node ready: ' + id);
+  await evaluate(`document.querySelector(${JSON.stringify(selector + ' .titleBar')}).click()`);
+  await until(`document.querySelector(${JSON.stringify(selector)})?.classList.contains('selected') && !!(${visible('.nodeComposer')})`, 'node composer selected: ' + id);
+}
+async function openCanvasResults(id?: string) {
+  const node = id ? { id } : await canvasNode('imageGeneration');
+  await selectCanvasNode(node.id);
+  await evaluate(`(${visible('.nodeComposer .composerMore')}).open=true`);
+  await until(`!!(${visible('.nodeComposer .imageResultDetails')})`, 'image results opened');
+  return node;
+}
+async function confirmCanvasGeneration() {
+  await until(`[...document.querySelectorAll('.el-dialog')].some(e=>e.getClientRects().length&&e.textContent.includes('核对生成提交计划'))`, 'canvas generation preview');
+  await click('确认并生成', '.el-dialog__footer');
+}
+async function generateCanvasImage(id?: string) {
+  const node = await openCanvasResults(id);
+  await click('生成图片', '.nodeComposer');
+  await confirmCanvasGeneration();
+  return node;
+}
+async function openParameters() {
+  if (await evaluate(`!!document.querySelector('.canvasPage')`)) {
+    await openCanvasResults();
+    await evaluate(`(${visible('.nodeComposer .imageSummary')}).click()`);
+    await until(`!!(${visible('.imageSettingsPopover')})`, 'canvas parameter panel');
+  } else {
+    await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
+    await until(`!!(${visible('.imageSettings')})`, 'parameter panel');
+  }
+}
 async function chooseMode(label: string) {
   await evaluate("document.querySelector('.creationModeButton').click()");
   await until(`!!(${visible('.creationModeOption')})`, 'creation mode menu');
@@ -129,31 +167,34 @@ try {
 
   fixture.controls.imageDelay = 4000;
   await click('生成图片', '.promptComposer');
-  await until("!!document.querySelector('.canvasPage .promptSummary')", 'canvas entry');
-  assert.equal(await evaluate("document.querySelector('.vue-flow__node-imageGeneration .nodeBottomPanel') !== null"), false, 'image editor starts closed');
+  await until("!!document.querySelector('.canvasPage .vue-flow__node-imageGeneration')", 'canvas entry');
+  assert.equal(await evaluate("!!document.querySelector('.nodeComposer .imageEditPanel')"), false, 'image editor starts closed');
   await screenshot('image-generating');
   await reload();
-  await until("document.querySelectorAll('.candidate').length===4", 'four generated candidates');
+  const firstImageNode = await openCanvasResults();
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===4", 'four generated candidates');
   assert.equal(fixture.imageRequests.length, 1);
-  assert(await evaluate("(()=>{const cards=[...document.querySelectorAll('.candidate')];return cards.every(e=>Math.abs(e.getBoundingClientRect().top-cards[0].getBoundingClientRect().top)<2)&&document.querySelector('.imageCandidates').scrollWidth>document.querySelector('.imageCandidates').clientWidth})()"), 'multiple image candidates stay in one scrollable row');
+  assert(await evaluate("(()=>{const cards=[...document.querySelectorAll('.nodeComposer .candidate')];const list=document.querySelector('.nodeComposer .imageCandidates');return cards.length===4&&cards.every(e=>e.getBoundingClientRect().width>0)&&list.scrollWidth<=list.clientWidth+1})()"), 'all image candidates remain visible without horizontal overflow');
   await screenshot('image-candidates');
   passed.push('Generation opens the canvas immediately; reload tracks the same task and displays four images');
 
   await click('采用', '.candidateActions');
+  await until("document.querySelectorAll('.vue-flow__node-image').length===1", 'first image adoption');
+  await openCanvasResults(firstImageNode.id);
   await click('采用', '.candidateActions');
   await until("document.querySelectorAll('.vue-flow__node-image').length===1", 'idempotent adoption');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'adopted image save');
   const adopted = (await storedCanvas()).nodes.find((n: any) => n.type === 'image'); assert(adopted?.data.url);
   const firstUrl = adopted.data.url;
   fixture.controls.imageDelay = 100;
-  await evaluate("document.querySelector('.vue-flow__node-imageGeneration [aria-label=\"编辑图片描述\"]').click()");
-  await fill('.canvasPage .genPrompt', '第二批白猫图片');
-  await click('收起', '.vue-flow__node-imageGeneration .panelHeading');
-  await click('再生成一批', '.nodeFooter');
+  await openCanvasResults(firstImageNode.id);
+  await fill('.nodeComposer .genPrompt', '第二批白猫图片');
+  await generateCanvasImage(firstImageNode.id);
   await until("document.querySelector('select[aria-label=\"图片历史批次\"]')?.options.length===2", 'second batch');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'second batch save');
   assert.equal((await storedCanvas()).nodes.find((n: any) => n.type === 'image').data.url, firstUrl);
   await reload();
+  await openCanvasResults(firstImageNode.id);
   await until("document.querySelector('select[aria-label=\"图片历史批次\"]')?.options.length===2", 'batch history recovery');
   assert.equal(fixture.imageRequests.length, 2);
   await click('转视频', '.candidateActions');
@@ -165,13 +206,10 @@ try {
   assert((await storedCanvas()).edges.some((edge: any) => edge.target === video.id && edge.targetHandle === 'image'));
   passed.push('Adopted images stay immutable; batch history survives reload; image-to-video creates a node without submitting video');
 
-  await evaluate("document.querySelector('.vue-flow__node-videoGeneration').click()");
-  assert.equal(await evaluate("document.querySelector('.generationPanel') !== null"), false, 'selecting a video does not open its editor');
-  assert(await evaluate("document.querySelector('.vue-flow__node-videoGeneration .promptPreview') && document.querySelector('.vue-flow__node-videoGeneration .parameterSummary') && document.querySelector('.vue-flow__node-videoGeneration .nodeFooter .el-button--primary')"), 'video default card shows a prompt summary, parameter summary, and generation action');
-  await evaluate("document.querySelector('.vue-flow__node-videoGeneration [aria-label=\"编辑视频参数\"]').click()");
-  await until(`!!(${visible('.generationPanel')})`, 'video parameters');
-  assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node-videoGeneration .nodeFooter .el-button--primary').length"), 1, 'video exposes one primary generation action');
-  assert.equal(await evaluate("document.querySelectorAll('.generationPanel .editSection[open]').length"), 1, 'only description and parameters start expanded');
+  await selectCanvasNode(video.id);
+  await until(`!!(${visible('.nodeComposer .generationPanel')})`, 'video parameters');
+  assert.equal(await evaluate("document.querySelectorAll('.nodeComposer .generationPanel .sendButton').length"), 1, 'video exposes one primary generation action');
+  assert.equal(await evaluate("document.querySelectorAll('.nodeComposer .generationPanel .primaryEdit').length"), 1, 'description and parameters are available');
   assert.equal(await evaluate("document.querySelector('.generationPanel .referenceSection').open"), false);
   assert.equal(await evaluate("document.querySelector('.generationPanel .scriptReference')?.open || false"), false, 'storyboard script is folded beside the editable prompt');
   await screenshot('video-compact-editor');
@@ -201,6 +239,7 @@ try {
   await fill('.generationPanel textarea', '镜头缓缓向前推进');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'cloud input saved');
   await click('生成视频', '.generationPanel');
+  await confirmCanvasGeneration();
   await until("document.querySelector('.vue-flow__node-videoGeneration .titleDetail')?.textContent.includes('运行中')", 'cloud task submitted');
   await until("document.querySelector('.saveState')?.textContent==='已保存'", 'cloud job saved');
   for (let i = 0; i < 100 && !fixture.videoRequests.length; i++) await Bun.sleep(100);
@@ -218,15 +257,15 @@ try {
   for (let i = 0; i < 100 && !fixture.videoRequests.length; i++) await Bun.sleep(100);
   assert.equal(fixture.videoRequests.length, 1, JSON.stringify({ text: await evaluate("document.body.innerText") }));
   fixture.controls.videoStatus = 'Failed';
-  await until("document.querySelector('.vue-flow__node-videoGeneration .footerHint')?.textContent.includes('fixture video failure')", 'cloud failure recovery');
-  await evaluate("document.querySelector('.vue-flow__node-videoGeneration').click()");
-  await evaluate("document.querySelector('.vue-flow__node-videoGeneration [aria-label=\"编辑视频参数\"]').click()");
-  await until("!!document.querySelector('.generationPanel .referenceSection')", 'video reference editor');
+  await until("document.querySelector('.vue-flow__node-videoGeneration')?.textContent.includes('fixture video failure')", 'cloud failure recovery');
+  await selectCanvasNode(video.id);
+  await until("!!document.querySelector('.nodeComposer .generationPanel .referenceSection')", 'video reference editor');
   await evaluate("document.querySelector('.generationPanel .referenceSection summary').click()");
   await evaluate("document.querySelector('.generationPanel .inputReferences button[title=\"移除引用\"]').click()");
   await until("!document.querySelector('.cloudFrameHint')", 'text-only mode restored');
   await click('生成视频', '.generationPanel');
-  await until("document.querySelector('.vue-flow__node-videoGeneration .footerHint')?.textContent.includes('fixture video failure')", 'text-only cloud request');
+  await confirmCanvasGeneration();
+  await until("document.querySelector('.vue-flow__node-videoGeneration')?.textContent.includes('fixture video failure')", 'text-only cloud request');
   assert.equal(fixture.videoRequests.length, 2); assert.equal(fixture.videoRequests[1].images, undefined);
   passed.push('Cloud video receives the locked image bytes; reload does not resubmit; failure and text-only retry remain usable');
 
@@ -251,11 +290,11 @@ try {
   await click('生成图片', '.promptComposer');
   await until("document.querySelector('.promptSubmit')?.textContent.includes('重试打开创作') && !document.querySelector('.promptSubmit').disabled", 'lost response recovery');
   await click('重试打开创作', '.promptComposer');
-  await until("document.querySelector('.jobMessage')?.textContent.includes('fixture image failure')", 'provider failure shown');
+  await until("document.querySelector('.vue-flow__node-imageGeneration')?.textContent.includes('fixture image failure')", 'provider failure shown');
   assert.equal(fixture.imageRequests.length, 3);
   fixture.controls.failImage = false;
-  await click('生成图片', '.nodeFooter');
-  await until("document.querySelectorAll('.candidate').length===1", 'retry after provider failure');
+  await generateCanvasImage();
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===1", 'retry after provider failure');
   assert.equal(fixture.imageRequests.length, 4);
   passed.push('Model-specific parameters restore; Escape closes panel; lost creation response does not duplicate a project or job; failed generation can retry');
   await click('创作台', '.canvasTopbar');
@@ -304,16 +343,20 @@ try {
   const beforeQwen = fixture.imageRequests.length;
   await fill('.promptComposer textarea', '四张雨夜街头的白猫');
   await click('生成图片', '.promptComposer');
-  await until("document.querySelectorAll('.candidate').length>0 && document.querySelectorAll('.candidate').length<4 && document.querySelector('.jobMessage')?.textContent.includes('/4')", 'incremental Qwen progress');
+  await until("!!document.querySelector('.vue-flow__node-imageGeneration')", 'Qwen canvas entry');
+  const qwenNode = await openCanvasResults();
+  await until("document.querySelectorAll('.nodeComposer .candidate').length>0 && document.querySelectorAll('.nodeComposer .candidate').length<4 && document.querySelector('.nodeComposer .jobMessage')?.textContent.includes('/4')", 'incremental Qwen progress');
   await reload();
-  await until("document.querySelectorAll('.candidate').length===4 && document.querySelector('.jobMessage')?.textContent.includes('已生成 4 张')", 'four Qwen candidates');
+  await openCanvasResults(qwenNode.id);
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===4 && document.querySelector('.nodeComposer .jobMessage')?.textContent.includes('已生成 4 张')", 'four Qwen candidates');
   assert.equal(fixture.imageRequests.length, beforeQwen + 4);
   assert.equal(fixture.imageRequests.at(-1).batch_size, 1);
   assert.equal(fixture.imageRequests.at(-1).n, 1);
   assert.equal(new Set(fixture.imageRequests.slice(beforeQwen).map(r=>r.seed)).size, 4);
   assert.equal(fixture.imageRequests.at(-1).image_size, '1664x928');
   await reload();
-  await until("document.querySelectorAll('.candidate').length===4", 'Qwen candidates recovered');
+  await openCanvasResults(qwenNode.id);
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===4", 'Qwen candidates recovered');
   assert.equal(fixture.imageRequests.length, beforeQwen + 4);
   await openParameters();
   assert((await evaluate(`(${visible('.imageSummary')}).textContent`)).includes('1664×928 · 4张'));
@@ -326,26 +369,25 @@ try {
   fixture.controls.failImageAt = fixture.imageRequests.length + 2;
   await openParameters(); await click('2张', '.imageSettings');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
-  await evaluate("document.querySelector('.vue-flow__node-imageGeneration [aria-label=\"编辑图片描述\"]').click()");
-  await fill('.canvasPage .genPrompt', '模拟第二张失败后补齐');
-  await click('收起', '.vue-flow__node-imageGeneration .panelHeading');
-  await click('再生成一批', '.nodeFooter');
-  await until("document.querySelector('.jobMessage')?.textContent.includes('fixture image failure') && document.querySelectorAll('.candidate').length===1", 'partial failure preserves first image');
-  assert.equal(await evaluate("document.querySelectorAll('.candidate').length"), 1);
+  await fill('.nodeComposer .genPrompt', '模拟第二张失败后补齐');
+  await generateCanvasImage(qwenNode.id);
+  await until("document.querySelector('.nodeComposer .jobMessage')?.textContent.includes('fixture image failure') && document.querySelectorAll('.nodeComposer .candidate').length===1", 'partial failure preserves first image');
+  assert.equal(await evaluate("document.querySelectorAll('.nodeComposer .candidate').length"), 1);
   assert((await evaluate("document.querySelector('select[aria-label=\"图片历史批次\"]')?.selectedOptions[0].textContent")).includes('1/2 张'));
   assert.equal(fixture.imageRequests.at(-1).n, 1); assert.equal(fixture.imageRequests.at(-1).batch_size, 1);
   const afterShortBatch = fixture.imageRequests.length;
   await reload();
-  await until("document.querySelector('.nodeFooter')?.textContent.includes('补齐剩余 1 张')", 'partial batch survives reload');
+  await openCanvasResults(qwenNode.id);
+  await until("document.querySelector('.nodeComposer .imageResultDetails')?.textContent.includes('补齐剩余 1 张')", 'partial batch survives reload');
   assert.equal(fixture.imageRequests.length, afterShortBatch);
   await screenshot('qwen-image-complete-remaining');
   const historyIds = await evaluate("Array.from(document.querySelector('select[aria-label=\"图片历史批次\"]').options, e=>e.value)");
   await fill('select[aria-label="图片历史批次"]', historyIds[1], 'change');
-  await until("document.querySelectorAll('.candidate').length===4 && !document.querySelector('.countWarning')", 'older complete batch remains complete');
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===4 && !document.querySelector('.countWarning')", 'older complete batch remains complete');
   await fill('select[aria-label="图片历史批次"]', historyIds[0], 'change');
-  await until("document.querySelectorAll('.candidate').length===1", 'return to incomplete batch');
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===1", 'return to incomplete batch');
   await openParameters(); await click('4张', '.imageSettings');
-  assert((await evaluate("document.querySelector('.nodeFooter').textContent")).includes('补齐剩余 1 张'));
+  assert((await evaluate("document.querySelector('.nodeComposer .imageResultDetails').textContent")).includes('补齐剩余 1 张'));
   await click('2张', '.imageSettings');
   await evaluate(`(${visible('button[aria-label="图片参数"]')}).click()`);
   await click('采用', '.candidateActions');
@@ -353,13 +395,15 @@ try {
   fixture.controls.imageReturnLimit = 0;
   fixture.controls.imageCountField = 'n';
   fixture.controls.imageResponseShape = 'empty-data';
-  await click('补齐剩余 1 张', '.nodeFooter');
-  await until("document.querySelectorAll('.candidate').length===2 && document.querySelector('.jobMessage')?.textContent.includes('已生成 2 张')", 'remaining image generated in same batch');
+  await openCanvasResults(qwenNode.id);
+  await click('补齐剩余 1 张', '.nodeComposer .imageResultDetails');
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===2 && document.querySelector('.nodeComposer .jobMessage')?.textContent.includes('已生成 2 张')", 'remaining image generated in same batch');
   assert.equal(fixture.imageRequests.length, afterShortBatch + 1);
   assert.equal(await evaluate("document.querySelector('select[aria-label=\"图片历史批次\"]').options.length"), 2);
   await screenshot('qwen-image-completed-batch');
   await reload();
-  await until("document.querySelectorAll('.candidate').length===2", 'completed batch retained');
+  await openCanvasResults(qwenNode.id);
+  await until("document.querySelectorAll('.nodeComposer .candidate').length===2", 'completed batch retained');
   assert.equal(fixture.imageRequests.length, afterShortBatch + 1);
   passed.push('Partial failures preserve images and progress; completing only the missing image updates the same batch and survives reload');
   await click('创作台', '.canvasTopbar');
