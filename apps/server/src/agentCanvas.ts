@@ -57,7 +57,7 @@ export function agentCanvas(state: AgentState, old: AgentCanvas, film?: { status
   state.artifacts.assets.forEach((asset, index) => {
     const adopted = state.references.find(ref => ref.id === asset.adoptedReferenceId);
     const id = agentNodeId('asset', asset.id);
-    node(id, 'imageGeneration', -320, index * 450, { ...taskData('asset', asset.id), label: asset.title, prompt: asset.prompt, assetKind: asset.kind,
+    node(id, 'imageGeneration', -320, index * 450, { ...taskData('asset', asset.id), label: asset.title, prompt: asset.prompt, assetKind: asset.kind, parentId: asset.parentId,
       locked: asset.locked, storyPhase: asset.storyPhase, viewAngle: asset.viewAngle, review: asset.review, ...(adopted ? { url: adopted.url, status: 'done', taskStatus: 'adopted' } : {}) }, assetGroup);
     for (const refId of [...(state.settings.useImages?asset.referenceIds:[]), ...(asset.adoptedReferenceId ? [asset.adoptedReferenceId] : [])]) edge(refNode(refId), id, 'image', 'reference', 'imageInput');
     if (state.settings.useImages && asset.parentId) edge(agentNodeId('asset', asset.parentId), id, 'image', 'reference', 'imageInput');

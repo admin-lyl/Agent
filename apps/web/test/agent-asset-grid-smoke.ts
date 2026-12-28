@@ -44,6 +44,8 @@ const canvasId = project.firstCanvas.id;
 const endpoint = `/api/projects/${project.id}/agent`;
 const assetNodeIds = Array.from({ length: 12 }, (_, index) => agentNodeId('asset', `asset-${index}`));
 const assetGroupId = agentNodeId('section', 'assets');
+const manualGroupId = 'ordinary-group';
+const ordinaryNodeId = 'ordinary-note';
 let state: AgentState | undefined;
 for (let attempt = 0; attempt < 400; attempt++) {
   state = await api(endpoint);
@@ -54,6 +56,15 @@ assert.equal(state?.run?.status, 'done', state?.run?.error || 'Agent did not set
 assert.equal(state.artifacts.assets.length, 12);
 const graph = await api(`/api/canvases/${canvasId}`);
 assert.equal(graph.nodes.filter((node: any) => assetNodeIds.includes(node.id)).length, 12, 'Agent assets were not published to the canvas');
+const mixedGraph = {
+  ...graph,
+  nodes: [
+    ...graph.nodes,
+    { id: manualGroupId, type: 'canvasGroup', position: { x: -2600, y: -800 }, style: { width: '420px', height: '300px' }, data: { label: '普通素材分组', color: '#808080', opacity: 25 } },
+    { id: ordinaryNodeId, type: 'text', parentNode: manualGroupId, position: { x: 32, y: 64 }, data: { label: '普通笔记', text: '与 Agent 资产一起整理' } },
+  ],
+};
+await api(`/api/canvases/${canvasId}`, mixedGraph, 'PUT');
 const browser = spawn(process.env.EDGE_EXECUTABLE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--remote-debugging-port=0',
   `--user-data-dir=${join(directory, 'browser')}`, 'about:blank',
@@ -95,6 +106,11 @@ const gridMetrics = `(() => {
     groupHeight: document.querySelector('.vue-flow__node[data-id=${JSON.stringify(assetGroupId)}]')?.getBoundingClientRect().height,
   };
 })()`;
+const arrangementMetrics = `(() => {
+  const ids = ${JSON.stringify([assetGroupId, manualGroupId, ordinaryNodeId])};
+  const nodes = ids.map(id => document.querySelector('.vue-flow__node[data-id="' + id + '"]')).filter(Boolean);
+  return Object.fromEntries(nodes.map(node => [node.getAttribute('data-id'), { x: Math.round(node.getBoundingClientRect().x), y: Math.round(node.getBoundingClientRect().y) }]));
+})()`;
 try {
   const portFile = join(directory, 'browser', 'DevToolsActivePort');
   for (let attempt = 0; attempt < 100 && !existsSync(portFile); attempt++) await Bun.sleep(100);
@@ -117,13 +133,40 @@ try {
   assert.deepEqual(desktop.rows, [3, 3, 3, 3]);
   assert(desktop.borderless, 'asset previews have no card border');
   assert(desktop.groupHeight < 1000, JSON.stringify(desktop));
+  const beforeArrange = await evaluate(arrangementMetrics);
+  const beforeStored = await api(`/api/canvases/${canvasId}`);
+  await evaluate(`document.querySelector('button[aria-label="整理画布"]').click(); true`);
+  await until(`document.querySelector('button[aria-label="撤销"]') && !document.querySelector('button[aria-label="撤销"]').disabled`, 'arrange committed to history');
+  await Bun.sleep(1600);
+  const afterArrange = await evaluate(arrangementMetrics);
+  assert.notDeepEqual(afterArrange, beforeArrange, 'arrange canvas did not move the mixed roots');
+  const arrangedGraph = await api(`/api/canvases/${canvasId}`);
+  assert.equal(arrangedGraph.nodes.find((node: any) => node.id === ordinaryNodeId).parentNode, manualGroupId);
+  assert.equal(arrangedGraph.nodes.find((node: any) => node.id === assetNodeIds[0]).parentNode, assetGroupId);
+  await evaluate(`document.querySelector('button[aria-label="撤销"]').click(); true`);
+  await until(`${arrangementMetrics}[${JSON.stringify(manualGroupId)}]?.x === ${beforeArrange[manualGroupId]?.x}`, 'undo restored ordinary group');
+  const afterUndo = await evaluate(arrangementMetrics);
+  assert.deepEqual(afterUndo, beforeArrange);
+  await until(`fetch('/api/canvases/${canvasId}').then(r=>r.json()).then(r=>r.data.nodes.find(n=>n.id===${JSON.stringify(manualGroupId)}).position.x === ${beforeStored.nodes.find((node: any) => node.id === manualGroupId).position.x})`, 'undo saved the ordinary group position');
+  await evaluate(`document.querySelector('.vue-flow__node[data-id="${assetGroupId}"] button[aria-label^="整理"]').click(); true`);
+  await Bun.sleep(600);
+  const localGraph = await api(`/api/canvases/${canvasId}`);
+  assert.deepEqual(localGraph.nodes.find((node: any) => node.id === manualGroupId).position, beforeStored.nodes.find((node: any) => node.id === manualGroupId).position, 'local arrangement moved an ordinary group');
+  await evaluate(`document.querySelector('button[aria-label="整理画布"]').click(); true`);
+  await until(`${arrangementMetrics}[${JSON.stringify(manualGroupId)}]?.x === ${afterArrange[manualGroupId]?.x}`, 'second global arrangement moved the ordinary group');
+  await evaluate(`document.querySelector('button[aria-label="保存"]').click(); true`);
+  await until(`fetch('/api/canvases/${canvasId}').then(r=>r.json()).then(r=>r.data.nodes.find(n=>n.id===${JSON.stringify(manualGroupId)}).position.x !== ${beforeStored.nodes.find((node: any) => node.id === manualGroupId).position.x})`, 'global arrangement persisted');
+  const savedArrange = await api(`/api/canvases/${canvasId}`);
   await screenshot('desktop-1440');
   await evaluate('window.__agentGridReload = true');
   await send('Page.reload');
   await until(`!window.__agentGridReload && ${gridMetrics}.count === 12 && ${gridMetrics}.loaded && ${gridMetrics}.ys.length === 4`, 'grid restored after reload');
   const restored = await evaluate(gridMetrics);
-  assert.deepEqual(restored.xs, desktop.xs);
-  assert.deepEqual(restored.ys, desktop.ys);
+  assert.equal(restored.xs.length, 3);
+  assert.deepEqual(restored.rows, [3, 3, 3, 3]);
+  const afterReloadStored = await api(`/api/canvases/${canvasId}`);
+  assert.deepEqual(afterReloadStored.nodes.find((node: any) => node.id === manualGroupId).position, savedArrange.nodes.find((node: any) => node.id === manualGroupId).position);
+  assert.equal(afterReloadStored.nodes.find((node: any) => node.id === ordinaryNodeId).parentNode, manualGroupId);
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
   await until(`${gridMetrics}.count === 12 && ${gridMetrics}.ys.length === 4`, 'grid at narrow viewport');
   const narrow = await evaluate(`({ ...${gridMetrics}, viewportWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth })`);

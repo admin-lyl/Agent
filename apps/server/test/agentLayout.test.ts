@@ -52,6 +52,47 @@ test('twelve Agent assets use a three-column by four-row grid and stay stable on
     .toEqual(assets.map((node: any) => [node.id, node.position]));
 });
 
+test('four and sixteen Agent assets form balanced square grids', () => {
+  for (const [count, columns] of [[4, 2], [16, 4]]) {
+    const model = state(1);
+    model.artifacts.assets = Array.from({ length: count }, (_, index) => ({ id: `asset-${index}`, kind: 'prop' as const, title: `asset ${index}`, prompt: '', referenceIds: [], locked: false }));
+    const canvas = agentCanvas(model, empty);
+    const assets = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset');
+    const xs = new Set(assets.map((node: any) => node.position.x));
+    const ys = new Set(assets.map((node: any) => node.position.y));
+    expect(xs.size).toBe(columns);
+    expect(ys.size).toBe(columns);
+    for (const asset of assets) expect(asset.data.assetKind).toBe('prop');
+  }
+});
+
+test('non-square asset counts choose near-square columns with the narrower tie', () => {
+  for (const [count, columns, rows] of [[5, 2, 3], [7, 3, 3], [8, 3, 3], [10, 3, 4]]) {
+    const model = state(1);
+    model.artifacts.assets = Array.from({ length: count }, (_, index) => ({ id: `asset-${index}`, kind: 'prop' as const, title: `asset ${index}`, prompt: '', referenceIds: [], locked: false }));
+    const assets = agentCanvas(model, empty).nodes.filter((node: any) => node.data.agentKind === 'asset');
+    expect(new Set(assets.map((node: any) => node.position.x)).size).toBe(columns);
+    expect(new Set(assets.map((node: any) => node.position.y)).size).toBe(rows);
+  }
+});
+
+test('asset layout keeps related looks and views beside their parent after grouping by kind', () => {
+  const model = state(1);
+  model.artifacts.assets = [
+    { id: 'prop', kind: 'prop', title: 'Prop', prompt: '', referenceIds: [], locked: false },
+    { id: 'view', kind: 'view', parentId: 'look', title: 'View', prompt: '', referenceIds: [], locked: false },
+    { id: 'scene', kind: 'scene', title: 'Scene', prompt: '', referenceIds: [], locked: false },
+    { id: 'look', kind: 'look', parentId: 'person', title: 'Look', prompt: '', referenceIds: [], locked: false },
+    { id: 'person', kind: 'character', title: 'Person', prompt: '', referenceIds: [], locked: false },
+  ];
+  const canvas = agentCanvas(model, empty);
+  const ordered = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset')
+    .sort((a: any, b: any) => a.position.y - b.position.y || a.position.x - b.position.x)
+    .map((node: any) => node.data.targetId);
+  expect(ordered).toEqual(['person', 'look', 'view', 'scene', 'prop']);
+  expect(canvas.nodes.find((node: any) => node.data.targetId === 'view').data.parentId).toBe('look');
+});
+
 test('measured asset previews repack into a compact grid', () => {
   const model = state(1);
   model.artifacts.assets = Array.from({ length: 12 }, (_, i) => ({ id: 'asset-' + i, kind: 'prop', title: 'asset ' + i, prompt: '', referenceIds: [], locked: false }));
@@ -89,8 +130,21 @@ test('manually positioned Agent assets stay pinned when their peers form a grid'
   const canvas = agentCanvas(model, initial);
   expect(canvas.nodes.find((node: any) => node.id === pinned.id).position).toEqual({ x: 930, y: 1250 });
   const automatic = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset' && node.id !== pinned.id);
-  expect(automatic.map((node: any) => node.position.x)).toEqual([252, 464, 40]);
-  expect(automatic.map((node: any) => node.position.y)).toEqual([76, 76, 288]);
+  expect(automatic.map((node: any) => node.position.x)).toEqual([252, 40, 252]);
+  expect(automatic.map((node: any) => node.position.y)).toEqual([76, 288, 288]);
+});
+
+test('layout version migration preserves manually positioned assets', () => {
+  const model = state(1);
+  model.artifacts.assets = Array.from({ length: 16 }, (_, i) => ({ id: `asset-${i}`, kind: 'prop' as const, title: `asset ${i}`, prompt: '', referenceIds: [], locked: false }));
+  const old = agentCanvas(model, empty);
+  const pinned = old.nodes.find((node: any) => node.data.targetId === 'asset-0');
+  pinned.position = { x: 1020, y: 730 };
+  pinned.data.layoutMode = 'manual';
+  old.nodes.filter((node: any) => node.data.agentKind === 'asset').forEach((node: any) => node.data.layoutVersion = 2);
+  const migrated = agentCanvas(model, old);
+  expect(migrated.nodes.find((node: any) => node.id === pinned.id).position).toEqual({ x: 1020, y: 730 });
+  expect(new Set(migrated.nodes.filter((node: any) => node.data.agentKind === 'asset' && node.id !== pinned.id).map((node: any) => node.position.x)).size).toBe(4);
 });
 
 test('manual positions survive regeneration, new nodes find space, and local arrangement leaves other scenes alone', () => {
@@ -105,9 +159,59 @@ test('manual positions survive regeneration, new nodes find space, and local arr
   const firstGroup = agentNodeId('group','场景0'), otherGroup = agentNodeId('group','场景1');
   const planned = planAgentLayout(expanded.nodes as LayoutNode[], { force: true, groupIds: [firstGroup] });
   expect(planned.get(firstGroup)).toBeDefined();
+  expect(planned.get(firstGroup)?.position).toEqual(expanded.nodes.find((node: any) => node.id === firstGroup).position);
   expect(planned.get(otherGroup)?.position).toEqual(expanded.nodes.find((node: any) => node.id === otherGroup).position);
   const before = expanded.edges.map((edge: any) => [edge.source,edge.target]);
   expect(agentCanvas(model,expanded).edges.map((edge: any) => [edge.source,edge.target])).toEqual(before);
+});
+
+test('local arrangement does not move nodes in another managed section', () => {
+  const model = state(4);
+  const canvas = agentCanvas(model, empty);
+  const target = agentNodeId('group', '场景0');
+  const untouched = agentNodeId('group', '场景1');
+  const before = canvas.nodes.filter((node: any) => node.id === untouched || node.parentNode === untouched)
+    .map((node: any) => [node.id, node.position]);
+  const selected = canvas.nodes.find((node: any) => node.parentNode === target);
+  selected.position = { x: 900, y: 1400 };
+  const plan = planAgentLayout(canvas.nodes as LayoutNode[], { force: true, groupIds: [target] });
+  expect(canvas.nodes.filter((node: any) => node.id === untouched || node.parentNode === untouched)
+    .map((node: any) => [node.id, plan.get(node.id)?.position ?? node.position])).toEqual(before);
+});
+
+test('local arrangement keeps its group anchored when other sections would displace it', () => {
+  const model = state(4);
+  const canvas = agentCanvas(model, empty);
+  const target = agentNodeId('group', '场景0');
+  const group = canvas.nodes.find((node: any) => node.id === target);
+  group.position = { x: 55, y: 45 };
+  const plan = planAgentLayout(canvas.nodes as LayoutNode[], { force: true, groupIds: [target] });
+  expect(plan.get(target)?.position).toEqual({ x: 55, y: 45 });
+});
+
+test('manually positioned managed group survives a server refresh', () => {
+  const model = state(1);
+  const first = agentCanvas(model, empty);
+  const group = first.nodes.find((node: any) => node.data.agentSection === 'assets');
+  group.position = { x: 730, y: 620 };
+  group.data.layoutMode = 'manual';
+  const refreshed = agentCanvas(model, first);
+  expect(refreshed.nodes.find((node: any) => node.id === group.id).position).toEqual({ x: 730, y: 620 });
+});
+
+test('unknown asset kinds and invalid parent links stay visible after known asset categories', () => {
+  const model = state(1);
+  model.artifacts.assets = [
+    { id: 'unknown', kind: 'other' as any, title: 'Unknown', prompt: '', referenceIds: [], locked: false },
+    { id: 'orphan', kind: 'view', parentId: 'missing', title: 'Orphan', prompt: '', referenceIds: [], locked: false },
+    { id: 'prop', kind: 'prop', title: 'Prop', prompt: '', referenceIds: [], locked: false },
+    { id: 'scene', kind: 'scene', title: 'Scene', prompt: '', referenceIds: [], locked: false },
+  ];
+  const canvas = agentCanvas(model, empty);
+  const ordered = canvas.nodes.filter((node: any) => node.data.agentKind === 'asset')
+    .sort((a: any, b: any) => a.position.y - b.position.y || a.position.x - b.position.x)
+    .map((node: any) => node.data.targetId);
+  expect(ordered).toEqual(['scene', 'prop', 'orphan', 'unknown']);
 });
 
 test('collapsed groups and problem filtering preserve the successful scene on the saved canvas', () => {

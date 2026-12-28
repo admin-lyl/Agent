@@ -255,7 +255,7 @@ import {
   type NodeType,
 } from "./nodeSpecs";
 import { compactNodeWidth, createNode, isStoryboardAssociationEdge, normalizeCanvasNode, normalizeStoryboardEdges, storedNodeWidth, toStoredEdge, toStoredNode, type CanvasEdge, type CanvasNode, type StoredEdge, type StoredNode } from "./canvasModel";
-import { arrangeSelection, layoutCanvas } from "./arrange";
+import { arrangeSelection, layoutCanvas, planCanvasLayout, type ArrangeNode } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { createHistoryDocument } from './historyDocument';
 import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
@@ -539,6 +539,7 @@ function currentDocument() {
       return stored;
     }),
     edges: edges.value.map(toStoredEdge),
+    viewport: { ...flow.viewport.value },
   };
 }
 const persistedSnapshot = () => JSON.stringify({
@@ -683,6 +684,9 @@ const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument(
   const parsed = historyDocument.restore(value, currentDocument());
   nodes.value = parsed.nodes.map(normalizeCanvasNode);
   edges.value = parsed.edges as CanvasEdge[];
+  if (parsed.viewport && Number.isFinite(parsed.viewport.x) && Number.isFinite(parsed.viewport.y) && Number.isFinite(parsed.viewport.zoom)) {
+    flow.setViewport(parsed.viewport);
+  }
   await nextTick();
   lastAgentGeometry = JSON.stringify(nodes.value.filter(node => node.data.agentManaged).map(node => [node.id,node.parentNode,node.data.layoutCollapsed,node.data.shotNumber,node.data.layoutSize]));
   syncAgentVisibility();
@@ -1212,7 +1216,7 @@ onBeforeUnmount(() => {
 });
 
 watch([nodes, edges], () => {
-  if (!loaded.value) return;
+  if (!loaded.value || arrangingCanvas) return;
   if (commitTimer) clearTimeout(commitTimer);
   commitTimer = setTimeout(() => history.commit(), 420);
 }, { deep: true });
@@ -1733,10 +1737,39 @@ function ungroupSelection() {
 }
 
 // ---------- 画布操作 ----------
+let arrangingCanvas = false;
 function arrangeCanvas() {
-  if (agentSections.value.length) { void arrangeAgentCanvas(); return; }
-  layoutCanvas(flow);
-  void flow.fitView({ padding: 0.12, minZoom: 0.52, maxZoom: 1.05, duration: 320 });
+  void arrangeEntireCanvas();
+}
+async function arrangeEntireCanvas() {
+  if (arrangingCanvas) return;
+  if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
+  history.commit();
+  arrangingCanvas = true;
+  try {
+    if (agentSections.value.length) {
+      for (const node of nodes.value) if (node.data.agentManaged) node.data.layoutMode = 'auto';
+      await measureAgentLayout(true);
+    }
+    await waitForNodeMeasurements();
+    const hasGroups = nodes.value.some(node => node.type === 'canvasGroup');
+    if (hasGroups || agentSections.value.length) {
+      const ratio = workspace.value ? Math.max(0.75, Math.min(2, workspace.value.clientWidth / Math.max(1, workspace.value.clientHeight))) : 1.6;
+      const plan = planCanvasLayout(nodes.value as ArrangeNode[], edges.value, ratio);
+      for (const node of nodes.value.filter(item => !item.parentNode)) {
+        const position = plan.get(node.id);
+        if (position) flow.updateNode(node.id, { position });
+        if (node.data.agentManaged) flow.updateNodeData(node.id, { layoutMode: 'manual' });
+      }
+    } else {
+      layoutCanvas(flow);
+    }
+    await nextTick();
+    await flow.fitView({ padding: 0.12, minZoom: 0.52, maxZoom: 1.05, duration: 320 });
+    history.commit();
+  } finally {
+    arrangingCanvas = false;
+  }
 }
 async function compactCanvas() {
   const candidates = nodes.value.filter(node => {
@@ -1811,13 +1844,20 @@ async function measureAgentLayout(force = false, groupIds?: string[]) {
   syncAgentVisibility();
 }
 async function arrangeAgentCanvas(groupId?: string) {
+  if (arrangingCanvas) return;
   if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
   history.commit();
-  for (const node of nodes.value) if (node.data.agentManaged && (!groupId || node.id === groupId || node.parentNode === groupId)) node.data.layoutMode = 'auto';
-  await measureAgentLayout(true, groupId ? [groupId] : undefined);
-  history.commit();
-  const target = groupId || focusedSceneId.value || agentSections.value.find(section => nodes.value.find(node => node.id === section.id)?.data.agentSection === 'shots')?.id;
-  if (target) await flow.fitView({ nodes: [target], padding: 0.18, maxZoom: 1, duration: 280 });
+  arrangingCanvas = true;
+  try {
+    for (const node of nodes.value) if (node.data.agentManaged && (!groupId || node.id === groupId || node.parentNode === groupId)) node.data.layoutMode = 'auto';
+    await measureAgentLayout(true, groupId ? [groupId] : undefined);
+    if (groupId) flow.updateNodeData(groupId, { layoutMode: 'manual' });
+    const target = groupId || focusedSceneId.value || agentSections.value.find(section => nodes.value.find(node => node.id === section.id)?.data.agentSection === 'shots')?.id;
+    if (target) await flow.fitView({ nodes: [target], padding: 0.18, maxZoom: 1, duration: 280 });
+    history.commit();
+  } finally {
+    arrangingCanvas = false;
+  }
 }
 provide(agentLayoutContextKey, {
   collapse(id) {

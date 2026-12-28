@@ -3,6 +3,71 @@ import type { useVueFlow } from "@vue-flow/core";
 
 export type FlowStore = ReturnType<typeof useVueFlow>;
 
+export type ArrangeNode = {
+  id: string;
+  parentNode?: string;
+  position: { x: number; y: number };
+  dimensions?: { width: number; height: number };
+  style?: { width?: string | number; height?: string | number };
+  data?: { width?: number; height?: number; [key: string]: unknown };
+};
+
+/** Arrange root nodes as units, including both ordinary and managed groups. */
+export function planCanvasLayout(nodes: ArrangeNode[], edges: { source: string; target: string }[], aspectRatio = 1.6) {
+  const roots = nodes.filter(node => !node.parentNode || !nodes.some(parent => parent.id === node.parentNode));
+  const result = new Map<string, { x: number; y: number }>();
+  if (!roots.length) return result;
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const rootId = (id: string) => {
+    let node = byId.get(id);
+    const seen = new Set<string>();
+    while (node?.parentNode && byId.has(node.parentNode) && !seen.has(node.parentNode)) {
+      seen.add(node.id);
+      node = byId.get(node.parentNode);
+    }
+    return node?.id;
+  };
+  const dimensions = (node: ArrangeNode) => ({
+    width: node.dimensions?.width || Number.parseFloat(String(node.style?.width ?? '')) || node.data?.width || 260,
+    height: node.dimensions?.height || Number.parseFloat(String(node.style?.height ?? '')) || node.data?.height || 160,
+  });
+  const widths = roots.map(node => dimensions(node).width).sort((a, b) => a - b);
+  const heights = roots.map(node => dimensions(node).height).sort((a, b) => a - b);
+  const nodeGap = Math.max(96, Math.min(160, heights[Math.floor(heights.length / 2)]! / 4));
+  const rankGap = Math.max(160, Math.min(320, widths[Math.floor(widths.length / 2)]! / 2));
+  const groupGap = Math.max(nodeGap, rankGap) * 1.5;
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({ rankdir: 'LR', rankalign: 'top', nodesep: nodeGap, ranksep: rankGap, edgesep: 32 });
+  graph.setDefaultEdgeLabel(() => ({}));
+  roots.forEach(node => graph.setNode(node.id, dimensions(node)));
+  for (const edge of edges) {
+    const source = rootId(edge.source), target = rootId(edge.target);
+    if (source && target && source !== target && graph.hasNode(source) && graph.hasNode(target)) graph.setEdge(source, target);
+  }
+  const groups = dagre.graphlib.alg.components(graph).map(ids => {
+    const selected = new Set(ids);
+    const subgraph = graph.filterNodes(id => selected.has(id));
+    subgraph.setGraph({ ...graph.graph() });
+    dagre.layout(subgraph);
+    return { ids, graph: subgraph, width: subgraph.graph().width as number, height: subgraph.graph().height as number };
+  });
+  const ratio = Math.max(0.75, Math.min(2, aspectRatio));
+  const area = groups.reduce((sum, group) => sum + (group.width + groupGap) * (group.height + groupGap), 0);
+  const rowWidth = Math.max(...groups.map(group => group.width), Math.sqrt(area * ratio));
+  const origin = { x: Math.min(...roots.map(node => node.position.x)), y: Math.min(...roots.map(node => node.position.y)) };
+  let x = 0, y = 0, rowHeight = 0;
+  for (const group of groups) {
+    if (x > 0 && x + group.width > rowWidth) { x = 0; y += rowHeight + groupGap; rowHeight = 0; }
+    for (const id of group.ids) {
+      const node = group.graph.node(id);
+      result.set(id, { x: Math.round(origin.x + x + node.x - node.width / 2), y: Math.round(origin.y + y + node.y - node.height / 2) });
+    }
+    x += group.width + groupGap;
+    rowHeight = Math.max(rowHeight, group.height);
+  }
+  return result;
+}
+
 const STORYBOARD_ORIGIN = { x: 80, y: 80 };
 const PAIR_GAP = 56;
 const GROUP_COLUMN_GAP = 112;

@@ -1,0 +1,1038 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="H3 Video 功能说明：从创意、分镜、生图生视频、审片重做到成片合成的一站式 AI 视频创作工作台。">
+  <meta name="color-scheme" content="light">
+  <title>H3 Video · 功能说明</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2313150f'/%3E%3Cpath d='M20 18h11v10h9V18h11v29H40V38h-9v9H20z' fill='%23d6ff4b'/%3E%3C/svg%3E">
+  <script>document.documentElement.classList.add('js');</script>
+  <style>
+    :root {
+      --bg: #f3efe5;
+      --paper: #fcf9f1;
+      --paper-soft: rgba(252, 249, 241, .58);
+      --ink: #151712;
+      --ink-soft: #454a3f;
+      --muted: #5b6154;
+      --line: rgba(21, 23, 18, .13);
+      --line-strong: rgba(21, 23, 18, .22);
+      --accent: #ff5c36;
+      --accent-deep: #c9401e;
+      --lime: #d6ff4b;
+      --sky: #b9e0ff;
+      --dark: #13160f;
+      --dark-2: #1c2118;
+      --dark-text: #f2f1e8;
+      --dark-muted: #adb3a4;
+      --radius: 22px;
+      --radius-sm: 14px;
+      --wrap: 1180px;
+      --display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+      --sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --shadow: 0 1px 0 rgba(21, 23, 18, .04), 0 18px 46px -30px rgba(21, 23, 18, .35);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 92px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.7;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: var(--lime); color: var(--dark); }
+    a { color: inherit; }
+    img, svg { display: block; max-width: 100%; }
+    button { font: inherit; }
+    p, h1, h2, h3, h4, ul, ol { margin-top: 0; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    .wrap { width: min(calc(100% - 48px), var(--wrap)); margin-inline: auto; }
+    .skip-link {
+      position: fixed; top: 8px; left: 8px; z-index: 999;
+      padding: 10px 16px; border-radius: 10px;
+      background: var(--ink); color: white; text-decoration: none;
+      transform: translateY(-140%); transition: transform .2s ease;
+    }
+    .skip-link:focus { transform: none; }
+    .read-progress {
+      position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 500;
+      pointer-events: none; background: transparent;
+    }
+    .read-progress span {
+      display: block; height: 100%; width: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--lime));
+      transform: scaleX(0); transform-origin: 0 50%;
+    }
+
+    /* Header */
+    .site-head {
+      position: sticky; top: 0; z-index: 200;
+      background: rgba(243, 239, 229, .87);
+      border-bottom: 1px solid var(--line);
+      -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    }
+    .head-inner { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; flex: none; }
+    .brand-mark {
+      width: 38px; height: 38px; display: grid; place-items: center;
+      border-radius: 12px; background: var(--dark); color: var(--lime);
+      font-weight: 850; font-size: 13px; letter-spacing: -.04em;
+    }
+    .brand-name { font-weight: 780; font-size: 18px; letter-spacing: -.025em; white-space: nowrap; }
+    .brand-name small {
+      margin-left: 7px; padding-left: 8px; border-left: 1px solid var(--line-strong);
+      color: var(--muted); font-size: 12px; font-weight: 550; letter-spacing: .02em;
+    }
+    .main-nav { display: flex; align-items: center; gap: 30px; }
+    .main-nav a {
+      position: relative; padding: 7px 0; text-decoration: none;
+      color: var(--ink-soft); font-size: 14px; font-weight: 560;
+    }
+    .main-nav a::after {
+      content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+      border-radius: 2px; background: var(--accent);
+      transform: scaleX(0); transform-origin: 0 50%; transition: transform .25s ease;
+    }
+    .main-nav a:hover, .main-nav a.active { color: var(--ink); }
+    .main-nav a:hover::after, .main-nav a.active::after { transform: scaleX(1); }
+    .nav-toggle {
+      display: none; width: 42px; height: 42px; padding: 0;
+      border: 1px solid var(--line-strong); border-radius: 13px;
+      background: transparent; cursor: pointer;
+    }
+    .nav-toggle span {
+      display: block; width: 17px; height: 1.5px; margin: 4px auto;
+      background: var(--ink); border-radius: 2px; transition: transform .2s ease;
+    }
+    .nav-toggle[aria-expanded="true"] span:first-child { transform: translateY(3px) rotate(45deg); }
+    .nav-toggle[aria-expanded="true"] span:last-child { transform: translateY(-2.5px) rotate(-45deg); }
+    .mobile-nav {
+      display: none; border-top: 1px solid var(--line);
+      background: var(--paper);
+    }
+    .mobile-nav[hidden] { display: none; }
+    .mobile-nav a {
+      display: flex; align-items: baseline; gap: 16px;
+      padding: 15px 24px; border-bottom: 1px solid var(--line);
+      text-decoration: none; font-weight: 600;
+    }
+    .mobile-nav a span { color: var(--accent); font-size: 12px; font-weight: 800; letter-spacing: .1em; }
+
+    /* Hero */
+    .hero {
+      position: relative; overflow: hidden; isolation: isolate;
+      background:
+        radial-gradient(80% 120% at 12% 0%, rgba(255, 92, 54, .25) 0, transparent 52%),
+        radial-gradient(60% 90% at 95% 10%, rgba(214, 255, 75, .12) 0, transparent 52%),
+        var(--dark);
+      color: var(--dark-text);
+      border-bottom-left-radius: 36px; border-bottom-right-radius: 36px;
+    }
+    .hero::before {
+      content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, .045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .045) 1px, transparent 1px);
+      background-size: 64px 64px;
+      -webkit-mask-image: linear-gradient(to bottom, black, transparent 90%);
+      mask-image: linear-gradient(to bottom, black, transparent 90%);
+    }
+    .hero::after {
+      content: ""; position: absolute; z-index: -1; pointer-events: none;
+      width: 560px; height: 560px; right: -200px; bottom: -300px; border-radius: 50%;
+      border: 1px solid rgba(214, 255, 75, .26);
+      box-shadow: 0 0 0 58px rgba(214, 255, 75, .04), 0 0 0 116px rgba(214, 255, 75, .025);
+    }
+    .hero-inner {
+      display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(350px, .82fr);
+      gap: 50px; align-items: center; padding: 86px 0 98px;
+    }
+    .hero-copy { position: relative; z-index: 2; }
+    .hero-eyebrow {
+      display: inline-flex; align-items: center; gap: 12px; margin-bottom: 24px;
+      color: var(--lime); font-size: 11px; font-weight: 750; letter-spacing: .19em; text-transform: uppercase;
+    }
+    .hero-eyebrow::before { content: ""; width: 30px; height: 1px; background: currentColor; }
+    .hero h1 {
+      margin: 0; color: #fcfbf3;
+      font-family: var(--display); font-weight: 700;
+      font-size: clamp(52px, 7vw, 94px); line-height: .99; letter-spacing: -.04em;
+    }
+    .hero h1 em { font-style: normal; color: var(--lime); }
+    .hero-lede {
+      max-width: 610px; margin: 30px 0 0;
+      color: #c8cdbf; font-size: 17px; line-height: 1.9;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+      min-height: 48px; padding: 12px 20px; border-radius: 999px;
+      text-decoration: none; font-size: 14px; font-weight: 680; letter-spacing: .01em;
+      transition: transform .2s ease, background-color .2s ease, border-color .2s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--lime); color: var(--dark); }
+    .btn-primary:hover { background: #e2ff78; }
+    .btn-ghost { color: #f0f1e8; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .03); }
+    .btn-ghost:hover { border-color: rgba(255, 255, 255, .42); background: rgba(255, 255, 255, .07); }
+    .btn .arrow { font-size: 17px; line-height: 1; transform: translateY(-1px); }
+    .hero-pills { display: flex; flex-wrap: wrap; gap: 9px; margin: 32px 0 0; padding: 0; list-style: none; }
+    .hero-pills li {
+      padding: 6px 13px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px;
+      color: #c4cabc; font-size: 12px;
+    }
+
+    /* Decorative creation cards */
+    .hero-art { position: relative; min-height: 510px; }
+    .hero-art::before {
+      content: ""; position: absolute; width: 360px; height: 360px; left: 50%; top: 50%;
+      border-radius: 50%; background: rgba(214, 255, 75, .11);
+      filter: blur(2px); transform: translate(-45%, -50%);
+    }
+    .shot-card {
+      position: absolute; overflow: hidden; padding: 15px 15px 14px;
+      border-radius: 20px; border: 1px solid rgba(0, 0, 0, .08);
+      background: #faf6eb; color: #1a1d16;
+      box-shadow: 0 36px 70px -34px rgba(0, 0, 0, .75);
+    }
+    .shot-card--a { top: 15px; right: 0; width: 300px; transform: rotate(3.2deg); }
+    .shot-card--b { top: 166px; left: -8px; width: 286px; transform: rotate(-2.4deg); z-index: 2; }
+    .shot-card--c { right: 8px; bottom: 0; width: 258px; transform: rotate(1.7deg); }
+    .shot-meta {
+      display: flex; justify-content: space-between; gap: 10px; margin-bottom: 9px;
+      color: #707464; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+    }
+    .shot-art { position: relative; height: 121px; border-radius: 12px; overflow: hidden; isolation: isolate; }
+    .shot-art--a { background: linear-gradient(135deg, #1e2b2d 0%, #36534f 45%, #ee7744 76%, #ffc776 100%); }
+    .shot-art--a::before {
+      content: ""; position: absolute; width: 90px; height: 90px; border-radius: 50%; right: 20px; top: 15px;
+      background: radial-gradient(circle at 35% 35%, #ffe1a5, #ff783f 45%, #e64c2a 72%, transparent 74%);
+      filter: blur(.3px);
+    }
+    .shot-art--a::after {
+      content: ""; position: absolute; left: 25px; bottom: -20px; width: 38px; height: 112px;
+      border-radius: 24px 24px 0 0; background: #0d1718; opacity: .84;
+    }
+    .shot-art--b { background: linear-gradient(160deg, #abc8d7 0%, #546e83 45%, #1d2939 100%); }
+    .shot-art--b::before {
+      content: ""; position: absolute; inset: 20px 25px auto auto; width: 115px; height: 66px;
+      border-radius: 50% 50% 8px 8px; background: linear-gradient(115deg, rgba(255,255,255,.74), rgba(255,255,255,.05)); opacity: .55;
+    }
+    .shot-art--b::after {
+      content: ""; position: absolute; left: 28px; bottom: -10px; width: 164px; height: 45px;
+      border-radius: 50% 50% 0 0; background: #121b25; opacity: .7;
+    }
+    .shot-art--c { background: linear-gradient(140deg, #ddff65 0%, #73cd97 52%, #1d7d70 100%); height: 95px; }
+    .shot-art--c::before {
+      content: ""; position: absolute; left: 0; top: 50%; width: 100%; height: 1px; background: rgba(255,255,255,.25);
+      box-shadow: 0 23px 0 rgba(255,255,255,.2), 0 -23px 0 rgba(255,255,255,.2);
+    }
+    .shot-art--c::after {
+      content: ""; position: absolute; right: 18px; top: 14px; width: 70px; height: 50px;
+      border: 1px solid rgba(14, 35, 26, .35); border-radius: 50% 50% 44% 44%; transform: rotate(-12deg);
+      box-shadow: inset 0 0 0 8px rgba(255,255,255,.08);
+    }
+    .shot-caption { margin: 10px 1px 9px; font-size: 12.5px; font-weight: 660; line-height: 1.5; }
+    .shot-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .shot-tags span {
+      padding: 2px 7px; border: 1px solid rgba(20, 22, 17, .14); border-radius: 999px;
+      color: #646858; font-size: 9.5px; line-height: 1.45;
+    }
+    .hero-stamp {
+      position: absolute; right: -12px; top: 260px; z-index: 4;
+      width: 100px; height: 100px; display: grid; place-items: center; text-align: center;
+      border-radius: 50%; border: 1px solid rgba(214, 255, 75, .5);
+      background: var(--dark); color: var(--lime);
+      font-size: 10px; font-weight: 750; line-height: 1.55; letter-spacing: .12em;
+      transform: rotate(8deg); box-shadow: 0 20px 40px -20px #000;
+    }
+
+    /* Shared section structure */
+    .section { padding: 104px 0; }
+    .section-head {
+      display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 40px; align-items: start;
+      padding-top: 26px; margin-bottom: 48px; border-top: 1px solid var(--line-strong);
+    }
+    .section-kicker {
+      display: flex; align-items: center; gap: 11px; margin: 0;
+      color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase;
+    }
+    .section-kicker span {
+      width: 30px; height: 30px; display: inline-grid; place-items: center;
+      border: 1px solid currentColor; border-radius: 50%; font-size: 10px; letter-spacing: 0;
+    }
+    .section-head h2 {
+      margin: 0; font-family: var(--display); font-size: clamp(34px, 4.7vw, 60px);
+      font-weight: 700; line-height: 1.18; letter-spacing: -.03em;
+    }
+    .section-desc { max-width: 700px; margin: 18px 0 0; color: var(--muted); font-size: 15.5px; line-height: 1.9; }
+    .sub-heading {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 24px;
+      margin-bottom: 26px;
+    }
+    .sub-heading h3 { margin: 0; font-family: var(--display); font-size: clamp(26px, 3vw, 38px); line-height: 1.4; letter-spacing: -.02em; }
+    .sub-heading p { margin: 0; max-width: 440px; color: var(--muted); font-size: 13px; line-height: 1.8; text-align: right; }
+
+    /* Feature map */
+    .feature-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .feature-card {
+      position: relative; display: flex; flex-direction: column; min-height: 228px;
+      padding: 22px 21px 20px; border: 1px solid var(--line); border-radius: 20px;
+      background: var(--paper); box-shadow: var(--shadow);
+      transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
+    }
+    .feature-card:hover { transform: translateY(-5px); border-color: var(--line-strong); box-shadow: 0 28px 46px -30px rgba(21, 23, 18, .42); }
+    .feature-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 28px; }
+    .feature-glyph {
+      width: 42px; height: 42px; display: grid; place-items: center; border-radius: 13px;
+      font-family: var(--display); font-size: 19px; font-weight: 700; line-height: 1;
+    }
+    .feature-index { color: rgba(21, 23, 18, .36); font-size: 11px; font-weight: 760; letter-spacing: .08em; }
+    .feature-card:nth-child(4n+1) .feature-glyph { background: var(--lime); color: var(--ink); }
+    .feature-card:nth-child(4n+2) .feature-glyph { background: var(--accent); color: white; }
+    .feature-card:nth-child(4n+3) .feature-glyph { background: var(--sky); color: var(--ink); }
+    .feature-card:nth-child(4n) .feature-glyph { background: var(--ink); color: var(--lime); }
+    .feature-card h3 { margin: 0 0 8px; font-size: 18px; line-height: 1.35; letter-spacing: -.015em; }
+    .feature-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+
+    /* Flow */
+    .flow-section {
+      position: relative; overflow: hidden; isolation: isolate;
+      margin: 10px 0 0; padding: 84px 0 78px; border-radius: 36px;
+      background: var(--dark); color: var(--dark-text);
+    }
+    .flow-section::before {
+      content: ""; position: absolute; z-index: -1; width: 500px; height: 500px; right: -170px; top: -260px;
+      border-radius: 50%; background: rgba(255, 92, 54, .18); filter: blur(10px);
+    }
+    .flow-section .section-head { border-top-color: rgba(255, 255, 255, .2); margin-bottom: 38px; }
+    .flow-section .section-kicker { color: var(--lime); }
+    .flow-section .section-desc { color: var(--dark-muted); }
+    .flow-section h2 { color: var(--dark-text); }
+    .flow-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 0; list-style: none; }
+    .flow-step {
+      display: flex; flex-direction: column; min-height: 214px; padding: 22px;
+      border: 1px solid rgba(255, 255, 255, .12); border-radius: 19px;
+      background: rgba(255, 255, 255, .05);
+      transition: background-color .25s ease, border-color .25s ease;
+    }
+    .flow-step:hover { background: rgba(255, 255, 255, .085); border-color: rgba(214, 255, 75, .3); }
+    .step-index { margin-bottom: 24px; color: var(--lime); font-family: var(--display); font-size: 40px; line-height: .8; }
+    .flow-step h3 { margin: 0 0 8px; font-size: 17px; line-height: 1.45; }
+    .flow-step p { margin: 0; color: var(--dark-muted); font-size: 13px; line-height: 1.82; }
+    .flow-note {
+      display: flex; align-items: flex-start; gap: 11px; margin: 24px 0 0;
+      color: #c4cbbb; font-size: 12.5px; line-height: 1.8;
+    }
+    .flow-note::before { content: "↳"; flex: none; color: var(--lime); font-size: 17px; line-height: 1.4; }
+
+    /* Modes */
+    .mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .mode-card {
+      display: flex; flex-direction: column; padding: 30px 28px 25px;
+      border: 1px solid var(--line); border-radius: 24px; background: var(--paper); box-shadow: var(--shadow);
+    }
+    .mode-card--accent { background: var(--accent); border-color: transparent; color: white; }
+    .mode-card--dark { background: var(--dark-2); border-color: transparent; color: var(--dark-text); }
+    .mode-badge {
+      align-self: flex-start; margin-bottom: 38px; padding: 5px 10px;
+      border: 1px solid var(--line-strong); border-radius: 999px;
+      color: var(--muted); font-size: 10px; font-weight: 780; letter-spacing: .15em; text-transform: uppercase;
+    }
+    .mode-card--accent .mode-badge { border-color: rgba(255, 255, 255, .38); color: #fff1e9; }
+    .mode-card--dark .mode-badge { border-color: rgba(255, 255, 255, .2); color: var(--lime); }
+    .mode-card h3 { margin: 0 0 14px; font-family: var(--display); font-size: 31px; line-height: 1.25; letter-spacing: -.025em; }
+    .mode-card > p { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.85; }
+    .mode-card--accent > p { color: rgba(255, 255, 255, .88); }
+    .mode-card--dark > p { color: var(--dark-muted); }
+    .mode-card ul { display: grid; gap: 9px; margin: 0 0 26px; padding: 0; list-style: none; }
+    .mode-card li { position: relative; padding-left: 18px; font-size: 13.5px; line-height: 1.75; }
+    .mode-card li::before { content: "→"; position: absolute; left: 0; top: 0; color: var(--accent); font-weight: 700; }
+    .mode-card--accent li::before { color: var(--ink); }
+    .mode-card--dark li::before { color: var(--lime); }
+    .mode-fit { margin-top: auto !important; margin-bottom: 0 !important; padding-top: 20px; border-top: 1px solid var(--line); font-size: 12.5px !important; line-height: 1.75 !important; }
+    .mode-fit span { display: block; margin-bottom: 4px; font-size: 10px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+    .mode-card--accent .mode-fit { border-top-color: rgba(255, 255, 255, .27); color: #fff4ec !important; }
+    .mode-card--dark .mode-fit { border-top-color: rgba(255, 255, 255, .16); color: var(--dark-muted) !important; }
+    .mode-foot { margin: 22px 0 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+
+    /* Modules */
+    .modules { border-bottom: 1px solid var(--line-strong); }
+    .module {
+      display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 44px;
+      padding: 44px 0; border-top: 1px solid var(--line-strong);
+    }
+    .module-aside { display: flex; flex-direction: column; gap: 13px; }
+    .module-no { color: var(--accent); font-family: var(--display); font-size: 58px; font-weight: 700; line-height: .9; letter-spacing: -.04em; }
+    .module-kicker { color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    .module-title { margin: 0 0 15px; font-family: var(--display); font-size: clamp(27px, 2.9vw, 39px); line-height: 1.28; letter-spacing: -.025em; }
+    .module-lede { max-width: 790px; margin: 0 0 24px; color: var(--ink-soft); font-size: 15px; line-height: 1.9; }
+    .ticks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+    .tick { padding: 17px 18px 15px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper-soft); }
+    .tick h4 { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 14.5px; line-height: 1.5; }
+    .tick h4::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .tick p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+    .module-foot {
+      margin: 18px 0 0; padding-left: 14px; border-left: 2px solid var(--lime);
+      color: var(--muted); font-size: 12.5px; line-height: 1.85;
+    }
+
+    /* Rhythm & scope */
+    .rhythm-section { padding-top: 2px; }
+    .rhythm-shell { padding: 58px 0 0; border-top: 1px solid var(--line-strong); }
+    .rhythm-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; }
+    .rhythm-card { padding: 25px 22px 24px; border-radius: 19px; background: #e8eadf; border: 1px solid rgba(21, 23, 18, .07); }
+    .rhythm-card:nth-child(2) { background: #f2e2d9; }
+    .rhythm-card:nth-child(3) { background: #f4edcc; }
+    .rhythm-card:nth-child(4) { background: #dce8e4; }
+    .rhythm-card .mark { display: block; margin-bottom: 23px; color: var(--accent-deep); font-size: 13px; font-weight: 800; letter-spacing: .1em; }
+    .rhythm-card h3 { margin: 0 0 8px; font-size: 18px; line-height: 1.4; }
+    .rhythm-card p { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.8; }
+    .scope {
+      display: grid; grid-template-columns: .7fr 1.3fr; gap: 40px; align-items: start;
+      margin-top: 32px; padding: 29px 30px; border: 1px solid var(--line-strong); border-radius: 20px;
+      background: var(--ink); color: #e7e9df;
+    }
+    .scope h3 { margin: 0 0 8px; font-family: var(--display); font-size: 26px; line-height: 1.35; letter-spacing: -.02em; }
+    .scope .scope-label { display: block; margin-bottom: 12px; color: var(--lime); font-size: 10px; font-weight: 800; letter-spacing: .15em; }
+    .scope p { margin: 0 0 10px; color: #b9c0b1; font-size: 13px; line-height: 1.85; }
+    .scope p:last-child { margin-bottom: 0; }
+
+    /* Footer & back to top */
+    .site-foot { padding: 58px 0 40px; }
+    .foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; border-top: 1px solid var(--line-strong); padding-top: 24px; }
+    .foot-copy { color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 22px; }
+    .foot-links a { color: var(--ink-soft); font-size: 12px; text-decoration: none; }
+    .foot-links a:hover { color: var(--accent-deep); }
+    .to-top {
+      position: fixed; right: 24px; bottom: 24px; z-index: 150;
+      width: 44px; height: 44px; display: grid; place-items: center;
+      border: 1px solid var(--line-strong); border-radius: 50%;
+      background: var(--paper); color: var(--ink); text-decoration: none; font-size: 18px;
+      box-shadow: 0 12px 28px -18px rgba(0, 0, 0, .55);
+      opacity: 0; visibility: hidden; transform: translateY(10px);
+      transition: opacity .25s ease, transform .25s ease, visibility .25s ease;
+    }
+    .to-top.show { opacity: 1; visibility: visible; transform: none; }
+    .to-top:hover { background: var(--lime); }
+
+    /* Progressive reveal (only when JS is available) */
+    .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .65s ease, transform .65s ease; }
+    .js .reveal.in { opacity: 1; transform: none; }
+
+    @media (max-width: 1040px) {
+      .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .hero-inner { gap: 30px; }
+      .hero h1 { font-size: clamp(48px, 7.2vw, 78px); }
+      .shot-card--a { width: 270px; }
+      .shot-card--b { width: 255px; top: 160px; }
+      .shot-card--c { width: 235px; }
+      .flow-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .rhythm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 880px) {
+      .wrap { width: min(calc(100% - 36px), var(--wrap)); }
+      .main-nav { display: none; }
+      .nav-toggle { display: block; }
+      .mobile-nav { display: block; }
+      .section { padding: 78px 0; }
+      .section-head { grid-template-columns: 1fr; gap: 21px; margin-bottom: 33px; }
+      .hero-inner { grid-template-columns: 1fr; padding: 66px 0 72px; }
+      .hero-art { display: none; }
+      .hero-lede { font-size: 16px; }
+      .flow-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mode-grid { grid-template-columns: 1fr; }
+      .mode-badge { margin-bottom: 26px; }
+      .module { grid-template-columns: 1fr; gap: 20px; padding: 36px 0; }
+      .module-aside { flex-direction: row; align-items: baseline; gap: 15px; }
+      .module-no { font-size: 42px; }
+      .module-kicker { letter-spacing: .1em; }
+      .scope { grid-template-columns: 1fr; gap: 16px; }
+      .sub-heading { display: block; }
+      .sub-heading p { max-width: none; margin-top: 8px; text-align: left; }
+    }
+    @media (max-width: 640px) {
+      .brand-name small { display: none; }
+      .hero h1 { font-size: clamp(44px, 14vw, 66px); }
+      .hero-actions .btn { flex: 1 1 auto; }
+      .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+      .feature-card { min-height: 220px; padding: 18px 16px 17px; border-radius: 17px; }
+      .feature-top { margin-bottom: 20px; }
+      .feature-glyph { width: 37px; height: 37px; font-size: 17px; }
+      .feature-card h3 { font-size: 16px; }
+      .feature-card p { font-size: 12px; line-height: 1.75; }
+      .flow-section { border-radius: 26px; padding: 66px 0 58px; }
+      .flow-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .flow-step { min-height: 216px; padding: 18px 15px; border-radius: 16px; }
+      .step-index { margin-bottom: 17px; font-size: 34px; }
+      .flow-step h3 { font-size: 15px; }
+      .flow-step p { font-size: 12px; line-height: 1.75; }
+      .ticks-grid { grid-template-columns: 1fr; }
+      .rhythm-grid { grid-template-columns: 1fr; }
+      .rhythm-shell { padding-top: 40px; }
+      .scope { padding: 24px 20px; }
+      .scope h3 { font-size: 23px; }
+      .module-title { font-size: 27px; }
+      .site-foot { padding-bottom: 30px; }
+      .to-top { right: 16px; bottom: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+    @media print {
+      body { background: #fff; }
+      .site-head, .read-progress, .to-top, .hero-art, .skip-link { display: none !important; }
+      .js .reveal { opacity: 1 !important; transform: none !important; }
+      .hero, .flow-section { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .section { padding: 34px 0; break-inside: avoid; }
+      .feature-card, .flow-step, .module, .scope { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <div class="read-progress" aria-hidden="true"><span id="readBar"></span></div>
+
+  <header class="site-head">
+    <div class="wrap head-inner">
+      <a class="brand" href="#top" aria-label="H3 Video 功能说明，回到首页">
+        <span class="brand-mark" aria-hidden="true">H3</span>
+        <span class="brand-name">Video <small>功能说明</small></span>
+      </a>
+      <nav class="main-nav" aria-label="页面章节">
+        <a class="nav-link" href="#map">功能地图</a>
+        <a class="nav-link" href="#flow">创作流程</a>
+        <a class="nav-link" href="#modes">创作方式</a>
+        <a class="nav-link" href="#details">细看功能</a>
+        <a class="nav-link" href="#rhythm">使用体验</a>
+      </nav>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobileNav" aria-label="打开章节目录">
+        <span></span><span></span>
+      </button>
+    </div>
+    <nav class="mobile-nav" id="mobileNav" aria-label="移动端章节目录" hidden>
+      <a href="#map"><span>01</span>功能地图</a>
+      <a href="#flow"><span>02</span>创作流程</a>
+      <a href="#modes"><span>03</span>创作方式</a>
+      <a href="#details"><span>04</span>细看功能</a>
+      <a href="#rhythm"><span>05</span>使用体验</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <p class="hero-eyebrow">Idea · Storyboard · Shot · Film</p>
+          <h1 id="hero-title">从一个想法，<br>到一部<em>成片</em>。</h1>
+          <p class="hero-lede">把分镜、素材、图像与视频生成、审片重做和成片合成放进同一张工作台。你可以亲手掌控每个节点，也可以把规划与执行交给创作助手——随时暂停、检查或重做。</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#map">看功能全貌 <span class="arrow" aria-hidden="true">↘</span></a>
+            <a class="btn btn-ghost" href="#flow">看成片流程 <span class="arrow" aria-hidden="true">↓</span></a>
+          </div>
+          <ul class="hero-pills" aria-label="功能关键词">
+            <li>自由画布</li>
+            <li>分镜驱动</li>
+            <li>助手协作</li>
+            <li>本地或云端模型</li>
+          </ul>
+        </div>
+
+        <div class="hero-art" aria-hidden="true">
+          <div class="hero-stamp">PLAN<br>MAKE<br>REVIEW</div>
+          <div class="shot-card shot-card--a">
+            <div class="shot-meta"><span>01 · 分镜</span><span>5s / 16:9</span></div>
+            <div class="shot-art shot-art--a"></div>
+            <p class="shot-caption">雨夜街头，主角回头的一瞬。</p>
+            <div class="shot-tags"><span>近景</span><span>字幕</span><span>转场</span></div>
+          </div>
+          <div class="shot-card shot-card--b">
+            <div class="shot-meta"><span>02 · 画面</span><span>参考 + 首帧</span></div>
+            <div class="shot-art shot-art--b"></div>
+            <p class="shot-caption">同一个角色，同一个雨夜。</p>
+            <div class="shot-tags"><span>角色一致</span><span>生成中</span></div>
+          </div>
+          <div class="shot-card shot-card--c">
+            <div class="shot-meta"><span>03 · 成片</span><span>00:00 / 00:15</span></div>
+            <div class="shot-art shot-art--c"></div>
+            <p class="shot-caption">镜头就位，成片输出。</p>
+            <div class="shot-tags"><span>合并</span><span>封面</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="map" aria-labelledby="map-title">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <p class="section-kicker"><span>01</span> 功能地图</p>
+          <div>
+            <h2 id="map-title">从灵感到交付，<br>每一环都有对应工具。</h2>
+            <p class="section-desc">可以按需取用，也可以让它们连成一条完整的生产链路。下面十二个模块，构成了 H3 Video 的全部创作能力。</p>
+          </div>
+        </header>
+
+        <div class="feature-grid">
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">起</span><span class="feature-index">01</span></div>
+            <h3>多入口开始</h3>
+            <p>空白画布、图片创作、分镜项目或助手项目，哪种顺手就从哪里开始。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">画</span><span class="feature-index">02</span></div>
+            <h3>节点画布</h3>
+            <p>用文字、图片、生成与合并节点搭建流程；每一条连线都能成为输入。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">镜</span><span class="feature-index">03</span></div>
+            <h3>智能分镜</h3>
+            <p>把一句需求拆成镜头，补齐时长、运镜、对白和连续性，还可继续手改。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">图</span><span class="feature-index">04</span></div>
+            <h3>图像生成</h3>
+            <p>从提示词或参考图出发，生成多个候选；结果自动进入项目资产。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">影</span><span class="feature-index">05</span></div>
+            <h3>视频生成</h3>
+            <p>支持文生视频、图生视频、首尾帧与参考图，按模型能力选择时长、画幅和清晰度。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">制</span><span class="feature-index">06</span></div>
+            <h3>项目制作</h3>
+            <p>按镜头顺序推进，保留已完成结果；可以暂停、续作、重试或单独重做一镜。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">审</span><span class="feature-index">07</span></div>
+            <h3>审片重做</h3>
+            <p>抽帧看片、按画面标记问题、填写修改意见，再生成一个新版本。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">版</span><span class="feature-index">08</span></div>
+            <h3>版本与历史</h3>
+            <p>每次生成都保留版本、参数和时间信息；当前采用哪一版，由你决定。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">务</span><span class="feature-index">09</span></div>
+            <h3>任务中心</h3>
+            <p>视频生成与项目制作任务集中查看，进度、失败原因和后续操作清楚可见。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">助</span><span class="feature-index">10</span></div>
+            <h3>创作助手</h3>
+            <p>用对话梳理需求、准备资产、批量出图和出片；重要变更先提方案。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">材</span><span class="feature-index">11</span></div>
+            <h3>素材与文件</h3>
+            <p>跨项目素材库、项目内素材和项目文件工作区，预览、整理、编辑都在一处。</p>
+          </article>
+          <article class="feature-card reveal">
+            <div class="feature-top"><span class="feature-glyph" aria-hidden="true">模</span><span class="feature-index">12</span></div>
+            <h3>模型与本地运行</h3>
+            <p>云端服务、自托管 ComfyUI 或本地模型都能接入；也提供安装、启停与日志。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="flow-section" id="flow" aria-labelledby="flow-title">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <p class="section-kicker"><span>02</span> 创作流程</p>
+          <div>
+            <h2 id="flow-title">一条可选的工作路径。</h2>
+            <p class="section-desc">这不是必须照做的说明书。你可以只取其中一段，也可以让它成为从构思到成片的完整旅程。</p>
+          </div>
+        </header>
+
+        <ol class="flow-list">
+          <li class="flow-step reveal"><span class="step-index">01</span><h3>定下方向</h3><p>输入主题、目标时长、画幅、风格与节奏；也可以直接贴入一份完整的分镜脚本。</p></li>
+          <li class="flow-step reveal"><span class="step-index">02</span><h3>拆成镜头</h3><p>得到每个镜头的脚本、画面提示、运镜、旁白与字幕；先检查，再采用。</p></li>
+          <li class="flow-step reveal"><span class="step-index">03</span><h3>备齐参考</h3><p>准备人物、场景、道具图，或上传图片与文本；让后续画面有统一依据。</p></li>
+          <li class="flow-step reveal"><span class="step-index">04</span><h3>生成分镜画面</h3><p>为每个镜头生成故事板图；满意的锁定，不满意的可重做或重新生成。</p></li>
+          <li class="flow-step reveal"><span class="step-index">05</span><h3>生成镜头视频</h3><p>以分镜图为首帧或参考，逐镜生成视频；镜头之间可延续上一镜的尾帧。</p></li>
+          <li class="flow-step reveal"><span class="step-index">06</span><h3>审片与重做</h3><p>抽取关键帧，写清问题位置和修改意见，再生成一个独立的新版本。</p></li>
+          <li class="flow-step reveal"><span class="step-index">07</span><h3>组成成片</h3><p>排好顺序、选择版本、设置时长、画幅与字幕，逐镜规格化后合并输出。</p></li>
+          <li class="flow-step reveal"><span class="step-index">08</span><h3>交付与迭代</h3><p>下载成片与封面；任何一个镜头都能回到上游，改完后再重新输出。</p></li>
+        </ol>
+        <p class="flow-note reveal">在画布里，你可以跳过、重排或只做其中任何一步；如果交给项目制作或创作助手，后续步骤会自动推进。</p>
+      </div>
+    </section>
+
+    <section class="section" id="modes" aria-labelledby="modes-title">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <p class="section-kicker"><span>03</span> 创作方式</p>
+          <div>
+            <h2 id="modes-title">三种工作方式，<br>同一套项目底座。</h2>
+            <p class="section-desc">有人喜欢逐镜微调，有人愿意先定分镜再一键推进，也有人希望把需求说完就交给助手。它们可以随时互换。</p>
+          </div>
+        </header>
+
+        <div class="mode-grid">
+          <article class="mode-card reveal">
+            <span class="mode-badge">方式 A</span>
+            <h3>画布自由创作</h3>
+            <p>每张图、每段视频、每个参考都放在你手里。自己决定何时发任务、选哪条结果，再把它们接成成片。</p>
+            <ul>
+              <li>逐节点控制提示词与模型参数</li>
+              <li>结果、版本与参考关系都留在画布</li>
+              <li>可只做图片、只做视频，或从单镜一路做到成片</li>
+            </ul>
+            <p class="mode-fit"><span>适合</span>想边试边改、需要精确控制每个画面的创作者。</p>
+          </article>
+
+          <article class="mode-card mode-card--accent reveal">
+            <span class="mode-badge">方式 B</span>
+            <h3>分镜驱动制作</h3>
+            <p>先用分镜把方向定清楚，再启动项目制作。按镜头队列推进，把复杂流程变成一次可暂停、可重试的制作。</p>
+            <ul>
+              <li>从分镜直接搭出镜头与合并节点</li>
+              <li>复用已完成镜头，失败只补需要补的位置</li>
+              <li>成片目标时长、画幅与字幕可统一设置</li>
+            </ul>
+            <p class="mode-fit"><span>适合</span>已经有清晰故事线、希望快速把多个镜头做出来的项目。</p>
+          </article>
+
+          <article class="mode-card mode-card--dark reveal">
+            <span class="mode-badge">方式 C</span>
+            <h3>创作助手协作</h3>
+            <p>告诉助手目标，由它读取项目资料、整理设定、规划镜头，并按批次准备素材、分镜图与视频。每一步都能检查、批准或要求修改。</p>
+            <ul>
+              <li>资产、分镜与任务清单自动组织</li>
+              <li>提案先预览，分阶段确认或自动推进</li>
+              <li>先出草稿成片，再在审片通过后输出确认版</li>
+            </ul>
+            <p class="mode-fit"><span>适合</span>只有一句想法，想边聊边把项目从零搭起来的人。</p>
+          </article>
+        </div>
+        <p class="mode-foot reveal">三种方式共用同一个项目里的画布、素材、版本和任务记录，不需要重新开始。</p>
+      </div>
+    </section>
+
+    <section class="section" id="details" aria-labelledby="details-title">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <p class="section-kicker"><span>04</span> 细看功能</p>
+          <div>
+            <h2 id="details-title">把每个环节，<br>说清楚。</h2>
+            <p class="section-desc">以下按创作时的实际使用顺序展开。每一块都可以独立使用，也可以和其他模块组合。</p>
+          </div>
+        </header>
+
+        <div class="modules">
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">01</span><span class="module-kicker">项目与入口</span></div>
+            <div class="module-body">
+              <h3 class="module-title">想从哪里开始，就从哪里开始。</h3>
+              <p class="module-lede">一个项目可以有多张画布、多个版本和完整的制作记录。先选一个你习惯的起点。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>空白画布</h4><p>从一张干净画布开始，自己搭节点、接参考、逐点生成；项目内还可以继续新建其他画布。</p></div>
+                <div class="tick"><h4>图片创作</h4><p>输入描述、选择模型和参数，直接得到带着参考资产的图片项目与画布。</p></div>
+                <div class="tick"><h4>分镜项目</h4><p>把已经确认的分镜变成镜头与合并节点；可以只生成节点，也可以立即开始制作。</p></div>
+                <div class="tick"><h4>助手项目</h4><p>用一段需求启动项目，让助手先和你梳理创作计划，再按确认的范围逐步执行。</p></div>
+              </div>
+              <p class="module-foot">也可以打开或导入已有的项目文件夹。项目重命名不改磁盘目录；从项目列表移除项目，不会删除磁盘上的文件。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">02</span><span class="module-kicker">节点画布</span></div>
+            <div class="module-body">
+              <h3 class="module-title">镜头、素材与结果，在画布上连成一张网。</h3>
+              <p class="module-lede">画布是自由创作的主工作台。节点记录内容，连线表达先后与参考关系。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>六类节点</h4><p>文本、图片、图像生成、分镜脚本、视频生成、合并成片。按需摆放，组成自己的流程。</p></div>
+                <div class="tick"><h4>参考顺着连线走</h4><p>把文字、参考图连接到生成节点；首帧、尾帧与镜头参考都可以成为画面的一部分。</p></div>
+                <div class="tick"><h4>每个节点都有来龙去脉</h4><p>查看当前状态、输出预览、提示词和生成历史；在多个版本中选定当前采用的一版。</p></div>
+                <div class="tick"><h4>多张画布并存</h4><p>同一项目可管理多张画布，每张有自己的节点和视图；任务结果会回到对应画布。</p></div>
+              </div>
+              <p class="module-foot">运行中的任务会持续把状态、结果和视频版本同步回节点；其他窗口的旧保存不会覆盖新的选片。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">03</span><span class="module-kicker">分镜策划</span></div>
+            <div class="module-body">
+              <h3 class="module-title">先想清楚拍什么，再决定怎么生成。</h3>
+              <p class="module-lede">从一段需求出发，得到可以逐项检查和修改的镜头表，而不是一个不可见的黑盒。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>读懂创作要求</h4><p>识别主题、时长、画幅、风格、节奏、人物与叙事类型；有参考图时，支持识图的文本模型会一并参考。</p></div>
+                <div class="tick"><h4>拆出镜头</h4><p>每个镜头都有标题、脚本、画面提示、时长、运镜、旁白、字幕与转场；单次最多 24 个镜头，目标成片 5–120 秒。</p></div>
+                <div class="tick"><h4>统一设定与连续性</h4><p>为人物、场景和视觉规则建立统一设定，写清前一镜的结束状态与后一镜的开始状态，并给出连续性备注。</p></div>
+                <div class="tick"><h4>模型或规则都能规划</h4><p>可使用文字模型、本地 Qwen 分镜服务，或在没有模型时按规则生成；你明确写出的画面与时间段会尽量保留。</p></div>
+              </div>
+              <p class="module-foot">分镜结果仍可继续编辑；确认之后，才算正式进入项目制作。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">04</span><span class="module-kicker">图像与视频生成</span></div>
+            <div class="module-body">
+              <h3 class="module-title">把参考变成画面，把画面变成镜头。</h3>
+              <p class="module-lede">无论从节点还是助手发起，图像和视频的生成都使用同一套任务、版本和资产记录。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>图像生成</h4><p>用提示词出图，也可以带上参考图片；一次生成多个候选，按模型选择比例、分辨率等参数。支持提示词优化。</p></div>
+                <div class="tick"><h4>视频生成</h4><p>支持文生视频、图生视频、首尾帧与参考图；按模型选择比例、分辨率、时长与种子，生成的结果带有实际规格信息。</p></div>
+                <div class="tick"><h4>锁定这一笔的输入</h4><p>任务提交时会保存本次实际使用的参考素材；之后再改画布，已经发出的任务仍按当时的输入继续。</p></div>
+                <div class="tick"><h4>结果自动归位</h4><p>生成的图片或视频会保存到项目素材，并同步到节点与任务中心；可以预览、补齐未完成的图片，或再来一次。</p></div>
+              </div>
+              <p class="module-foot">云端 API、自托管 ComfyUI 与本地模型都可接入；具体可选参数以所选模型和服务为准。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">05</span><span class="module-kicker">项目制作与成片</span></div>
+            <div class="module-body">
+              <h3 class="module-title">从一组镜头，到一条可以播放的成片。</h3>
+              <p class="module-lede">项目制作把逐镜生成、选片、规格化和合并串成一次可控的推进；中途停下也不会丢掉已经做完的部分。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>按镜头推进</h4><p>从画布的分镜生成镜头队列，按你确认的成片顺序逐一完成；已经完成的镜头直接复用。</p></div>
+                <div class="tick"><h4>掌控节奏</h4><p>暂停会在当前镜头完成后停下；停止会保留已完成镜头。失败后可只续做剩余镜头，合并失败也可以只重试输出。</p></div>
+                <div class="tick"><h4>统一的成片规格</h4><p>设置目标时长（严格或允许范围）、输出比例与清晰度、画面填充方式；每个镜头按目标保留时长裁切，并烧录镜头字幕。</p></div>
+                <div class="tick"><h4>单镜新版本与重新输出</h4><p>可为个别镜头再生成一个新版本，旧版本仍会保留，且不会自动开始合片；选好版本后，再按当前时间线重新输出成片。</p></div>
+              </div>
+              <p class="module-foot">成片完成后提供视频与封面下载。合成围绕画面、镜头顺序、时长、画幅、字幕和原声展开，不包含配音或 BGM 的自动混音。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">06</span><span class="module-kicker">审片与版本</span></div>
+            <div class="module-body">
+              <h3 class="module-title">不满意的地方，指出来，再做一版。</h3>
+              <p class="module-lede">审片不是一句“重做”，而是把问题落在具体画面上，并让下一版保留原本正确的部分。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>抽帧看片</h4><p>每个视频版本自动抽取一组带时间码的关键帧，逐帧发现动作、人物、构图或画面上的问题。</p></div>
+                <div class="tick"><h4>按帧提意见</h4><p>可为具体画面标记问题类型和说明，再填写整体修改意见；审片记录有自己的版本，不会因重新抽帧被覆盖。</p></div>
+                <div class="tick"><h4>先看重做方案</h4><p>生成前先展示将采用的修改要求、模型、参数和参考图；确认后才提交，重复点击不会重复生成。</p></div>
+                <div class="tick"><h4>新版本独立保留</h4><p>重做结果作为新版本追加，原版本保留、不会自动切换当前选片；回到画布对比后再决定用哪一版。</p></div>
+              </div>
+              <p class="module-foot">在创作助手里，资产、分镜图和视频也各有“通过 / 需修改”的审查标记；需要全部当前镜头通过，才能输出确认版成片。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">07</span><span class="module-kicker">创作助手</span></div>
+            <div class="module-body">
+              <h3 class="module-title">把想法说出来，和一位懂项目的助手一起做。</h3>
+              <p class="module-lede">助手不是只回复文字：它能读项目资料、整理制作清单，并把清单变成真实的资产、画面和成片。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>对话式策划</h4><p>用多轮对话描述目标，引用项目文件、画布节点或上传附件；助手会基于项目当前内容继续规划。</p></div>
+                <div class="tick"><h4>从设定到镜头</h4><p>整理片名、脚本、人物、场景与风格；建立角色、造型、多视角、场景、道具和产品等资产，再拆出镜头清单。</p></div>
+                <div class="tick"><h4>按批次生产</h4><p>先预览这一批要生成、复用还是跳过的目标，再按依赖顺序出图、出视频；失败的目标可单独重试。</p></div>
+                <div class="tick"><h4>提案式修改</h4><p>文字与画布的改动会形成带前后对照的提案，可选择应用、丢弃，或让助手在分阶段确认 / 自动推进之间切换。</p></div>
+              </div>
+              <p class="module-foot">助手支持多个对话与多张画布，可暂停和继续；可先输出草稿成片，审核通过后输出确认版，也可直接审查指定镜头后重做。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">08</span><span class="module-kicker">素材与文件</span></div>
+            <div class="module-body">
+              <h3 class="module-title">用的每一张图、写下的每一行字，都找得到。</h3>
+              <p class="module-lede">素材、生成结果和项目文档各有归处，也能在同一个文件工作区里被找到。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>跨项目资产库</h4><p>用一个共享素材库保存图片、视频和音频，可按文件夹整理、预览、重命名、移动或删除，在项目间复用。</p></div>
+                <div class="tick"><h4>创作附件</h4><p>把图片或文本文件附在需求旁边，作为提示词优化、分镜和生成的参考资料；项目创建后会复制为独立素材。</p></div>
+                <div class="tick"><h4>项目文件工作区</h4><p>按树状目录浏览、搜索、预览项目文件；可以直接编辑文本、Markdown、JSON 与字幕，并新建、重命名、移动或移入回收站。</p></div>
+                <div class="tick"><h4>文件与内容互相对应</h4><p>素材会显示原文件名，也会显示所属画布与节点；可以从文件列表定位回对应节点，或查看脚本总览。</p></div>
+              </div>
+              <p class="module-foot">项目素材会随项目文件夹保存，作品集可以整体复制或移走再打开。画布、生成素材和工程文件默认受保护、只读；普通文档与未托管素材可以自由管理，删除的内容可到回收站恢复。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">09</span><span class="module-kicker">任务中心</span></div>
+            <div class="module-body">
+              <h3 class="module-title">任务在后台跑，你随时可以回来看。</h3>
+              <p class="module-lede">生成和项目制作统一收在任务中心里。它们会继续执行和保存结果，不会因为你关掉抽屉或离开画布而消失。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>一个地方看全部</h4><p>视频生成和项目制作都列在当前任务与最近结果中；整个项目制作显示为一张卡片，不会把每个镜头重复计算。</p></div>
+                <div class="tick"><h4>进展与原因</h4><p>查看阶段、步骤进度、预计执行时间、模型、时长与画幅；失败时给出可读的原因与详情；本地服务还显示负载与设备信息。</p></div>
+                <div class="tick"><h4>停止、继续、重试、关闭</h4><p>可停止当前任务、在确认停止后继续、在失败后重试；关闭只是把卡片收起来，项目、视频、版本与审片记录都会保留。</p></div>
+                <div class="tick"><h4>从意外中回到正轨</h4><p>重新打开应用后会继续查询已提交的任务与进行中的制作；结果保存失败时只重试保存，不重新生成。提交结果不明确时会明确提醒，不会自动重复提交。</p></div>
+              </div>
+              <p class="module-foot">如果服务明确无法取消或提交结果无法确认，可以选择“停止跟踪”；这表示应用不再等待它，但远端仍可能继续执行或产生费用。</p>
+            </div>
+          </article>
+
+          <article class="module reveal">
+            <div class="module-aside"><span class="module-no">10</span><span class="module-kicker">模型与设置</span></div>
+            <div class="module-body">
+              <h3 class="module-title">模型不必二选一：云端、自托管、本地都能用。</h3>
+              <p class="module-lede">把文本、图像与视频的模型连接集中配好；每个项目还可以覆盖默认选择，按任务挑最合适的服务。</p>
+              <div class="ticks-grid">
+                <div class="tick"><h4>接入常用服务</h4><p>内置 OpenAI、硅基流动、DeepSeek、Kimi、Claude、Ollama、LM Studio、ComfyUI、本地 Qwen 分镜、H3 公网视频与自定义图片接口等快速入口。</p></div>
+                <div class="tick"><h4>快速配置与检查</h4><p>自动发现本机可用服务，填写服务地址与凭据后测试连通性；为文本、图像、视频分别设置默认模型，或为单个项目覆盖。</p></div>
+                <div class="tick"><h4>本地模型管理</h4><p>提供本地 H3 运行环境的硬件检查、下载安装、启动、暂停、停止、日志与默认入口，不必手动整理命令行环境。</p></div>
+                <div class="tick"><h4>工作目录与草稿</h4><p>选择一个保存位置来放新项目，可以浏览目录、新建文件夹、打开或导入已有项目；未提交的创作草稿与界面状态会保留。</p></div>
+              </div>
+              <p class="module-foot">本地模型需要相应的显卡与运行环境；具体可用模型、分辨率、时长与参数，以当前所连接的服务为准。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section rhythm-section" id="rhythm" aria-labelledby="rhythm-title">
+      <div class="wrap">
+        <div class="rhythm-shell">
+          <header class="section-head reveal">
+            <p class="section-kicker"><span>05</span> 使用体验</p>
+            <div>
+              <h2 id="rhythm-title">有控制感，<br>也有继续下去的余地。</h2>
+              <p class="section-desc">功能不只是“能生成”，还包括在过程中随时调整方向，以及不满意时如何回到上一步。</p>
+            </div>
+          </header>
+
+          <div class="rhythm-grid">
+            <article class="rhythm-card reveal">
+              <span class="mark">BEFORE</span>
+              <h3>先预览，再动手</h3>
+              <p>重做前先看要提交的修改、批量生成前先看计划、助手改稿前先看提案。重要动作都有确认的机会。</p>
+            </article>
+            <article class="rhythm-card reveal">
+              <span class="mark">WHILE</span>
+              <h3>后台跑，随时看</h3>
+              <p>离开画布也可以继续生成；进度、阶段与失败原因集中在任务中心。关掉页面不会丢掉正在跑的任务。</p>
+            </article>
+            <article class="rhythm-card reveal">
+              <span class="mark">IF</span>
+              <h3>出意外，有后路</h3>
+              <p>暂停、停止、重试与重新打开应用都有对应的恢复方式；已经完成的镜头、结果和输入会被保留。</p>
+            </article>
+            <article class="rhythm-card reveal">
+              <span class="mark">AGAIN</span>
+              <h3>不满意，有下一版</h3>
+              <p>每个生成结果都有版本与历史。重做追加新版本，原版本不消失；选哪一版，由你决定。</p>
+            </article>
+          </div>
+
+          <aside class="scope reveal" aria-label="功能范围说明">
+            <div>
+              <span class="scope-label">范围说明</span>
+              <h3>这份说明，只关心能做什么。</h3>
+            </div>
+            <div>
+              <p>不同模型的时长、画幅、清晰度、参考输入与可用参数并不相同；具体以当前连接的模型和服务为准。</p>
+              <p>成片合成自动处理镜头顺序、镜头时长、画幅、字幕、原声与合并输出；旁白、台词、音效和 BGM 作为分镜信息保留，当前不参与自动配音或混音。</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap foot-inner">
+      <div class="foot-copy"><strong>H3 Video</strong> · 功能说明。把注意力留给创作，把流程交给工作台。</div>
+      <nav class="foot-links" aria-label="页脚导航">
+        <a href="#map">功能地图</a>
+        <a href="#flow">创作流程</a>
+        <a href="#details">细看功能</a>
+        <a href="#top">回到顶部 ↑</a>
+      </nav>
+    </div>
+  </footer>
+
+  <a class="to-top" id="toTop" href="#top" aria-label="回到页面顶部">↑</a>
+
+  <script>
+    (function () {
+      var toggle = document.querySelector('.nav-toggle');
+      var mobileNav = document.getElementById('mobileNav');
+      var toTop = document.getElementById('toTop');
+      var bar = document.getElementById('readBar');
+
+      function setMenu(open) {
+        if (!toggle || !mobileNav) return;
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.setAttribute('aria-label', open ? '关闭章节目录' : '打开章节目录');
+        mobileNav.hidden = !open;
+      }
+
+      if (toggle && mobileNav) {
+        toggle.addEventListener('click', function () {
+          setMenu(toggle.getAttribute('aria-expanded') !== 'true');
+        });
+        mobileNav.addEventListener('click', function (event) {
+          if (event.target.closest('a')) setMenu(false);
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') setMenu(false);
+        });
+        window.addEventListener('resize', function () {
+          if (window.innerWidth > 880) setMenu(false);
+        });
+      }
+
+      var ticking = false;
+      function onScroll() {
+        ticking = false;
+        var max = document.documentElement.scrollHeight - window.innerHeight;
+        var ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+        if (bar) bar.style.transform = 'scaleX(' + ratio + ')';
+        if (toTop) toTop.classList.toggle('show', window.scrollY > 760);
+      }
+      window.addEventListener('scroll', function () {
+        if (!ticking) {
+          ticking = true;
+          window.requestAnimationFrame(onScroll);
+        }
+      }, { passive: true });
+      onScroll();
+
+      var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (toTop) {
+        toTop.addEventListener('click', function (event) {
+          if (!reduceMotion) {
+            event.preventDefault();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        });
+      }
+
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll('.main-nav .nav-link'));
+      var sections = navLinks.map(function (link) {
+        return document.querySelector(link.getAttribute('href'));
+      }).filter(Boolean);
+      if ('IntersectionObserver' in window && sections.length) {
+        var spy = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            navLinks.forEach(function (link) {
+              link.classList.toggle('active', link.getAttribute('href') === '#' + entry.target.id);
+            });
+          });
+        }, { rootMargin: '-32% 0px -60% 0px', threshold: 0 });
+        sections.forEach(function (section) { spy.observe(section); });
+      }
+
+      var reveals = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
+      if ('IntersectionObserver' in window && !reduceMotion) {
+        var revealer = new IntersectionObserver(function (entries, observer) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('in');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, { rootMargin: '0px 0px -7% 0px', threshold: 0.06 });
+        reveals.forEach(function (element) { revealer.observe(element); });
+      } else {
+        reveals.forEach(function (element) { element.classList.add('in'); });
+      }
+    })();
+  </script>
+</body>
+</html>

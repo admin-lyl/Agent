@@ -8,7 +8,7 @@ const taskFields = new Set(['status', 'message', 'progress', 'jobId', 'jobStatus
   'tailFrameSourceUrl', 'tailFrameError', 'tailFrameCandidateUrl', 'tailFrameCandidateName',
   'tailFrameCandidateFromShotId', 'tailFrameCandidateFromShotNumber', 'tailFrameCandidateCreatedAt', 'tailFrameCandidateError', 'reworkStatus']);
 const generated = (node: StoredNode) => ['imageGeneration', 'videoGeneration', 'videoMerge'].includes(node.type);
-type Document = { nodes: StoredNode[]; edges: StoredEdge[] };
+type Document = { nodes: StoredNode[]; edges: StoredEdge[]; viewport?: { x: number; y: number; zoom: number } };
 
 export function createHistoryDocument() {
   const latest = new Map<string, Record<string, unknown>>();

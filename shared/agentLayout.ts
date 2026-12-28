@@ -1,7 +1,7 @@
 export type LayoutSection = 'inputs' | 'assets' | 'shots' | 'film';
 export type LayoutNode = { id: string; type?: string; parentNode?: string; position: { x: number; y: number };
   dimensions?: { width: number; height: number }; style?: any; data: Record<string, any> };
-export const agentLayoutVersion = 2;
+export const agentLayoutVersion = 3;
 export function agentNodeSize(node: LayoutNode) {
   const measured = node.data.layoutSize;
   const width = Number(measured?.width) || node.dimensions?.width || Number(node.data.width) || (node.data.agentKind === 'asset' ? 180 : node.type === 'text' ? 240 : node.type === 'storyboardShot' ? 280 : 320);
@@ -28,6 +28,40 @@ export function absoluteLayoutPosition(node: LayoutNode, nodes: LayoutNode[]) {
   }
   return point;
 }
+const assetKinds = ['character', 'scene', 'prop', 'product', 'look', 'view'];
+function orderedAssets(children: LayoutNode[]) {
+  const byTargetId = new Map(children.map(node => [String(node.data.targetId || ''), node]));
+  const index = new Map(children.map((node, position) => [node.id, position]));
+  const validParent = (node: LayoutNode) => {
+    const parent = byTargetId.get(String(node.data.parentId || ''));
+    if (!parent || parent.id === node.id) return;
+    const kind = String(node.data.assetKind || ''), parentKind = String(parent.data.assetKind || '');
+    return kind === 'look' && parentKind === 'character' || kind === 'view' && ['character', 'look', 'scene', 'prop', 'product'].includes(parentKind) ? parent : undefined;
+  };
+  const kindOrder = (node: LayoutNode) => {
+    const position = assetKinds.indexOf(String(node.data.assetKind));
+    return position < 0 ? assetKinds.length : position;
+  };
+  const roots = children.filter(node => !validParent(node)).sort((a, b) =>
+    kindOrder(a) - kindOrder(b) || index.get(a.id)! - index.get(b.id)!);
+  const result: LayoutNode[] = [], seen = new Set<string>();
+  const visit = (node: LayoutNode) => {
+    if (seen.has(node.id)) return;
+    seen.add(node.id); result.push(node);
+    children.filter(child => validParent(child)?.id === node.id).forEach(visit);
+  };
+  roots.forEach(visit);
+  children.forEach(visit);
+  return result;
+}
+function balancedColumns(count: number) {
+  if (count <= 1) return 1;
+  const root = Math.sqrt(count);
+  const candidates = [Math.floor(root), Math.ceil(root)].filter(columns => columns > 0);
+  return candidates.sort((left, right) =>
+    Math.abs(Math.ceil(count / left) - left) - Math.abs(Math.ceil(count / right) - right)
+    || left - right)[0]!;
+}
 /** Pure geometry: identities, references, task results and the viewport never change. */
 export function planAgentLayout(nodes: LayoutNode[], options: { force?: boolean; groupIds?: string[] } = {}) {
   const groups = nodes.filter(node => node.type === 'canvasGroup' && node.data.agentSection);
@@ -41,13 +75,17 @@ export function planAgentLayout(nodes: LayoutNode[], options: { force?: boolean;
   const padding = 40, top = 76;
   for (const group of groups) {
     const children = nodes.filter(node => node.parentNode === group.id);
+    if (!selected(group.id)) {
+      result.set(group.id, { position: { ...group.position }, width: Number.parseFloat(group.style?.width) || Number(group.data.width) || 320, height: Number.parseFloat(group.style?.height) || Number(group.data.height) || 200 });
+      continue;
+    }
     const forced = !!options.force && selected(group.id);
     const occupied: Box[] = children.filter(pinned).map(node => ({ ...node.position, ...agentNodeSize(node) }));
-    const ordered = [...children].sort((a,b) => Number(a.data.shotNumber || 0)-Number(b.data.shotNumber || 0));
-    const assetColumns = Math.min(3, Math.max(1, ordered.length));
+    const ordered = group.data.agentSection === 'assets' ? orderedAssets(children) : [...children].sort((a,b) => Number(a.data.shotNumber || 0)-Number(b.data.shotNumber || 0));
+    const assetColumns = balancedColumns(ordered.length);
     const columns = group.data.agentSection === 'shots' ? ['shot','image','video'] : group.data.agentSection === 'assets' ? Array.from({ length: assetColumns }, (_, i) => `asset-${i}`) : ['all'];
     const minColumnWidth = group.data.agentSection === 'assets' ? 160 : 280;
-    const columnWidths = columns.map((kind, column) => Math.max(minColumnWidth, ...children.filter((node, index) => group.data.agentSection === 'assets' ? index % assetColumns === column : kind === 'all' || node.data.agentKind === kind).map(node => agentNodeSize(node).width)));
+    const columnWidths = columns.map((kind, column) => Math.max(minColumnWidth, ...ordered.filter((node, index) => group.data.agentSection === 'assets' ? index % assetColumns === column : kind === 'all' || node.data.agentKind === kind).map(node => agentNodeSize(node).width)));
     const groupGap = group.data.agentSection === 'assets' ? Math.min(gap, 32) : gap;
     const columnX = columns.map((_, i) => padding + columnWidths.slice(0,i).reduce((a,b)=>a+b,0) + i * groupGap);
     const rows: LayoutNode[][] = [];
@@ -83,15 +121,15 @@ export function planAgentLayout(nodes: LayoutNode[], options: { force?: boolean;
   }
   const occupied: Box[] = nodes.filter(node => !node.parentNode && !groups.includes(node)).map(node => ({ ...node.position,
     ...(node.type === 'canvasGroup' ? { width: Number.parseFloat(node.style?.width) || node.data.width || 320, height: Number.parseFloat(node.style?.height) || node.data.height || 200 } : agentNodeSize(node)) }));
-  for (const group of groups.filter(groupPinned)) occupied.push({ ...group.position, ...sizes.get(group.id)! });
+  for (const group of groups.filter(group => !selected(group.id) || groupPinned(group))) occupied.push({ ...group.position, ...(sizes.get(group.id) || { width: Number.parseFloat(group.style?.width) || Number(group.data.width) || 320, height: Number.parseFloat(group.style?.height) || Number(group.data.height) || 200 }) });
   const sections: LayoutSection[] = ['inputs','assets','shots','film'];
   let x = -800;
   for (const section of sections) {
-    const members = groups.filter(group => group.data.agentSection === section);
+    const members = groups.filter(group => group.data.agentSection === section && selected(group.id));
     let y = 0;
     for (const group of members) {
       const size = sizes.get(group.id)!; const existing = group.data.layoutVersion === agentLayoutVersion && !(options.force && selected(group.id));
-      const position = groupPinned(group) ? { ...group.position } : freePosition({ x: existing ? Math.max(x, group.position.x) : x, y: existing ? Math.max(y, group.position.y) : y }, size, occupied, gap * 1.5);
+      const position = options.groupIds ? { ...group.position } : groupPinned(group) ? { ...group.position } : freePosition({ x: existing ? Math.max(x, group.position.x) : x, y: existing ? Math.max(y, group.position.y) : y }, size, occupied, gap * 1.5);
       if (!groupPinned(group)) occupied.push({ ...position, ...size });
       result.set(group.id, { position, ...size }); y = Math.max(y, position.y + size.height + gap * 1.5);
     }
