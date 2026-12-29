@@ -391,7 +391,7 @@ try {
     assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="图片背景"]').length`), 0);
     assert.equal(await evaluate(`(${visible('.imageSettings')}).querySelectorAll('[aria-label="分辨率"] button:not(:disabled)').length`), 1);
     assert((await evaluate(`(${visible('.imageSettings')}).textContent`)).includes('模型推荐'));
-    assert.deepEqual(await evaluate(`Array.from((${visible('.imageSettings')}).querySelectorAll('[aria-label="生成数量"] button'), e=>e.textContent)`), ['1张', '2张', '4张']);
+    assert.deepEqual(await evaluate(`Array.from((${visible('.imageSettings')}).querySelectorAll('[aria-label="生成数量"] button'), e=>e.textContent.trim())`), ['1张', '2张', '4张']);
     await click('9:16', '.imageSettings');
     assert((await evaluate(`(${visible('.imageSettings .dimensions')}).textContent`)).includes('928 × 1664'));
     await click('16:9', '.imageSettings');

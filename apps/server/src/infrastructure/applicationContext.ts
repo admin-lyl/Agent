@@ -16,6 +16,9 @@ import {createVideoReviews} from "../modules/media/videoReviews";
 import {createVideoReworks} from "../modules/media/videoReworks";
 import {createCanvasStore} from '../modules/canvas/canvasStore';
 import {createCanvasService} from '../modules/canvas/canvasService';
+import {createCanvasGenerationInputs} from '../modules/canvas/generationInputs';
+import {createAgentStateStore} from '../modules/agent/stateStore';
+import {normalizeAgentSettings} from '../modules/agent/settings';
 import {createH3Client} from "../modules/models/h3Client";
 import {createModelMedia} from "../modules/models/modelMedia";
 import {createModelStore, modelError} from "../modules/models/modelStore";
@@ -188,6 +191,20 @@ export function createApplicationContext(app: express.Express, database: Databas
     }, {touch: (projectId, canvasId, time) => { touchCanvas.run(time, canvasId); touchProject.run(time, projectId); },
         applyEffect: (projectId, commandId, effect) => agentProjects.applyCanvasEffect(projectId, commandId, effect)});
     const canvasService = createCanvasService(canvasStore);
+    const agentStateStore = createAgentStateStore({
+        db: database,
+        project: id => {
+            const project = findProject.get(id);
+            if (!project || !existsSync(project.directory)) throw modelError('PROJECT_NOT_FOUND', '项目目录不存在', 404);
+            return project;
+        },
+        touch: id => { touchProject.run(Date.now(), id); },
+        normalizeSettings: normalizeAgentSettings
+    });
+    const canvasInputs = createCanvasGenerationInputs({
+        assets: agentStateStore, jobs: modelStore,
+        readCanvas: (projectId, canvasId) => canvasService.read(projectId, canvasId).document as {nodes: any[]; edges: any[]}
+    });
     database.exec('CREATE TABLE IF NOT EXISTS canvas_initializations (canvasId TEXT PRIMARY KEY,projectId TEXT NOT NULL,data TEXT NOT NULL)');
     const insertCanvas = database.query("INSERT INTO canvases (id, projectId, name, file, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)");
     const renameCanvas = database.query("UPDATE canvases SET name = ?, updatedAt = ? WHERE id = ?");
@@ -423,7 +440,7 @@ export function createApplicationContext(app: express.Express, database: Databas
     const modelMedia = createModelMedia({
         store: modelStore,
         assertCanvasReady: (projectId, canvasId) => { canvasService.read(projectId, canvasId); },
-        resolveCanvasMedia: (input, document) => agentProjects.resolveCanvasMedia(input, document as any),
+        canvasInputs,
         readCanvas: (projectId, canvasId) => {
             const canvas = findCanvas.get(canvasId);
             if (!canvas || canvas.projectId !== projectId)
@@ -436,7 +453,7 @@ export function createApplicationContext(app: express.Express, database: Databas
         onVideoReady,
     });
     production = createProductionManager({
-        validateCanvasVideo: (projectId, canvasId, nodeId, firstFrameUrl) => agentProjects.validateCanvasVideo(projectId, canvasId, nodeId, firstFrameUrl),
+        canvasInputs,
         findProject: (id) => findProject.get(id) ?? null,
         findCanvas: (id) => findCanvas.get(id) ?? null,
         touch: (projectId, canvasId, now) => {
@@ -481,6 +498,7 @@ export function createApplicationContext(app: express.Express, database: Databas
     });
     const agentProjects = createAgentProjectManager({
         db: database, store: modelStore, attachments: creationAttachments, media: modelMedia, production,
+        stateStore: agentStateStore, canvasInputs,
         project: id => findProject.get(id) ?? null, canvas: id => findCanvas.get(id) ?? null,
         canvasService,
         readReference: (id, reference) => resolveVideoReference(reference, id),

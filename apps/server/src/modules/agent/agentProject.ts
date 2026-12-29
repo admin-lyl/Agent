@@ -31,7 +31,11 @@ import type {CanvasService} from '../canvas/canvasService';
 import {agentCanvas, selectedTask, type AgentCanvas} from './agentCanvas';
 import {appendAgentRuntimeEvent, createProjectAgentRuntime} from './runtime/runtime';
 import {runAgentPlanningLoop} from './runtime/loop';
-import {createAgentStateStore} from './stateStore';
+import type {AgentStateStore} from './stateStore';
+import {agentSettingsSchema} from './settings';
+import {assetReference, taskInput, taskMatches, taskCurrent} from '../canvas/taskInputs';
+import {ordinaryBindingSchema, applyCanvasAssetBinding, normalizeOrdinaryBindings, validateOrdinaryAssets as validateCanvasAssetBindings} from '../canvas/assetBindings';
+import type {CanvasGenerationInputs} from '../canvas/generationInputs';
 import { recoverAgentState } from './recovery';
 import {agentArtifactsSchema, agentGoalSchema as goalSchema} from './runtime/schema';
 
@@ -53,17 +57,14 @@ import {
     videoInputCapability,
     type VideoInputCapability
 } from '@h3-video/shared/canvasInputs';
-import {generatedDurationCanCover} from '@h3-video/shared/durationPlanning';
 import {targetDimensions} from '@h3-video/shared/resolutionProfiles';
 import {
     assetBelongsTo,
-    assetProductionPrompt,
     assetWorkflowIssues,
     reviewNeedsChanges,
     shotAssetIssues,
     shotContinuityIssues
 } from '@h3-video/shared/assetWorkflow';
-import {assetRole, bindingPrompt, nodeAssetBinding, type CanvasAssetSnapshot} from '@h3-video/shared/canvasAssets';
 
 type Project = { id: string; name: string; directory: string };
 type Canvas = { id: string; projectId: string; name: string; file: string };
@@ -73,33 +74,15 @@ type Dependencies = {
     project: (id: string) => Project | null; canvas: (id: string) => Canvas | null;
     create: (name: string, directory: string) => { project: Project; canvas: Canvas };
     canvasService?: CanvasService;
+    stateStore: AgentStateStore;
+    canvasInputs: CanvasGenerationInputs;
     readReference: (id: string, ref: { url: string; name?: string }) => Promise<{ content: Buffer; name: string }>;
     touch: (id: string) => void
 };
 const id = z.string().trim().min(1).max(128), refs = z.array(id).max(16).default([]);
 const conversationIdSchema = z.union([z.literal('default'), z.string().uuid()]);
 const defaults = defaultAgentSettings();
-export const agentSettingsSchema = z.object({
-    text: z.string().max(128).default(''),
-    image: z.string().max(128).default(''),
-    video: z.string().max(128).default(''),
-    imageUnderstanding: z.enum(['auto', 'required', 'off']).default('auto'),
-    textTimeoutSeconds: z.number().int().min(1).max(1200).default(300),
-    ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4']).default('16:9'),
-    imageRatio: z.enum(['16:9', '9:16', '1:1', '3:2', '2:3', '4:3', '3:4']).default('16:9'),
-    imageResolution: z.enum(['model-default', '240p', '480p', '720p', '1080p', '1440p', '2160p']).default('model-default'),
-    videoResolution: z.enum(['model-default', '240p', '480p', '720p', '768p', '1080p', '1440p', '2160p']).default('model-default'),
-    videoFit: z.enum(['cover', 'contain']).default('cover'),
-    useImages: z.boolean().default(true),
-    mode: z.enum(['auto', 'staged']).default('auto'),
-    executionMode: z.enum(['plan', 'staged', 'auto']).default('plan'),
-    maxTasks: z.number().int().min(1).max(120).default(48),
-    targetDuration: z.number().min(0).max(600).default(0),
-    durationMode: z.enum(['approximate', 'strict']).default('approximate'),
-    durationMin: z.number().min(0).max(600).default(0),
-    durationMax: z.number().min(0).max(600).default(0)
-}).refine(value => (!value.durationMin && !value.durationMax) || !!value.targetDuration && value.durationMin > 0 && value.durationMin <= value.targetDuration && value.targetDuration <= value.durationMax,
-    '时长范围需同时填写，且包含目标时长');
+export {agentSettingsSchema} from './settings';
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'detached']);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const contentHash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
@@ -112,10 +95,9 @@ export function createAgentProjectManager(d: Dependencies) {
         if (!p || !existsSync(p.directory)) throw modelError('PROJECT_NOT_FOUND', '项目目录不存在', 404);
         return p;
     };
-    const stateStore = createAgentStateStore({
-        db: d.db, project, touch: d.touch,
-        normalizeSettings: value => agentSettingsSchema.parse({...defaults, ...value})
-    });
+    const stateStore = d.stateStore;
+    const {refreshOrdinaryAssets} = d.canvasInputs;
+    const validateOrdinaryAssets = (state: AgentState) => validateCanvasAssetBindings(state, documentFor(state.projectId, state.canvasId));
     const rawRead = stateStore.rawRead;
 
     function hasAssistant(projectId: string) {
@@ -461,16 +443,6 @@ export function createAgentProjectManager(d: Dependencies) {
         for (const shot of shots) if (shot.referenceIds.some(r => !image(r)) || shot.assetIds.some(id => !assets.some(a => a.id === id))) throw modelError('REFERENCE_INVALID', `镜头「${shot.title}」引用不存在`);
         const issue = assetWorkflowIssues(state.artifacts)[0];
         if (issue) throw modelError('REFERENCE_INVALID', `${issue.title}：${issue.message}`);
-    }
-
-    function validateOrdinaryAssets(state: AgentState) {
-        const document = documentFor(state.projectId, state.canvasId);
-        for (const node of document.nodes) {
-            if (node.data?.agentManaged) continue;
-            const binding = nodeAssetBinding(document.nodes, node.id);
-            const issue = shotAssetIssues(state.artifacts, binding)[0];
-            if (issue) throw modelError('REFERENCE_INVALID', '普通镜头「' + (node.data.label || node.id) + '」：' + issue + '；请先修改该镜头的绑定');
-        }
     }
 
     function attachments(state: AgentState, ids: string[]) {
@@ -1196,161 +1168,6 @@ export function createAgentProjectManager(d: Dependencies) {
         finish(projectId);
     }
 
-    function assetReference(state: AgentState, assetId: string): AgentReference | undefined {
-        const asset = state.artifacts.assets.find(a => a.id === assetId)!;
-        if (asset.adoptedReferenceId) {
-            const reference = state.references.find(r => r.id === asset.adoptedReferenceId);
-            return reference ? {...reference, assetId} : undefined;
-        }
-        const task = selectedTask(state, 'asset', assetId);
-        return task?.url ? {
-            id: 'generated:' + task.id,
-            name: asset.title,
-            kind: 'image',
-            url: task.url,
-            assetId,
-            jobId: task.jobId
-        } : undefined;
-    }
-
-    function canvasWorkspace(projectId: string, canvasId: string): AgentState | undefined {
-        if (!hasAssistant(projectId)) return;
-        const root = read(projectId);
-        return root.canvasId === canvasId ? root : {...root, ...(root.workspaces?.[canvasId] || emptyWorkspace(projectId, canvasId))};
-    }
-
-    function canvasAssetSnapshot(state: AgentState, document: AgentCanvas, nodeId: string) {
-        const binding = nodeAssetBinding(document.nodes, nodeId), issues = shotAssetIssues(state.artifacts, binding);
-        const assets: CanvasAssetSnapshot['assets'] = [], references: CanvasAssetSnapshot['references'] = [];
-        for (const id of binding.assetIds) {
-            const asset = state.artifacts.assets.find(item => item.id === id);
-            if (!asset) continue;
-            const reference = assetReference(state, id);
-            if (!reference || reference.removedAt || reference.sourceMissing) issues.push('资产「' + asset.title + '」没有可用的采用图片');
-            if (!taskCurrent(state, 'asset', id)) issues.push('资产「' + asset.title + '」未完成、已过期或需要修改');
-            if (!reference) continue;
-            const versionId = asset.adoptedReferenceId ? 'adopted:' + asset.adoptedReferenceId : selectedTask(state, 'asset', id)!.id;
-            assets.push({id, title: asset.title, kind: asset.kind, versionId, url: reference.url});
-            const prior = references.find(item => item.url === reference.url), role = assetRole(asset.kind);
-            if (prior) {
-                prior.assetIds.push(id);
-                if (!prior.role.split('、').includes(role)) prior.role += '、' + role;
-            } else references.push({url: reference.url, name: asset.title, role, assetIds: [id]});
-        }
-        const signature = assistantHash({
-            shotId: document.nodes.find(node => node.id === nodeId)?.data.shotId,
-            binding,
-            assets,
-            issues,
-            settings: binding.assetIds.map(id => {
-                const asset = state.artifacts.assets.find(item => item.id === id);
-                return asset && {id, parentId: asset.parentId, prompt: assetProductionPrompt(asset)};
-            })
-        });
-        const snapshot: CanvasAssetSnapshot = {...binding, assets, references, signature};
-        return {snapshot, issues, prompt: bindingPrompt(state.artifacts.assets, binding)};
-    }
-
-    function ordinaryOutputSnapshot(projectId: string, canvasId: string, node: AgentCanvas['nodes'][number]): CanvasAssetSnapshot | undefined {
-        const data = node.data;
-        const version = node.type === 'videoGeneration' ? data.videoVersions?.find((item: any) => item.id === data.selectedVideoVersionId || item.url === data.url) : undefined;
-        const id = node.type === 'image' ? data.sourceImageJobId : node.type === 'videoGeneration' ? (version?.jobId || version?.id) : undefined;
-        if (id) {
-            const job = d.store.findJob(String(id)) as any;
-            if (job?.projectId === projectId && job.canvasId === canvasId && job.assets?.some((asset: any) => asset.url === data.url)) return job.inputSnapshot?.assetBindingSnapshot;
-        }
-        if (node.type === 'imageGeneration') {
-            const selected = data.selectedImageAssetId;
-            const rows = d.store.db.query("SELECT id FROM model_jobs WHERE nodeId=? AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.canvasId')=? ORDER BY rowid DESC").all(node.id, projectId, canvasId) as {
-                id: string
-            }[];
-            for (const row of rows) {
-                const job = d.store.findJob(row.id) as any;
-                if (job?.assets?.some((asset: any) => asset.url === data.url && (!selected || asset.assetId === selected))) return job.inputSnapshot?.assetBindingSnapshot;
-            }
-        }
-    }
-
-    function currentStoryboard(projectId: string, canvasId: string, document: AgentCanvas, nodeId: string, snapshot: CanvasAssetSnapshot, firstFrameUrl?: string) {
-        const node = document.nodes.find(item => item.id === nodeId)!;
-        const images = canvasInputs(document.nodes, document.edges, nodeId).filter(ref => ref.kind === 'image');
-        const first = images[0];
-        const source = document.nodes.find(item => item.id === first?.sourceId);
-        const adopted = source && ordinaryOutputSnapshot(projectId, canvasId, source);
-        if (!first?.url || first.url !== firstFrameUrl || !source || !adopted || adopted.signature !== snapshot.signature)
-            throw modelError('STORYBOARD_REQUIRED', '请先生成并采用本镜当前资产的分镜图，再连接为视频首帧；人物和视图先参与分镜图合成', 409);
-        if (first.fixed && node.data.referenceImageSourceUrl !== source.data.url) throw modelError('STORYBOARD_CHANGED', '固定首帧对应的分镜图已变化，请重新固定或使用当前分镜图', 409);
-        snapshot.storyboard = {
-            nodeId: source.id,
-            url: first.url,
-            versionId: String(source.data.selectedImageAssetId || source.data.sourceImageAssetId || source.data.url)
-        };
-        const tail = images[1];
-        if (tail) {
-            const tailSource = document.nodes.find(item => item.id === tail.sourceId);
-            const tailAdopted = tailSource && ordinaryOutputSnapshot(projectId, canvasId, tailSource);
-            if (!tail.url || !tailSource || !tailAdopted || tailAdopted.signature !== snapshot.signature)
-                throw modelError('TAIL_FRAME_CHANGED', '视频尾帧不是本镜当前资产生成并采用的分镜图，请更新尾帧后再制作', 409);
-            snapshot.tailFrame = {
-                nodeId: tailSource.id,
-                url: tail.url,
-                versionId: String(tailSource.data.selectedImageAssetId || tailSource.data.sourceImageAssetId || tailSource.data.url)
-            };
-            snapshot.signature = assistantHash({assets: snapshot.signature, tailFrame: snapshot.tailFrame});
-        }
-        return snapshot.signature;
-    }
-
-    function resolveCanvasMedia(input: MediaJobInput, document: AgentCanvas): MediaJobInput {
-        const node = document.nodes.find(item => item.id === input.nodeId);
-        if (!node || node.data?.agentManaged) return input;
-        const binding = nodeAssetBinding(document.nodes, node.id);
-        if (!binding.assetIds.length && !binding.characterLooks?.length) return input;
-        const state = canvasWorkspace(input.projectId, input.canvasId);
-        if (!state) throw modelError('REFERENCE_INVALID', '请先在创作助手中建立本画布的资产');
-        const prepared = canvasAssetSnapshot(state, document, node.id);
-        if (prepared.issues.length) throw modelError('REFERENCE_NOT_READY', prepared.issues.join('；'), 409);
-        const snapshot = prepared.snapshot;
-        const referenceRoles = input.taskType === 'image' ? [...(input.images || []), ...snapshot.references.map(ref => ({
-            url: ref.url,
-            name: ref.name
-        }))]
-            .filter((ref, index, all) => all.findIndex(item => item.url === ref.url) === index)
-            .map((ref, index) => `第${index + 1}张参考图「${ref.name || '画布图片'}」：${snapshot.references.find(item => item.url === ref.url)?.role || '画布构图参考'}。`) : [];
-        const prompt = [input.prompt, ...prepared.prompt, ...(referenceRoles.length ? ['参考图按以下顺序输入；请按各自用途保持人物身份、服装与视角一致，避免照搬设定图版式：', ...referenceRoles] : [])].filter(Boolean).join('\n');
-        if (prompt.length > 12000) throw modelError('PROMPT_REQUIRED', '组合资产设定后的提示词超过 12000 字符');
-        if (input.taskType === 'image') {
-            const images = [...new Map([...(input.images || []), ...snapshot.references.map(ref => ({
-                url: ref.url,
-                name: ref.name
-            }))].map(ref => [ref.url, ref])).values()];
-            return {...input, prompt, images, assetBindingSnapshot: snapshot, freezeReferences: true};
-        }
-        currentStoryboard(input.projectId, input.canvasId, document, node.id, snapshot, input.firstFrame?.url);
-        return {...input, prompt, assetBindingSnapshot: snapshot, freezeReferences: true};
-    }
-
-    function validateCanvasVideo(projectId: string, canvasId: string, nodeId: string, firstFrameUrl?: string) {
-        const document = documentFor(projectId, canvasId), node = document.nodes.find(item => item.id === nodeId);
-        if (!node || node.data?.agentManaged) return;
-        const binding = nodeAssetBinding(document.nodes, nodeId);
-        if (!binding.assetIds.length && !binding.characterLooks?.length) return;
-        const state = canvasWorkspace(projectId, canvasId);
-        if (!state) throw modelError('REFERENCE_INVALID', '本画布没有可用的资产工程');
-        const prepared = canvasAssetSnapshot(state, document, nodeId);
-        if (prepared.issues.length) throw modelError('REFERENCE_NOT_READY', prepared.issues.join('；'), 409);
-        return currentStoryboard(projectId, canvasId, document, nodeId, prepared.snapshot, firstFrameUrl);
-    }
-
-    const ordinaryBindingSchema = z.object({
-        assetIds: z.array(id).max(40).default([]),
-        characterLooks: z.array(z.object({
-            characterId: id,
-            lookId: id,
-            viewIds: z.array(id).max(8).optional()
-        })).max(16).optional()
-    });
-
     function bindCanvasAssets(projectId: string, raw: unknown) {
         const input = z.object({
             revision: z.number().int(),
@@ -1361,190 +1178,13 @@ export function createAgentProjectManager(d: Dependencies) {
         assertRevision(state, input.revision);
         activate(state, input.canvasId);
         if (agentRunning(state) || workers.has(projectId)) throw modelError('AGENT_BUSY', '请先暂停制作再修改资产绑定', 409);
-        const document = documentFor(projectId, input.canvasId),
-            node = document.nodes.find(item => item.id === input.nodeId);
-        if (!node || node.data.agentManaged || !['storyboardShot', 'imageGeneration', 'videoGeneration'].includes(node.type)) throw modelError('TARGET_NOT_FOUND', '普通镜头节点不存在', 404);
-        const issue = shotAssetIssues(state.artifacts, input.binding)[0];
-        if (issue) throw modelError('REFERENCE_INVALID', issue);
-        if (!node.data.shotId) node.data.shotId = 'canvas-shot-' + node.id;
-        const targets = node.data.shotId ? document.nodes.filter(item => !item.data.agentManaged && item.data.shotId === node.data.shotId) : [node];
-        if (targets.some(item => item.data.locked)) throw modelError('TARGET_LOCKED', '请先解锁镜头再修改资产绑定');
-        for (const target of targets) {
-            Object.assign(target.data, structuredClone(input.binding));
-            target.data.needsUpdate = true;
-        }
+        const document = documentFor(projectId, input.canvasId);
+        applyCanvasAssetBinding(state, document, input.nodeId, input.binding);
         refreshOrdinaryAssets(state, document);
         state.revision++;
         if (d.canvasService) d.canvasService.write(projectId, input.canvasId, document, undefined, 'agent.binding', {type: 'agent-state', state});
         else { writeCanvasDocument(canvasFor(projectId, input.canvasId).file, document); persist(state); }
         return get(projectId, input.canvasId);
-    }
-
-    function normalizeOrdinaryBindings(state: AgentState, document: AgentCanvas, canonical?: AgentCanvas) {
-        const ordinary = document.nodes.filter(node => !node.data?.agentManaged && ['storyboardShot', 'videoGeneration', 'imageGeneration'].includes(node.type));
-        const parsed = (node: AgentCanvas['nodes'][number]) => ordinaryBindingSchema.parse({
-            assetIds: node.data?.assetIds,
-            characterLooks: node.data?.characterLooks
-        });
-        const visited = new Set<string>();
-        for (const node of ordinary) {
-            const group = node.data.shotId ? ordinary.filter(item => item.data.shotId === node.data.shotId) : [node];
-            if (group.some(item => visited.has(item.id))) continue;
-            group.forEach(item => visited.add(item.id));
-            const changed = canonical ? group.filter(item => {
-                const old = canonical.nodes.find(before => before.id === item.id);
-                return old ? assistantHash(parsed(old)) !== assistantHash(parsed(item)) : !!item.data.assetIds?.length || !!item.data.characterLooks?.length;
-            }) : [];
-            if (new Set(changed.map(item => assistantHash(parsed(item)))).size > 1) throw modelError('REFERENCE_INVALID', '同一镜头的资产绑定不一致，请刷新画布后重新选择');
-            const source = changed[0] || group.find(item => item.type === 'storyboardShot') || group[0]!;
-            const binding = parsed(source);
-            if (!binding.assetIds.length && !binding.characterLooks?.length && !changed.length) continue;
-            const issue = shotAssetIssues(state.artifacts, binding)[0];
-            if (issue) throw modelError('REFERENCE_INVALID', issue);
-            if (changed.length && group.some(item => canonical?.nodes.find(old => old.id === item.id)?.data.locked)) throw modelError('TARGET_LOCKED', '请先解锁镜头再修改资产绑定');
-            for (const sibling of group) {
-                sibling.data.assetIds = structuredClone(binding.assetIds);
-                sibling.data.characterLooks = structuredClone(binding.characterLooks);
-            }
-        }
-    }
-
-    function refreshOrdinaryAssets(state: AgentState, document: AgentCanvas) {
-        let staleVideo = false;
-        for (const node of document.nodes) {
-            if (node.data?.agentManaged || !['imageGeneration', 'videoGeneration'].includes(node.type)) continue;
-            const binding = nodeAssetBinding(document.nodes, node.id);
-            if (!binding.assetIds.length && !binding.characterLooks?.length) {
-                if (node.data.assetNeedsUpdate) {
-                    node.data.assetNeedsUpdate = false;
-                    node.data.assetBindingIssues = [];
-                    node.data.needsUpdate = false;
-                }
-                continue;
-            }
-            const prepared = canvasAssetSnapshot(state, document, node.id),
-                adopted = ordinaryOutputSnapshot(state.projectId, state.canvasId, node);
-            const issues = [...prepared.issues];
-            let currentSignature = prepared.snapshot.signature;
-            if (node.type === 'videoGeneration' && adopted) {
-                try {
-                    currentSignature = currentStoryboard(state.projectId, state.canvasId, document, node.id, prepared.snapshot, canvasInputs(document.nodes, document.edges, node.id).find(ref => ref.kind === 'image')?.url);
-                } catch (error) {
-                    issues.push((error as Error).message);
-                }
-            }
-            if (!adopted || adopted.signature !== currentSignature) issues.push(node.type === 'imageGeneration' ? '本镜资产已变化或尚未生成当前分镜图' : '本镜资产已变化或尚未生成当前视频');
-            if (node.type === 'videoGeneration' && adopted) {
-                const first = canvasInputs(document.nodes, document.edges, node.id).find(ref => ref.kind === 'image');
-                if (!first || adopted.storyboard?.url !== first.url) issues.push('已采用分镜图或视频首帧已变化');
-            }
-            const stale = issues.length > 0;
-            if (stale || node.data.assetNeedsUpdate) node.data.needsUpdate = stale;
-            node.data.assetNeedsUpdate = stale;
-            node.data.assetBindingIssues = issues;
-            node.data.assetBindingSignature = adopted?.signature;
-            if (node.type === 'videoGeneration' && stale) staleVideo = true;
-        }
-        for (const merge of document.nodes.filter(node => !node.data?.agentManaged && node.type === 'videoMerge')) {
-            const dependent = staleVideo && (!Array.isArray(merge.data.shotOrder) || document.nodes.some(node => node.type === 'videoGeneration' && node.data.assetNeedsUpdate && merge.data.shotOrder.includes(node.data.shotId)));
-            if (dependent || merge.data.assetNeedsUpdate) merge.data.needsUpdate = dependent;
-            if (dependent || merge.data.assetNeedsUpdate !== undefined) merge.data.assetNeedsUpdate = dependent;
-        }
-        return document;
-    }
-
-    function taskInput(state: AgentState, kind: AgentTask['kind'], targetId: string, previousDuration?: number) {
-        const asset = kind === 'asset' ? state.artifacts.assets.find(a => a.id === targetId) : undefined;
-        const shot = kind !== 'asset' ? state.artifacts.shots.find(s => s.id === targetId) : undefined;
-        if (!asset && !shot) throw modelError('TARGET_NOT_FOUND', '目标已不存在');
-        let references: AgentReference[] = [];
-        if (state.settings.useImages) {
-            if (asset) {
-                references = [...asset.referenceIds, ...(asset.adoptedReferenceId ? [asset.adoptedReferenceId] : [])].map(id => state.references.find(r => r.id === id)!);
-                if (asset.parentId) {
-                    const parent = assetReference(state, asset.parentId);
-                    if (!parent) throw modelError('DEPENDENCY_MISSING', '上游资产尚未完成');
-                    references.push(parent);
-                }
-            } else if (kind === 'image') {
-                references = shot!.referenceIds.map(id => state.references.find(r => r.id === id)!);
-                for (const id of shot!.assetIds) {
-                    const ref = assetReference(state, id);
-                    if (!ref) throw modelError('DEPENDENCY_MISSING', '镜头引用的资产尚未完成');
-                    references.push(ref);
-                }
-            } else {
-                const first = selectedTask(state, 'image', targetId);
-                if (!first?.url) throw modelError('DEPENDENCY_MISSING', '请先完成该镜头的分镜图');
-                references = [{
-                    id: 'generated:' + first.id,
-                    kind: 'image',
-                    name: shot!.title + ' · 分镜图',
-                    url: first.url,
-                    jobId: first.jobId
-                }];
-            }
-        }
-        const referenceUses = references;
-        references = [...new Map(references.map(r => [r.url, r])).values()];
-        const lookDetails = shot?.characterLooks?.map(binding => {
-            const character = state.artifacts.assets.find(item => item.id === binding.characterId),
-                look = state.artifacts.assets.find(item => item.id === binding.lookId);
-            return `本镜人物造型：${character?.title || binding.characterId} → ${look?.title || binding.lookId}${look?.clothing ? '；服装：' + look.clothing : ''}${look?.hairMakeup ? '；妆发：' + look.hairMakeup : ''}`;
-        }) || [];
-        const prompt = asset ? assetProductionPrompt(asset) : [shot!.prompt || shot!.script, `画面：${shot!.script}`, ...lookDetails, state.artifacts.characters && `人物：${state.artifacts.characters}`, state.artifacts.setting && `场景：${state.artifacts.setting}`, state.artifacts.style && `风格：${state.artifacts.style}`, shot!.camera && `运镜：${shot!.camera}`, shot!.narration && `声音：${shot!.narration}`, shot!.subtitle && '字幕由后期叠加，画面预留安全区，不在图像中生成字幕'].filter(Boolean).join('\n');
-        const input: MediaJobInput = {
-            clientRequestId: randomUUID(),
-            projectId: state.projectId,
-            canvasId: state.canvasId,
-            nodeId: agentNodeId(kind, targetId),
-            taskType: kind === 'video' ? 'video' : 'image',
-            prompt,
-            params: kind === 'video' ? {
-                ratio: state.settings.ratio,
-                duration: previousDuration ?? shot!.duration,
-                fps: state.artifacts.output.fps,
-                resolution: shot!.videoResolution || state.settings.videoResolution
-            } : {
-                ratio: asset?.imageRatio || state.settings.imageRatio,
-                count: 1, ...((asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution) !== 'model-default' ? {resolution: asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution} : {}),
-                background: 'auto'
-            },
-            freezeReferences: true,
-            ...(kind === 'video' && references[0] ? {
-                firstFrameFraming: {
-                    ...shot!.framing,
-                    fitMode: shot!.framing?.fitMode || state.settings.videoFit || 'cover'
-                }
-            } : {}),
-            ...(kind === 'video' ? {firstFrame: references[0]} : {images: references})
-        };
-        const signature = hash({
-            kind,
-            targetId,
-            prompt,
-            references: references.map(r => r.url),
-            params: input.params,
-            framing: input.firstFrameFraming,
-            model: state.settings[input.taskType]
-        });
-        return {
-            input,
-            references,
-            referenceUses,
-            signature,
-            locked: !!(asset?.locked || shot?.locked),
-            adopted: asset?.adoptedReferenceId
-        };
-    }
-
-    function taskMatches(state: AgentState, task: AgentTask, signature: string) {
-        if (task.signature === signature) return true;
-        const shot = state.artifacts.shots.find(item => item.id === task.targetId);
-        const oldDuration = Number(task.params.targetDuration || task.params.duration);
-        if (!Number.isFinite(oldDuration) || oldDuration <= 0) return false;
-        return task.kind === 'video' && !!shot && generatedDurationCanCover(shot.duration, Number(task.params.duration)) &&
-            task.signature === taskInput(state, 'video', task.targetId, oldDuration).signature;
     }
 
     async function performTask(projectId: string, kind: AgentTask['kind'], targetId: string, signal: AbortSignal, force = false) {
@@ -1713,32 +1353,6 @@ export function createAgentProjectManager(d: Dependencies) {
             job = d.media.findByRequestId(task.requestId);
         }
         throw modelError('TASK_NOT_FOUND', '未找到已提交任务，请先核对任务中心');
-    }
-
-    function taskCurrent(state: AgentState, kind: AgentTask['kind'], targetId: string): boolean {
-        const item = kind === 'asset' ? state.artifacts.assets.find(a => a.id === targetId) : state.artifacts.shots.find(s => s.id === targetId);
-        if (!item) return false;
-        const selected = selectedTask(state, kind, targetId);
-        const review = kind === 'image' ? (item as AgentShot).imageReview : item.review;
-        const version = kind === 'asset' && 'adoptedReferenceId' in item && item.adoptedReferenceId ? 'adopted:' + item.adoptedReferenceId : selected?.id;
-        if (reviewNeedsChanges(review, version)) return false;
-        if (kind === 'asset' && assetReference(state, targetId) && state.artifacts.assets.find(a => a.id === targetId)?.adoptedReferenceId) return true;
-        const task = selected;
-        if (!task?.url) return false;
-        if (item.locked) return true;
-        if (state.settings.useImages) {
-            if (kind === 'asset') {
-                const parent = state.artifacts.assets.find(a => a.id === targetId)?.parentId;
-                if (parent && !taskCurrent(state, 'asset', parent)) return false;
-            } else if (kind === 'image') {
-                if (state.artifacts.shots.find(s => s.id === targetId)!.assetIds.some(id => !taskCurrent(state, 'asset', id))) return false;
-            } else if (!taskCurrent(state, 'image', targetId)) return false;
-        }
-        try {
-            return taskMatches(state, task, taskInput(state, kind, targetId).signature);
-        } catch {
-            return false;
-        }
     }
 
     function orderBatch(state: AgentState, kind: AgentTask['kind'], ids: string[]) {
@@ -2851,8 +2465,6 @@ export function createAgentProjectManager(d: Dependencies) {
         retryFailed,
         film,
         mergeCanvas,
-        resolveCanvasMedia,
-        validateCanvasVideo,
         bindCanvasAssets,
         listConversations,
         conversationHistory,

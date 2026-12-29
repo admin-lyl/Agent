@@ -490,6 +490,11 @@ export function createModelStore(db: Database, dataDirectory: string) {
         createJob,
         updateJob,
         findJob,
+        canvasJobIds(projectId: string, canvasId: string, nodeId: string) {
+            const rows = db.query("SELECT id FROM model_jobs WHERE nodeId=? AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.canvasId')=? ORDER BY rowid DESC")
+                .all(nodeId, projectId, canvasId) as {id: string}[];
+            return rows.map(row => row.id);
+        },
         hasActiveTasks: () => [...textLocks.values()].some(count => count > 0)
             || !!db.query("SELECT id FROM model_jobs WHERE status NOT IN ('succeeded','failed','cancelled','detached') LIMIT 1").get(),
         lockText: (providerId: string) => {

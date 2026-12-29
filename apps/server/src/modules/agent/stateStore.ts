@@ -6,6 +6,9 @@ import type {AgentState} from '@h3-video/shared/agentProject';
 import {agentArtifactsSchema} from './runtime/schema';
 import {modelError} from '../models/modelStore';
 import { assertProjectStorage } from '../../infrastructure/projectStorage';
+import type {CanvasAssetState} from '../canvas/taskInputs';
+
+export type AgentStateStore = ReturnType<typeof createAgentStateStore>;
 
 type StorageMeta = { storageId: string; stateRevision: number; commitId: string };
 type Row = { data: string };
@@ -263,16 +266,30 @@ export function createAgentStateStore(d: Options) {
         return upgrade(state);
     }
 
+    function readCanvasAssets(projectId: string, canvasId: string): CanvasAssetState | undefined {
+        const project = d.project(projectId);
+        if (!existsSync(project.directory) || !has(projectId)) return;
+        const root = read(projectId), space = root.canvasId === canvasId ? root : root.workspaces?.[canvasId];
+        // read() returns a detached committed snapshot; never activate a workspace or expose commit authority.
+        return {
+            projectId, canvasId, settings: root.settings, references: root.references,
+            artifacts: space?.artifacts || agentArtifactsSchema.parse({title: '', script: '', shots: []}),
+            tasks: space?.tasks || [], selections: space?.selections || {}
+        };
+    }
+
+    function has(id: string) {
+        const p = d.project(id);
+        return !!rawRead(id) || !!legacyRead(id) || existsSync(join(p.directory, '.agent/state.json')) || existsSync(join(p.directory, '.drama/state.json'));
+    }
+
     return {
+        readCanvasAssets, has,
         read, commit, rawRead, repair, assertReady, storageId,
         hasPendingMirrors: () => !!db.query('SELECT 1 FROM agent_runtime_meta WHERE mirroredRevision<>stateRevision LIMIT 1').get(),
         isReady(id: string) {
             const info = meta(id);
             return !info || info.mirroredRevision === info.stateRevision;
-        },
-        has(id: string) {
-            const p = d.project(id);
-            return !!rawRead(id) || !!legacyRead(id) || existsSync(join(p.directory, '.agent/state.json')) || existsSync(join(p.directory, '.drama/state.json'));
         }
     };
 }

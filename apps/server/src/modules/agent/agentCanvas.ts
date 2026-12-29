@@ -2,6 +2,9 @@ import {agentNodeId, agentSourceReferences, type AgentState, type AgentTask} fro
 import {durationAssessment} from '@h3-video/shared/durationPlanning';
 import {agentLayoutVersion, planAgentLayout} from '@h3-video/shared/agentLayout';
 import {targetDimensions} from '@h3-video/shared/resolutionProfiles';
+import {selectedTask} from '../canvas/taskInputs';
+
+export {selectedTask} from '../canvas/taskInputs';
 
 export type AgentCanvas = {
     nodes: any[];
@@ -10,11 +13,6 @@ export type AgentCanvas = {
     meta?: Record<string, any>;
     [key: string]: any
 };
-
-export function selectedTask(state: AgentState, kind: AgentTask['kind'], targetId: string) {
-    const tasks = state.tasks.filter(task => task.kind === kind && task.targetId === targetId && task.status === 'succeeded' && task.url);
-    return tasks.find(task => task.id === state.selections[`${kind}:${targetId}`]) || tasks.at(-1);
-}
 
 /** A projection of the project: task outputs and identities are never accepted from browser saves. */
 export function agentCanvas(state: AgentState, old: AgentCanvas, film?: {

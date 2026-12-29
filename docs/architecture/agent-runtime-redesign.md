@@ -1,6 +1,6 @@
 # H3 Agent 整体架构改造方案
 
-编写日期：2026-12-29。版本：0.6，第一批职责提取及第二批 2A／2B 已实施。2B 的具体代码边界、最终回归和剩余限制见 [实施记录](../plans/2026-12-29-architecture-step2b.md)。P1A／P1B／P1C 仍是分期方案，不因当前写入基础完成而整体视作交付。
+编写日期：2026-12-29。版本：0.8，第一批职责提取、第二批 2A／2B、第三批画布输入及第四批媒体适配器已实施。共享资产／输入规则见 [第三批记录](../plans/2026-12-29-architecture-step3.md)，供应商协议与任务生命周期分层见 [第四批记录](../plans/2026-12-29-architecture-step4.md)。P1A／P1B／P1C 仍是分期方案，不因这些提取完成而整体视作交付。
 
 目标项目：H3-Video。源码核对基线为 `71c46a7` 及编写时工作区；已有并行修改保留，不纳入本次文档改动。参考项目为本机
 `D:/Project/Toonflow/Toonflow-app`，仅核对列出的实现，不假定其所有能力均适合 H3。
@@ -42,10 +42,10 @@
 | 工具           | 参数 Schema、取消、事件、工具名映射及固定业务工具已存在                                          | 统一定义与宿主注入；增加 `interaction`                                     | [tools.ts](../../apps/server/src/modules/agent/runtime/tools.ts)、[runtime.ts](../../apps/server/src/modules/agent/runtime/runtime.ts)              |
 | 技能           | 根 `skills/workflow` 显式导入并打包；读取跟踪与上下文限制已存在                                  | 迁入源码包，保留名称、正文和校验                                           | [builtinSkills.ts](../../apps/server/src/modules/agent/runtime/builtinSkills.ts)                                                                    |
 | 持久化         | 2A 已收敛到 stateStore：候选文件准备、SQLite 事务提交、项目副本替换；维护提交身份及同步水位        | 画布命令已由 2B 单独实现；运行／消息／事件细化存储后续推进                  | [stateStore.ts](../../apps/server/src/modules/agent/stateStore.ts)、[2A 记录](../plans/2026-12-29-architecture-step2a.md)                           |
-| 制作控制       | 提案、修订、范围、锁定、阶段指纹、操作回执、引用快照、未知提交保护已存在                         | 继续由业务服务负责，引擎不能绕过                                           | [actions.ts](../../apps/server/src/modules/agent/runtime/actions.ts)、[modelMedia.ts](../../apps/server/src/modules/models/modelMedia.ts)           |
+| 制作控制       | 提案、修订、范围、锁定、阶段指纹、操作回执、引用快照、未知提交保护已存在；第四批已提取媒体协议     | modelMedia 持有幂等／派发／状态／保存，adapters 负责请求、查询和解析         | [actions.ts](../../apps/server/src/modules/agent/runtime/actions.ts)、[第四批记录](../plans/2026-12-29-architecture-step4.md)                       |
 | 事件展示       | 工具事件保存在状态中，最多 400 条；前端约 1.5 秒轮询                                             | 先增加可靠事件游标，再开放实时订阅                                         | [runtime.ts](../../apps/server/src/modules/agent/runtime/runtime.ts)、[画布入口](../../apps/web/src/pages/canvas/index.vue)                         |
 | 重启恢复       | 2A 核对运行及归档任务、活跃运行暂停；2B 先核对画布未决命令，再启动 Agent 与生产恢复             | 后续扩展完整运行协议与交互恢复                                             | [recovery.ts](../../apps/server/src/modules/agent/recovery.ts)、[2B 记录](../plans/2026-12-29-architecture-step2b.md)                              |
-| 画布写入       | 2B 已用 canvasStore／canvasService 统一正式服务写入，含版本、命令回执、崩溃核对和后台最新文档合并 | 后续提取资产绑定与生成输入；扩展命令仍沿用此提交点                         | [canvasService.ts](../../apps/server/src/modules/canvas/canvasService.ts)、[2B 记录](../plans/2026-12-29-architecture-step2b.md)                    |
+| 画布写入       | 2B 统一正式写入、回执与恢复；第三批以共享画布服务承担资产绑定、首尾帧与输入快照校验             | 扩展命令沿用共同提交点；后续提取前端保存与同步状态                         | [canvasService.ts](../../apps/server/src/modules/canvas/canvasService.ts)、[第三批记录](../plans/2026-12-29-architecture-step3.md)                 |
 
 现有测试入口包括 `agentRuntime.test.ts`、`agentLoop.test.ts`、`agentActions.test.ts`、`agentProject.test.ts`、
 `unifiedAssistant.test.ts`。0.3 文档评审阶段记录的 540 项通过属于此前目录重构；第一批职责提取后的全量验证为 543
@@ -572,7 +572,7 @@ HTTP 模型请求。
 
 ## 14. 分期与验收
 
-阶段编号 P0～P5 专指本次整体 Agent 改造；P1 是下列 P1A／P1B／P1C 的统称，与历史助手 A／B／C 不同。第一批完成 Prompt／预算、HTTP、分镜与前端请求提取；2A 实施项目独占锁、Agent 统一提交与明确控制目标；2B 统一正式服务的画布写入、回执和恢复，最终全量 568 项通过、类型检查和构建通过、两组浏览器 smoke 共 15 项通过，详见 [2B 验收结果](../plans/2026-12-29-architecture-step2b.md#验收结果)。下一批提取资产绑定与生成输入，移除媒体／production 对 Agent 管理器的反向依赖，之后再拆模型适配器和前端 composable。跨存储受控导入、Unix 验证、独立预览发布验收等仍未完成，不宣称完整阶段全部交付。
+阶段编号 P0～P5 专指本次整体 Agent 改造；P1 是下列 P1A／P1B／P1C 的统称，与历史助手 A／B／C 不同。第一批完成职责提取；2A 实施项目归属、Agent 统一提交与控制目标；2B 统一画布写入、回执和恢复，见 [2B 验收结果](../plans/2026-12-29-architecture-step2b.md#验收结果)。第三批提取共享画布资产和输入规则，移除媒体／production 对 Agent 管理器的输入解析回调，见 [第三批记录](../plans/2026-12-29-architecture-step3.md)。第四批已提取媒体适配器，最终全量 571 项、边界回归 131 项通过，类型检查和构建通过；图片创建 12 项、批次画廊和统一助手 8 项浏览器检查通过，见 [第四批记录](../plans/2026-12-29-architecture-step4.md)。下一步拆前端画布 composable。跨存储受控导入、Unix 验证、独立预览发布验收等仍未完成，不宣称完整阶段全部交付。
 
 | 阶段                          | 交付                                                                                | 验收门槛                                                                                                             |
 |-------------------------------|-------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
@@ -688,4 +688,4 @@ P1A → P1B → P1C 分批交付后再扩工具与长任务。
 
 具体模块内函数拆分、索引优化和组件样式由阶段实施计划确定；改变上述生命周期、存储事实源或执行授权的选择，必须先更新设计。
 
-0.3 核对源码并编写方案，0.4 完成第一批职责提取，0.5 实施 2A 项目归属、Agent 状态提交、attempt／控制目标、回执、暂停派发与恢复，0.6 实施并验收 2B 统一画布命令、现有写入者接入、关联状态 effect 与冲突草稿。具体验证、兼容边界和下一步见 [2B 实施记录](../plans/2026-12-29-architecture-step2b.md)。跨存储显式导入、完整运行引擎及流式事件仍待实施；未调用收费模型、未自动提交或发布。协作代理接口不可用，本批采用实施者自审，不能记为独立评审。
+0.3 核对源码并编写方案，0.4 完成第一批职责提取，0.5 实施 2A 项目归属、Agent 状态提交、attempt／控制目标、回执、暂停派发与恢复，0.6 验收 2B 画布命令、写入者、关联 effect 与冲突草稿，0.7 验收第三批共享画布资产／输入规则，0.8 验收第四批供应商请求、轮询、取消和解析适配器，modelMedia 保持公共任务生命周期。具体验证、兼容边界和下一步见 [第四批实施记录](../plans/2026-12-29-architecture-step4.md)。跨存储显式导入、完整运行引擎及流式事件仍待实施；未调用收费模型、未自动提交或发布。协作代理接口不可用，本批采用实施者自审，不能记为独立评审。

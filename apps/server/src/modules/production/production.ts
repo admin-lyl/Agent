@@ -10,6 +10,7 @@ import {composeVideoPrompt, type VideoContinuity} from "../storyboard/videoPromp
 import {writeCanvasDocument} from "../project/workspace";
 import type {createModelMedia} from "../models/modelMedia";
 import type {CanvasService} from '../canvas/canvasService';
+import type {CanvasGenerationInputs} from '../canvas/generationInputs';
 import {readProjectAsset} from "../project/projectAssets";
 import {generationInputs, type InputEdge, type ImageReference} from "@h3-video/shared/canvasInputs";
 import {framingFilters, probeMedia} from '../media/mediaMetadata';
@@ -445,7 +446,7 @@ export function createProductionManager(options: {
     createClient?: () => ReturnType<typeof createH3Client>;
     media?: ReturnType<typeof createModelMedia>;
     canvasService?: CanvasService;
-    validateCanvasVideo?: (projectId: string, canvasId: string, nodeId: string, firstFrameUrl?: string) => string | undefined;
+    canvasInputs?: Pick<CanvasGenerationInputs, 'validateCanvasVideo'>;
     resolveModel?: (modelId: string | undefined, projectId: string, targetDuration: number, requestedDuration?: number, params?: {
         ratio: string;
         resolution?: string
@@ -753,7 +754,7 @@ export function createProductionManager(options: {
             if (inputNode && !inputNode.data?.agentManaged && (existingFile || existingAsset)) {
                 if (inputNode.data?.assetNeedsUpdate)
                     throw Object.assign(new Error(`镜头 ${index + 1} 的资产或分镜图待更新，请先生成并采用当前视频后再合成`), {status: 409});
-                const current = options.validateCanvasVideo?.(project.id, canvas.id, inputNode.id!, referenceImageUrl);
+                const current = options.canvasInputs?.validateCanvasVideo(project.id, canvas.id, inputNode.id!, referenceImageUrl);
                 if (current && inputNode.data?.assetBindingSignature !== current)
                     throw Object.assign(new Error(`镜头 ${index + 1} 的资产或分镜图待更新，请先生成并采用当前视频后再合成`), {status: 409});
             }
@@ -768,7 +769,7 @@ export function createProductionManager(options: {
                 lastFrame = resolved.images[1];
             }
             const assetBindingSignature = inputNode && !inputNode.data?.agentManaged && (!existingFile && !existingAsset || forceRegenerate)
-                ? options.validateCanvasVideo?.(project.id, canvas.id, inputNode.id!, referenceImageUrl) : undefined;
+                ? options.canvasInputs?.validateCanvasVideo(project.id, canvas.id, inputNode.id!, referenceImageUrl) : undefined;
             const referenceSourceType = referenceImageUrl
                 ? (shot.referenceSourceType === "imageNode" || shot.referenceSourceType === "tailFrame" || shot.referenceSourceType === "legacy" ? shot.referenceSourceType : "legacy")
                 : undefined;
@@ -920,7 +921,7 @@ export function createProductionManager(options: {
     async function waitForMedia(project: ProjectRef, state: ProductionState, shot: ProductionShot, runtime: Runtime) {
         if (!options.media) throw new Error("统一媒体任务服务未初始化");
         if (shot.assetBindingSignature && !shot.jobId) {
-            const current = options.validateCanvasVideo?.(project.id, state.canvasId, shot.nodeId || shot.id, shot.referenceImageUrl);
+            const current = options.canvasInputs?.validateCanvasVideo(project.id, state.canvasId, shot.nodeId || shot.id, shot.referenceImageUrl);
             if (current !== shot.assetBindingSignature) throw new Error('普通镜头的资产或分镜图已变化，请重新检查后制作');
         }
         let job = shot.jobId ? await options.media.refresh(shot.jobId) : await options.media.submit({

@@ -3,7 +3,7 @@ import type {Database} from "bun:sqlite";
 import {z} from "zod";
 import {optimizationOptionsSchema, optimizationMetadataSchema} from '../modules/storyboard/promptOptimizationSchema';
 import {attachmentsSchema, attachmentIdsSchema} from '../modules/assets/creationAttachments';
-import {agentSettingsSchema} from '../modules/agent/agentProject';
+import {agentSettingsSchema} from '../modules/agent/settings';
 
 const keys = ["h3-creation-draft-v1", "h3-recent-save-directories-v1", "h3-studio-draft-v1", "h3-home-layout-v1", "h3-studio-entry-v1", "h3-agent-draft-v1", "h3-assistant-ui-v1", "h3-canvas-pending-draft-v1"] as const;
 const agentCreationSchema = z.object({

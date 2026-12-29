@@ -75,6 +75,6 @@ Prompt 测试先因新模块不存在失败，提取后通过；API 测试先因
 
 ### 后续顺序
 
-写入基础稳定后，再把资产绑定快照与首尾帧校验从 Agent 管理器抽到 `modules/canvas/assetBindings.ts`、`generationInputs.ts`，使用 stateStore 的窄读取接口，消除媒体／production 通过回调反向依赖 agentProjects。之后拆模型适配器和前端 composable，最后继续 Tools／Skills／提问器等完整 P1B／P1C。
+资产绑定快照与首尾帧校验已在第三批提取到 `modules/canvas/assetBindings.ts`、`generationInputs.ts`，任务输入／签名规则由 `taskInputs.ts` 共享，stateStore 提供窄读取接口；媒体／production 不再通过 agentProjects 回调解析输入。第三批证据见 [第三批记录](2026-12-29-architecture-step3.md)。第四批已提取媒体供应商适配器，任务幂等、派发权限、状态与结果持久化仍归 modelMedia，当前全量 571 项通过，见 [第四批记录](2026-12-29-architecture-step4.md)。下一步拆前端 composable，最后继续 Tools／Skills／提问器等完整 P1B／P1C。
 
-未解决项：Agent 管理器其余职责、媒体／production 对管理器的反向依赖、全局状态与默认值重复及前端状态归属仍待后续批次。画布正式写入者已在 2B 统一，底层兼容回退、跨存储受控导入及 Unix 锁实测等限制见 2B 记录。Vite 大包警告列为后续前端性能任务，不在本批混入分包调整。
+未解决项：Agent 管理器其余职责、全局状态与默认值重复及前端状态归属仍待后续批次。画布正式写入者已在 2B 统一，输入解析的反向依赖已在第三批移除；底层兼容回退、跨存储受控导入及 Unix 锁实测等限制见 2B 记录。Vite 大包警告列为后续前端性能任务，不在本批混入分包调整。
