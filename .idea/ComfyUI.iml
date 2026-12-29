@@ -3,7 +3,9 @@
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$/build/desktop/local-model-smoke-q2rXxY/本地模型 data/H3 Models/h3-hifi-windows-v1/runtime/ComfyUI_windows_portable/ComfyUI">
       <sourceFolder url="file://$MODULE_DIR$/build/desktop/local-model-smoke-q2rXxY/本地模型 data/H3 Models/h3-hifi-windows-v1/runtime/ComfyUI_windows_portable/ComfyUI/src" isTestSource="false" />
+      <excludeFolder url="file://$MODULE_DIR$/build/desktop/local-model-smoke-q2rXxY/本地模型 data/H3 Models/h3-hifi-windows-v1/runtime/ComfyUI_windows_portable/ComfyUI/.venv" />
     </content>
+    <orderEntry type="jdk" jdkName="D:\Project\H3-Video\build\desktop\local-model-smoke-q2rXxY\本地模型 data\H3 Models\h3-hifi-windows-v1\runtime\ComfyUI_windows_portable\ComfyUI\.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
 </module>

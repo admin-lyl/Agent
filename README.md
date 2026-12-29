@@ -87,6 +87,8 @@
 - **页面地址**：创作台 `/app/home`、项目 `/app/project`、素材库 `/app/assets`；画布 `/app/project/<项目ID>/canvas/<画布ID>`、成片 `/app/project/<项目ID>/player`、分镜 `/app/storyboard`。支持刷新、前进后退及离开前保存，旧查询参数链接自动转换。详见[路由与目录规范](docs/architecture/app-routes-and-directories.md)。
 - **创作助手**：普通画布、空白项目和 Agent 工程使用同一助手，支持连续对话、附件引用、单镜提案、模型选择和制作进度。默认先出方案，确认应用后修改画布；草稿与面板状态可以恢复。用法见[创作助手说明](docs/features/agent-project.md)，A 轮实现及 B／C 轮范围见[统一创作助手改造方案](docs/plans/unified-creation-assistant-plan.md)。
 
+后续 Agent 运行时、工具与技能、提问器、事件及长任务的整体设计见 [Agent 整体架构改造方案](docs/architecture/agent-runtime-redesign.md)（待评审，尚未实施）。
+
 ## 截图
 
 | 创作台 | 节点菜单 |

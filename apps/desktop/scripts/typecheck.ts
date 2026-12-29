@@ -1,5 +1,5 @@
-import { $ } from "bun";
-import { resolve } from "node:path";
+import {$} from "bun";
+import {resolve} from "node:path";
 
 const projectRoot = resolve(import.meta.dir, "../../..");
 await $`${process.execPath} ${resolve(projectRoot, "apps/desktop/node_modules/electrobun/bin/electrobun.cjs")} prepare`.cwd(projectRoot);
