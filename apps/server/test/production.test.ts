@@ -9,6 +9,29 @@ const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;
 let comfyServer: ReturnType<typeof Bun.serve> | undefined;
 
+test('pausing while production prepares a media request prevents its dispatch', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'h3-production-dispatch-')); temporaryDirectories.push(directory);
+  const project = { id: 'guard-project', name: 'Guard', directory };
+  const canvas = { id: 'guard-canvas', file: join(directory, 'canvas.json') };
+  writeFileSync(canvas.file, JSON.stringify({ nodes: [{ id: 'video', type: 'videoGeneration', data: {
+    shotId: 'shot', videoPrompt: 'paper boat', modelId: 'cloud', targetDuration: 5, params: { duration: 5 }
+  } }], edges: [] }));
+  let entered!: () => void, release!: () => void, posts = 0;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const media = { submit: async (_input: unknown, control?: { beforeDispatch?: () => void }) => {
+    entered(); await waiting; control?.beforeDispatch?.(); posts++;
+    return { jobId: 'never', status: 'failed', assets: [] };
+  }, findByRequestId: () => undefined };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {},
+    media: media as never, resolveModel: () => ({ id: 'cloud', duration: 5 }) });
+  manager.start(project, canvas);
+  await ready; manager.pause(project, true); release();
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(5);
+  expect(posts).toBe(0);
+  expect(manager.read(project)?.status).toBe('paused');
+});
+
 test('production resolves current ordered canvas images and text, and retry retains those inputs', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'h3-production-inputs-')); temporaryDirectories.push(directory);
   const project = { id: 'project', name: 'References', directory }, canvas = { id: 'canvas', file: join(directory, 'canvas.json') };

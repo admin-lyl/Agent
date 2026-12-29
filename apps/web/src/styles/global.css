@@ -1,164 +1,164 @@
 /* Shared monochrome palette for the studio, canvas, dialogs, and library. */
 :root {
-  --h3-bg-canvas: #101010;
-  --h3-bg-page: #151515;
-  --h3-bg-sidebar: #1b1b1b;
-  --h3-surface: #202020;
-  --h3-surface-raised: #282828;
-  --h3-surface-input: #191919;
-  --h3-surface-hover: #323232;
-  --h3-border: #393939;
-  --h3-border-strong: #555555;
-  --h3-text: #f2f2f2;
-  --h3-text-secondary: #b8b8b8;
-  --h3-text-muted: #909090;
-  --h3-accent: #f2f2f2;
-  --h3-accent-hover: #dedede;
-  --h3-accent-soft: #323232;
-  --h3-accent-border: #696969;
-  --h3-accent-ink: #171717;
-  --h3-focus: #f2f2f2;
-  --h3-success: #7bc89a;
-  --h3-success-soft: #203028;
-  --h3-success-border: #3d7155;
-  --h3-warning: #e9b96e;
-  --h3-warning-soft: #352d20;
-  --h3-warning-border: #755d39;
-  --h3-danger: #f18c8c;
-  --h3-danger-soft: #382426;
-  --h3-danger-border: #7f4b50;
-  --h3-info: #78acf7;
-  --h3-info-soft: #202d42;
-  --h3-info-border: #466b9d;
-  --el-border-radius-base: 6px;
-  --el-border-radius-small: 4px;
+    --h3-bg-canvas: #101010;
+    --h3-bg-page: #151515;
+    --h3-bg-sidebar: #1b1b1b;
+    --h3-surface: #202020;
+    --h3-surface-raised: #282828;
+    --h3-surface-input: #191919;
+    --h3-surface-hover: #323232;
+    --h3-border: #393939;
+    --h3-border-strong: #555555;
+    --h3-text: #f2f2f2;
+    --h3-text-secondary: #b8b8b8;
+    --h3-text-muted: #909090;
+    --h3-accent: #f2f2f2;
+    --h3-accent-hover: #dedede;
+    --h3-accent-soft: #323232;
+    --h3-accent-border: #696969;
+    --h3-accent-ink: #171717;
+    --h3-focus: #f2f2f2;
+    --h3-success: #7bc89a;
+    --h3-success-soft: #203028;
+    --h3-success-border: #3d7155;
+    --h3-warning: #e9b96e;
+    --h3-warning-soft: #352d20;
+    --h3-warning-border: #755d39;
+    --h3-danger: #f18c8c;
+    --h3-danger-soft: #382426;
+    --h3-danger-border: #7f4b50;
+    --h3-info: #78acf7;
+    --h3-info-soft: #202d42;
+    --h3-info-border: #466b9d;
+    --el-border-radius-base: 6px;
+    --el-border-radius-small: 4px;
 }
 
 html.dark {
-  --el-color-primary: var(--h3-accent);
-  --el-color-primary-light-1: color-mix(in srgb, var(--h3-accent) 90%, var(--h3-surface));
-  --el-color-primary-light-2: color-mix(in srgb, var(--h3-accent) 80%, var(--h3-surface));
-  --el-color-primary-light-3: color-mix(in srgb, var(--h3-accent) 70%, var(--h3-surface));
-  --el-color-primary-light-4: color-mix(in srgb, var(--h3-accent) 60%, var(--h3-surface));
-  --el-color-primary-light-5: color-mix(in srgb, var(--h3-accent) 50%, var(--h3-surface));
-  --el-color-primary-light-6: color-mix(in srgb, var(--h3-accent) 40%, var(--h3-surface));
-  --el-color-primary-light-7: color-mix(in srgb, var(--h3-accent) 30%, var(--h3-surface));
-  --el-color-primary-light-8: color-mix(in srgb, var(--h3-accent) 20%, var(--h3-surface));
-  --el-color-primary-light-9: color-mix(in srgb, var(--h3-accent) 10%, var(--h3-surface));
-  --el-color-primary-dark-2: var(--h3-accent-hover);
-  --el-color-success: var(--h3-success);
-  --el-color-warning: var(--h3-warning);
-  --el-color-danger: var(--h3-danger);
-  --el-color-info: var(--h3-info);
-  --el-bg-color: var(--h3-surface);
-  --el-bg-color-page: var(--h3-bg-page);
-  --el-bg-color-overlay: var(--h3-surface-raised);
-  --el-fill-color-blank: var(--h3-surface);
-  --el-fill-color-light: var(--h3-surface-hover);
-  --el-fill-color-lighter: var(--h3-surface-raised);
-  --el-border-color: var(--h3-border);
-  --el-border-color-light: var(--h3-border);
-  --el-border-color-lighter: #343434;
-  --el-border-color-dark: var(--h3-border-strong);
-  --el-border-color-darker: var(--h3-border-strong);
-  --el-text-color-primary: var(--h3-text);
-  --el-text-color-regular: #d0d0d0;
-  --el-text-color-secondary: var(--h3-text-secondary);
-  --el-text-color-placeholder: var(--h3-text-muted);
+    --el-color-primary: var(--h3-accent);
+    --el-color-primary-light-1: color-mix(in srgb, var(--h3-accent) 90%, var(--h3-surface));
+    --el-color-primary-light-2: color-mix(in srgb, var(--h3-accent) 80%, var(--h3-surface));
+    --el-color-primary-light-3: color-mix(in srgb, var(--h3-accent) 70%, var(--h3-surface));
+    --el-color-primary-light-4: color-mix(in srgb, var(--h3-accent) 60%, var(--h3-surface));
+    --el-color-primary-light-5: color-mix(in srgb, var(--h3-accent) 50%, var(--h3-surface));
+    --el-color-primary-light-6: color-mix(in srgb, var(--h3-accent) 40%, var(--h3-surface));
+    --el-color-primary-light-7: color-mix(in srgb, var(--h3-accent) 30%, var(--h3-surface));
+    --el-color-primary-light-8: color-mix(in srgb, var(--h3-accent) 20%, var(--h3-surface));
+    --el-color-primary-light-9: color-mix(in srgb, var(--h3-accent) 10%, var(--h3-surface));
+    --el-color-primary-dark-2: var(--h3-accent-hover);
+    --el-color-success: var(--h3-success);
+    --el-color-warning: var(--h3-warning);
+    --el-color-danger: var(--h3-danger);
+    --el-color-info: var(--h3-info);
+    --el-bg-color: var(--h3-surface);
+    --el-bg-color-page: var(--h3-bg-page);
+    --el-bg-color-overlay: var(--h3-surface-raised);
+    --el-fill-color-blank: var(--h3-surface);
+    --el-fill-color-light: var(--h3-surface-hover);
+    --el-fill-color-lighter: var(--h3-surface-raised);
+    --el-border-color: var(--h3-border);
+    --el-border-color-light: var(--h3-border);
+    --el-border-color-lighter: #343434;
+    --el-border-color-dark: var(--h3-border-strong);
+    --el-border-color-darker: var(--h3-border-strong);
+    --el-text-color-primary: var(--h3-text);
+    --el-text-color-regular: #d0d0d0;
+    --el-text-color-secondary: var(--h3-text-secondary);
+    --el-text-color-placeholder: var(--h3-text-muted);
 }
 
 * {
-  box-sizing: border-box;
+    box-sizing: border-box;
 }
 
 html,
 body,
 #app {
-  width: 100%;
-  height: 100%;
-  margin: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
 }
 
 body {
-  font-family: Inter, "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: var(--el-bg-color-page);
-  color: var(--el-text-color-primary);
-  -webkit-font-smoothing: antialiased;
+    font-family: Inter, "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--el-bg-color-page);
+    color: var(--el-text-color-primary);
+    -webkit-font-smoothing: antialiased;
 }
 
 button,
 textarea,
 input {
-  font: inherit;
+    font: inherit;
 }
 
 .el-button--primary {
-  --el-button-text-color: var(--h3-accent-ink);
-  --el-button-hover-text-color: var(--h3-accent-ink);
-  --el-button-active-text-color: var(--h3-accent-ink);
+    --el-button-text-color: var(--h3-accent-ink);
+    --el-button-hover-text-color: var(--h3-accent-ink);
+    --el-button-active-text-color: var(--h3-accent-ink);
 }
 
 /* 画布内所有浮层的统一外观，贴近 Toonflow 的深色下拉菜单。 */
 .canvasMenuPanel {
-  position: fixed;
-  z-index: 3000;
-  display: flex;
-  flex-direction: column;
-  min-width: 200px;
-  max-width: 320px;
-  padding: 6px;
-  border: 1px solid var(--el-border-color);
-  border-radius: var(--el-border-radius-base);
-  background: var(--el-bg-color-overlay);
-  box-shadow: var(--el-box-shadow-light);
-  color: var(--el-text-color-primary);
-  font-size: 13px;
+    position: fixed;
+    z-index: 3000;
+    display: flex;
+    flex-direction: column;
+    min-width: 200px;
+    max-width: 320px;
+    padding: 6px;
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-bg-color-overlay);
+    box-shadow: var(--el-box-shadow-light);
+    color: var(--el-text-color-primary);
+    font-size: 13px;
 }
 
 .canvasMenuPanel .menuItem {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: var(--el-border-radius-small);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--el-border-radius-small);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
 }
 
 .canvasMenuPanel .menuItem:hover:not(:disabled),
 .canvasMenuPanel .menuItem:focus-visible {
-  outline: none;
-  background: var(--el-fill-color-light);
+    outline: none;
+    background: var(--el-fill-color-light);
 }
 
 .canvasMenuPanel .menuItem:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 .canvasMenuPanel .menuItem .menuHint {
-  margin-left: auto;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
+    margin-left: auto;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
 }
 
 .canvasMenuPanel .menuDivider {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--el-border-color-lighter);
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--el-border-color-lighter);
 }
 
 .canvasMenuPanel .menuTitle {
-  padding: 6px 10px 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
+    padding: 6px 10px 4px;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
 }
 
 /* Element Plus 的输入类控件继承暗色变量即可，这里只修一下卡片观感。 */
 .el-card {
-  --el-card-bg-color: var(--el-bg-color-overlay);
+    --el-card-bg-color: var(--el-bg-color-overlay);
 }

@@ -1,3 +1,5 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
+import { fixtureAgentControl } from './fixtures/agentControl';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -11,7 +13,7 @@ import { startServer } from '../src/runtime';
 let directory:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;
 beforeEach(async()=>{directory=mkdtempSync(join(tmpdir(),'h3-unified-'));fixture=await attachmentFixture(directory);fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});});
 afterEach(async()=>{await fixture.close();if(dirname(directory)!==resolve(tmpdir()))throw Error('Invalid test directory');rmSync(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
-async function api(path:string,body?:unknown,method=body?'POST':'GET'){const response=await fetch(fixture.runtime.url+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:response.status,...await response.json()};}
+async function api(path:string,body?:unknown,method=body?'POST':'GET'){body=await fixtureCanvasCommand(fixture.runtime.url,path,body,method);if(method==='POST'&&/\/agent\/(stop|resume)$/.test(path)){const prepared=await fixtureAgentControl(fixture.runtime.url,path,body);path=prepared.path;body=prepared.body;}const response=await fetch(fixture.runtime.url+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:response.status,...await response.json()};}
 const path=(id:string,action='')=>`/api/projects/${id}/agent${action}`;
 function plan(){return {title:'商品短片',script:'保留原始资料，增加一个产品特写',characters:'',setting:'桌面',style:'写实',assets:[],shots:[{id:'planned-shot',title:'商品特写',script:'商品在桌面上',prompt:'柔和光线下的商品特写',duration:5,camera:'缓慢推进',narration:'',subtitle:'',assetIds:[],referenceIds:[],locked:false}],output:{width:1280,height:720,fps:24}};}
 async function ordinary(){

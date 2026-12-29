@@ -2,10 +2,10 @@
   <div class="projectPage">
     <header class="projectTopbar">
       <button class="backButton" type="button" @click="emit('back')">
-        <IconArrowLeft :size="16" />
+        <IconArrowLeft :size="16"/>
         <span>创作台</span>
       </button>
-      <img class="brandMark" src="/brand.png" alt="H3 Video" />
+      <img class="brandMark" src="/brand.png" alt="H3 Video"/>
       <div class="projectTitle">
         <strong :title="project?.name">{{ project?.name || "项目" }}</strong>
         <button class="renameButton" type="button" title="重命名项目" aria-label="重命名项目" @click="rename">✎</button>
@@ -25,19 +25,19 @@
 
       <div v-if="loading" class="loadingState">正在读取项目…</div>
       <el-alert
-        v-else-if="errorMessage"
-        class="errorAlert"
-        :title="errorMessage"
-        type="error"
-        :closable="false"
-        show-icon />
+          v-else-if="errorMessage"
+          class="errorAlert"
+          :title="errorMessage"
+          type="error"
+          :closable="false"
+          show-icon/>
       <el-alert
-        v-else-if="project && !project.exists"
-        class="errorAlert"
-        title="项目文件夹不存在或已被移动。请从列表移除此记录，再通过“打开已有项目”登记新的位置。"
-        type="warning"
-        :closable="false"
-        show-icon />
+          v-else-if="project && !project.exists"
+          class="errorAlert"
+          title="项目文件夹不存在或已被移动。请从列表移除此记录，再通过“打开已有项目”登记新的位置。"
+          type="warning"
+          :closable="false"
+          show-icon/>
 
       <div v-if="!loading && canvases.length" class="canvasGrid">
         <article v-for="(canvas, index) in canvases" :key="canvas.id" class="canvasCard">
@@ -51,7 +51,9 @@
               <span>最近编辑 {{ formatTime(canvas.updatedAt) }}</span>
             </span>
           </button>
-          <button class="deleteCanvas" type="button" title="删除画布" aria-label="删除画布" @click.stop="removeCanvas(canvas)">✕</button>
+          <button class="deleteCanvas" type="button" title="删除画布" aria-label="删除画布"
+                  @click.stop="removeCanvas(canvas)">✕
+          </button>
         </article>
         <button class="newCanvasCard" type="button" :disabled="creating" @click="createCanvas">
           <span class="newCanvasIcon">＋</span>
@@ -71,9 +73,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { IconArrowLeft, IconPlus } from "@tabler/icons-vue";
+import {computed, onMounted, ref} from "vue";
+import {ElMessage, ElMessageBox} from "element-plus";
+import {IconArrowLeft, IconPlus} from "@tabler/icons-vue";
 import {
   createProjectCanvas,
   deleteCanvas,
@@ -115,7 +117,7 @@ async function createCanvas() {
   try {
     const canvas = await createProjectCanvas(props.projectId);
     ElMessage.success(`已创建「${canvas.name}」`);
-    emit("open", { id: canvas.id, name: canvas.name, updatedAt: Date.now() });
+    emit("open", {id: canvas.id, name: canvas.name, updatedAt: Date.now()});
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "新建画布失败");
   } finally {
@@ -159,7 +161,7 @@ async function rename() {
   if (!result) return;
   try {
     const updated = await renameProject(project.value.id, result.value.trim());
-    project.value = { ...project.value, name: updated.name };
+    project.value = {...project.value, name: updated.name};
     emit("rename", updated.name);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "重命名失败");
@@ -355,7 +357,9 @@ onMounted(load);
   overflow: hidden;
 }
 
-.tone0, .tone1, .tone2, .tone3 { background: var(--h3-surface-raised); }
+.tone0, .tone1, .tone2, .tone3 {
+  background: var(--h3-surface-raised);
+}
 
 .coverBadge {
   position: relative;
@@ -426,7 +430,7 @@ onMounted(load);
 }
 
 .deleteCanvas:hover {
-  border-color: color-mix(in srgb,var(--h3-danger) 50%,transparent);
+  border-color: color-mix(in srgb, var(--h3-danger) 50%, transparent);
   color: var(--h3-danger);
 }
 
@@ -500,13 +504,26 @@ onMounted(load);
 }
 
 @media (max-width: 1000px) {
-  .projectMain { padding: 40px 5% 28px; }
-  .canvasGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .projectMain {
+    padding: 40px 5% 28px;
+  }
+
+  .canvasGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 680px) {
-  .projectTopbar { padding: 0 14px; }
-  .projectPath { display: none; }
-  .canvasGrid { grid-template-columns: 1fr; }
+  .projectTopbar {
+    padding: 0 14px;
+  }
+
+  .projectPath {
+    display: none;
+  }
+
+  .canvasGrid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

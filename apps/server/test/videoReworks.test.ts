@@ -1,3 +1,4 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +29,7 @@ async function fixture(legacy = false) {
   const frames: VideoFrames = { id: 'original-frames', projectId: f.project.id, sourceUrl: source, status: 'ready', completed: 1, total: 1, updatedAt: 1, duration: 15, frames: [{ index: 16, timestamp: 1.6, url: 'frame.jpg' }] };
   f.runtime.database.query('INSERT INTO video_frame_jobs VALUES(?,?,?,?)').run(frames.id, frames.projectId, frames.status, JSON.stringify(frames));
   const base = `/api/projects/${f.project.id}/video-frames/${frames.id}`;
-  async function api(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
+  async function api(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {body=await fixtureCanvasCommand(f.runtime.url,path,body,method);
     const response = await fetch(f.runtime.url + path, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, ...(await response.json()) };
   }

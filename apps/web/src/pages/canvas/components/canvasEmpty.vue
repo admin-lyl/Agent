@@ -1,19 +1,19 @@
 <template>
   <div class="canvasEmpty">
     <div class="emptyHint">
-      <IconClick :size="22" aria-hidden="true" />
+      <IconClick :size="22" aria-hidden="true"/>
       <span>双击画布，自由生成节点</span>
     </div>
     <div class="emptyActions">
       <button
-        v-for="item in actions"
-        :key="item.type"
-        class="emptyAction"
-        type="button"
-        @pointerdown.stop
-        @dblclick.stop
-        @click.stop="emit('create', item.type)">
-        <span class="actionIcon"><component :is="item.icon" :size="22" aria-hidden="true" /></span>
+          v-for="item in actions"
+          :key="item.type"
+          class="emptyAction"
+          type="button"
+          @pointerdown.stop
+          @dblclick.stop
+          @click.stop="emit('create', item.type)">
+        <span class="actionIcon"><component :is="item.icon" :size="22" aria-hidden="true"/></span>
         <span>{{ item.label }}</span>
       </button>
     </div>
@@ -22,16 +22,16 @@
 </template>
 
 <script setup lang="ts">
-import { IconClick, IconMovie, IconPhoto, IconTextSize, IconWand } from "@tabler/icons-vue";
-import type { NodeType } from "../nodeSpecs";
+import {IconClick, IconMovie, IconPhoto, IconTextSize, IconWand} from "@tabler/icons-vue";
+import type {NodeType} from "../nodeSpecs";
 
 defineProps<{ visible?: boolean }>();
 const emit = defineEmits<{ create: [type: NodeType] }>();
 const actions = [
-  { type: "text" as NodeType, label: "文本", icon: IconTextSize },
-  { type: "imageGeneration" as NodeType, label: "图片生成", icon: IconWand },
-  { type: "videoGeneration" as NodeType, label: "视频生成", icon: IconMovie },
-  { type: "image" as NodeType, label: "图片素材", icon: IconPhoto },
+  {type: "text" as NodeType, label: "文本", icon: IconTextSize},
+  {type: "imageGeneration" as NodeType, label: "图片生成", icon: IconWand},
+  {type: "videoGeneration" as NodeType, label: "视频生成", icon: IconMovie},
+  {type: "image" as NodeType, label: "图片素材", icon: IconPhoto},
 ];
 </script>
 

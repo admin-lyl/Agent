@@ -1,10 +1,12 @@
 # 应用路由与目录分类实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+> Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 按已确认方案实现 `/app/home`、`/app/project` 等页面地址，并分类前后端、共享代码、脚本与构建产物。
 
-**Architecture:** Vue Router 使用 HTML5 history，页面地址作为导航依据；保留常驻首页布局的创作状态与全局任务管理。Express 按业务装配路由，现有 API 与用户工程文件格式保持稳定。网页开发端口默认 5174，服务端默认 3100，桌面保留动态回环端口。
+**Architecture:** Vue Router 使用 HTML5 history，页面地址作为导航依据；保留常驻首页布局的创作状态与全局任务管理。Express
+按业务装配路由，现有 API 与用户工程文件格式保持稳定。网页开发端口默认 5174，服务端默认 3100，桌面保留动态回环端口。
 
 **Tech Stack:** Bun、TypeScript、Vue 3、Vue Router 4、Express 5、Electrobun。
 
@@ -51,11 +53,14 @@
 
 - 在 refactor/app-routes-and-directories 分支实施。协作代理工具返回 unsupported call，使用当前会话连续执行与独立检查。
 - 2026-12-28 续作：先复核工作区，确认前后端类型检查及构建通过；修复分镜编辑持久化、画布加载失败返回、删除画布后二次保存、播放器切换及浏览器历史状态同步。
-- Ruling: 沿用已有分支与未提交改动就地继续，交付工作区改动、不自动提交或发布；避免搬迁已有实施状态，代价是需要通过工作区 diff 审核完整迁移。
+- Ruling: 沿用已有分支与未提交改动就地继续，交付工作区改动、不自动提交或发布；避免搬迁已有实施状态，代价是需要通过工作区
+  diff 审核完整迁移。
 - Ruling: 现有 docs/superpowers/plans 统一归入 docs/plans，与已确认的目录分类保持一致；文档及 HTML 相对链接均重新核验。
 - 最终审查使用 requesting-code-review 检查项进行自审（协作代理调用不受支持）；重点检查保存阻断、无效入口恢复、删除当前画布及播放器历史导航。
 - 已完成 routes-smoke 7 组、canvas-entry 5 组、project-files 5 组、video-frames 13 组、project-covers 5 组独立浏览器验证。
 - 类型检查涵盖前端、后端与桌面；网页及服务端构建通过，桌面入口 bundle 验证通过；独立工作目录启动服务验证通过。
 - Minor：现有前端主包约 2.06 MB，Vite 给出体积提示；独立性能拆包留待后续工作。
-- 最终全量回归：`bun test apps/server/test apps/web/test apps/desktop/test`，540 pass、0 fail、3812 次断言，65 个文件，202.03 秒；日志 `.cache/refactor-tests-final.log`。
-- Final review: self-review（协作代理不可用）。发现的分镜持久化、加载失败返回、删除画布重复保存、播放器历史同步问题均已修复，并经过失败复现到通过的专项验证。35 组浏览器场景通过；工作区 diff 检查通过。
+- 最终全量回归：`bun test apps/server/test apps/web/test apps/desktop/test`，540 pass、0 fail、3812 次断言，65 个文件，202.03
+  秒；日志 `.cache/refactor-tests-final.log`。
+- Final review: self-review（协作代理不可用）。发现的分镜持久化、加载失败返回、删除画布重复保存、播放器历史同步问题均已修复，并经过失败复现到通过的专项验证。35
+  组浏览器场景通过；工作区 diff 检查通过。

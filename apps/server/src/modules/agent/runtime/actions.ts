@@ -240,6 +240,7 @@ export function createAgentActions(d: Dependencies) {
             const final = input.stage === goalStage[state.run!.goal],
                 waiting = !final && state.settings.mode === 'staged';
             const checkpoint = {
+                id: randomUUID(),
                 stage: input.stage,
                 revision: state.revision,
                 signature: agentStageSignature(state, input.stage),

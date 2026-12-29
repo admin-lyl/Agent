@@ -1,602 +1,1735 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>H3-Video · 轻节点 + 节点锚定合成器 改版 Demo</title>
-<style>
-  :root{
-    color-scheme:dark;
-    --bg:#0b0d10; --grid:#303030;
-    --card:#1d1e1f; --card2:#232526; --line:#363637; --line2:#414345;
-    --ink:#e5eaf0; --ink2:#a3abb5; --ink3:#6b7280;
-    --primary:#409eff; --primary-weak:#409eff26;
-    --ok:#67c23a; --warn:#e6a23c; --danger:#f56c6c;
-    --radius:10px;
-  }
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;overflow:hidden}
-  button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
-  u{cursor:pointer}
-  ::-webkit-scrollbar{width:8px;height:8px}
-  ::-webkit-scrollbar-thumb{background:#3a3d40;border-radius:4px}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>H3-Video · 轻节点 + 节点锚定合成器 改版 Demo</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #0b0d10;
+            --grid: #303030;
+            --card: #1d1e1f;
+            --card2: #232526;
+            --line: #363637;
+            --line2: #414345;
+            --ink: #e5eaf0;
+            --ink2: #a3abb5;
+            --ink3: #6b7280;
+            --primary: #409eff;
+            --primary-weak: #409eff26;
+            --ok: #67c23a;
+            --warn: #e6a23c;
+            --danger: #f56c6c;
+            --radius: 10px;
+        }
 
-  /* ───── 顶栏 ───── */
-  .top{position:fixed;inset:0 0 auto 0;height:52px;z-index:40;display:flex;align-items:center;gap:14px;padding:0 14px;background:#141517;border-bottom:1px solid var(--line)}
-  .top .back{width:32px;height:32px;border-radius:8px;background:#1d1e1f;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink2);font-size:15px}
-  .top .proj{font-size:13px;color:var(--ink2)} .top .proj b{color:var(--ink);font-weight:600}
-  .top .sep{width:1px;height:16px;background:var(--line)}
-  .top .canvasName{font-size:13px;font-weight:600}
-  .top .save{width:7px;height:7px;border-radius:50%;background:var(--ok);margin:0 2px}
-  .viewSwitch{margin-left:auto;display:flex;background:#0f1011;border:1px solid var(--line);border-radius:8px;padding:3px}
-  .viewSwitch button{padding:5px 14px;border-radius:6px;color:var(--ink2);font-size:12px}
-  .viewSwitch button.on{background:#2b2d2f;color:var(--ink)}
-  .top .gear{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink2);font-size:15px}
-  .top .demoTag{font-size:11px;color:var(--ink3);border:1px dashed var(--line2);border-radius:6px;padding:3px 8px}
+        * {
+            box-sizing: border-box
+        }
 
-  /* ───── 画布 ───── */
-  .stage{position:absolute;inset:52px 0 0 0;overflow:hidden;background-color:var(--bg);
-    background-image:radial-gradient(circle,var(--grid) 1px,transparent 1px);background-size:16px 16px}
-  .boardWrap{position:absolute;inset:0;overflow:auto}
-  .board{position:relative;width:1600px;height:1300px;transform-origin:0 0}
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--ink);
+            font: 13px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+            overflow: hidden
+        }
 
-  svg.edges{position:absolute;inset:0;overflow:visible;pointer-events:none;z-index:1}
-  .edge{fill:none;stroke:#4a4d52;stroke-width:1.8;opacity:.5;transition:opacity .15s,stroke-width .15s}
-  .edge.hl{opacity:1;stroke-width:2.4;stroke:var(--primary)}
-  .edge.assoc{stroke:var(--ok);stroke-dasharray:7 5;opacity:.8}
-  .edge.dimflow{stroke-dasharray:4 4;opacity:.35}
-  .edgeLbl{position:absolute;transform:translate(-50%,-50%);z-index:2;font-size:10px;color:#9fd1ff;
-    background:#141517;border:1px solid #2a3a4a;border-radius:99px;padding:1px 8px;pointer-events:none;white-space:nowrap}
-  .edgeLbl.assoc{color:#a5da8c;border-color:#2c3a26}
-  .edgeLbl.dim{color:var(--ink3);border-color:var(--line)}
+        button {
+            font: inherit;
+            cursor: pointer;
+            border: 0;
+            background: none;
+            color: inherit
+        }
 
-  /* ───── 全出血媒体节点 ───── */
-  .node{position:absolute;z-index:5;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);
-    box-shadow:0 6px 18px #00000066;overflow:hidden;user-select:none;cursor:pointer}
-  .node:hover{border-color:#4d6a8a}
-  .node.sel{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-weak),0 8px 22px #00000077}
-  .node.dragging{transition:none!important;cursor:grabbing;z-index:9}
-  .node.bleed{background:#0e1013}
-  .node.bleed .bleedMedia{position:absolute;inset:0}
-  .node.bleed.failed{border-color:#7a3a3a}
-  .node.bleed.failed:hover{border-color:var(--danger)}
+        u {
+            cursor: pointer
+        }
 
-  .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:#5a5d61}
-  .dot.ok{background:var(--ok)} .dot.run{background:var(--primary);animation:pulse 1.1s ease-in-out infinite}
-  .dot.fail{background:var(--danger)}
-  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 #409eff66}55%{box-shadow:0 0 0 5px #409eff00}}
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px
+        }
 
-  /* 左上角时间徽标：hover 出现；生成常驻 */
-  .genBadge{position:absolute;top:8px;left:8px;z-index:3;display:flex;align-items:center;gap:6px;
-    padding:3px 9px;border-radius:99px;background:#000000b3;border:1px solid #ffffff22;color:#e8eef5;
-    font-size:11px;font-variant-numeric:tabular-nums;opacity:0;transition:opacity .12s;pointer-events:none}
-  .genBadge .dot{width:6px;height:6px}
-  .node:hover .genBadge,.node.running .genBadge{opacity:1}
-  .node.running .genBadge{border-color:#409eff88}
+        ::-webkit-scrollbar-thumb {
+            background: #3a3d40;
+            border-radius: 4px
+        }
 
-  .play{position:absolute;inset:0;margin:auto;width:38px;height:38px;border-radius:50%;background:#0000008c;border:1px solid #ffffff33;display:grid;place-items:center;color:#fff;font-size:13px;pointer-events:none}
-  .durTag{position:absolute;right:8px;bottom:8px;font-size:10px;background:#000000aa;border-radius:4px;padding:1px 6px;color:#dfe6ec;opacity:0;transition:opacity .12s;pointer-events:none}
-  .node:hover .durTag{opacity:1}
+        /* ───── 顶栏 ───── */
+        .top {
+            position: fixed;
+            inset: 0 0 auto 0;
+            height: 52px;
+            z-index: 40;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 0 14px;
+            background: #141517;
+            border-bottom: 1px solid var(--line)
+        }
 
-  /* 文本态节点（文本 / 分镜） */
-  .nhead{display:flex;align-items:center;gap:7px;padding:8px 10px 5px}
-  .nhead .ntitle{flex:1;min-width:0;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .node .chip{flex:0 0 auto;font-size:10px;line-height:1;padding:3px 7px;border-radius:99px;background:var(--card2);border:1px solid var(--line2);color:var(--ink2)}
-  .node .chip.warn{background:#e6a23c1c;border-color:#e6a23c55;color:var(--warn)}
-  .ntext-body{padding:1px 11px 4px;font-size:11px;color:var(--ink2);line-height:1.6;overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical}
-  .nfoot{padding:4px 10px 9px;font-size:10px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .top .back {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: #1d1e1f;
+            border: 1px solid var(--line);
+            display: grid;
+            place-items: center;
+            color: var(--ink2);
+            font-size: 15px
+        }
 
-  .neon{background:
-    radial-gradient(70px 30px at 18% 30%,#3d7bff66,transparent 70%),
-    radial-gradient(52px 24px at 74% 62%,#ff5aa04d,transparent 75%),
-    radial-gradient(100px 38px at 50% 84%,#7a4de055,transparent 70%),
-    linear-gradient(160deg,#141a27 0%,#0d1220 55%,#101625 100%)}
-  .neon2{background:
-    radial-gradient(56px 26px at 70% 26%,#ff7ab855,transparent 72%),
-    radial-gradient(70px 32px at 24% 66%,#3fc3ff4a,transparent 70%),
-    linear-gradient(200deg,#12161f 0%,#151020 60%,#0e1120 100%)}
-  .shimmer{background:linear-gradient(110deg,#141821 30%,#1c2330 45%,#141821 60%);background-size:220% 100%;animation:sh 1.4s linear infinite}
-  @keyframes sh{to{background-position:-220% 0}}
+        .top .proj {
+            font-size: 13px;
+            color: var(--ink2)
+        }
 
-  /* 低缩放降级 */
-  .board.z0 .nfoot,.board.z0 .node .chip{display:none}
-  .board.z1 .nfoot{display:none}
-  .board.z2 .nhead .ntitle{display:none}
-  .board.z2 .ntext-body{height:auto}
+        .top .proj b {
+            color: var(--ink);
+            font-weight: 600
+        }
 
-  /* ───── 底部快捷条（未选中） ───── */
-  .quickbar{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:4px;
-    background:#17181a;border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 10px 30px #00000088}
-  .quickbar button{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;font-size:12px;color:var(--ink2)}
-  .quickbar button:hover{background:#26282b;color:var(--ink)}
+        .top .sep {
+            width: 1px;
+            height: 16px;
+            background: var(--line)
+        }
 
-  /* ───── 节点锚定合成器（无连线，随节点拖动） ───── */
-  .composer{position:fixed;z-index:31;width:min(700px,calc(100vw - 48px));
-    background:#17181a;border:1px solid #3d444c;border-radius:14px;box-shadow:0 16px 44px #000000aa;overflow:hidden}
-  .composer .cHead{display:flex;align-items:center;gap:9px;padding:10px 14px 8px}
-  .composer .cHead .tIc{width:24px;height:24px;border-radius:7px;background:#2b3038;display:grid;place-items:center;font-size:12px}
-  .composer .cHead .tTxt b{display:block;font-size:13px;line-height:1.25}
-  .composer .cHead .tTxt small{color:var(--ink3);font-size:10px;display:flex;align-items:center;gap:5px}
-  .composer .cHead .sp{flex:1}
-  .composer .cBtn{padding:5px 10px;border-radius:7px;font-size:12px;color:var(--ink2)}
-  .composer .cBtn:hover{background:#26282b;color:var(--ink)}
-  .composer .cBody{padding:0 14px 12px;display:grid;gap:9px}
-  .cBanner{display:flex;align-items:center;gap:9px;padding:7px 11px;border-radius:8px;background:#e6a23c14;border:1px solid #e6a23c40;font-size:11.5px;color:var(--warn)}
-  .cBanner .bBtn{margin-left:auto;display:flex;gap:6px}
-  .cBanner .bBtn button{padding:3px 9px;border-radius:6px;font-size:11px;border:1px solid #e6a23c66;color:var(--warn)}
-  .cBanner .bBtn button.pri{background:var(--warn);color:#1c1305;border-color:var(--warn);font-weight:600}
-  .thumbRow{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
-  .thumbRow .tt{position:relative;width:64px;height:44px;border-radius:7px;overflow:hidden;border:1px solid var(--line2);cursor:pointer}
-  .thumbRow .tt:hover{border-color:var(--primary)}
-  .thumbRow .tt .role{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:1.5;text-align:center;background:#000000a8;color:#cfe3f5}
-  .thumbRow .tt .x{position:absolute;top:1px;right:1px;width:15px;height:15px;border-radius:50%;background:#000000b0;color:#dbe4ec;font-size:10px;display:grid;place-items:center;opacity:0}
-  .thumbRow .tt:hover .x{opacity:1}
-  .thumbRow .addRef{width:44px;height:44px;border:1px dashed var(--line2);border-radius:7px;display:grid;place-items:center;color:var(--ink3);font-size:16px}
-  .thumbRow .addRef:hover{border-color:var(--primary);color:var(--primary)}
-  .thumbRow .refHint{font-size:10.5px;color:var(--ink3)}
-  .cArea{width:100%;min-height:56px;max-height:150px;resize:vertical;padding:9px 11px;border:1px solid var(--line2);border-radius:9px;
-    background:#101113;color:var(--ink);font:12.5px/1.65 inherit;outline:none}
-  .cArea:focus{border-color:var(--primary)}
-  .cParams{display:flex;align-items:center;gap:7px}
-  .cParams .pl{display:flex;align-items:center;gap:5px;padding:6px 10px;border:1px solid var(--line2);border-radius:8px;background:#101113;font-size:11.5px;color:var(--ink2);cursor:pointer;user-select:none}
-  .cParams .pl:hover{border-color:#4d6a8a}
-  .cParams .pl small{color:var(--ink3);font-size:10px}
-  .cParams .pl .pv{color:var(--ink)}
-  .cParams .sp{flex:1}
-  .sendUp{width:38px;height:38px;border-radius:50%;background:var(--primary);color:#fff;font-size:16px;display:grid;place-items:center;flex:0 0 auto}
-  .sendUp:hover{background:#5cadff}
-  .sendUp:disabled{background:#2c3e50;color:#7d8b99;cursor:not-allowed}
-  .genBtn{display:flex;align-items:center;gap:7px;padding:8px 16px;border-radius:9px;background:var(--primary);color:#fff;font-size:13px;font-weight:600}
-  .genBtn:hover{background:#5cadff}
-  .genBtn:disabled{background:#2c3e50;color:#7d8b99;cursor:not-allowed}
-  .genBtn.secondary{background:#2b2d2f;color:var(--ink);font-weight:400}
-  .miniBtn{font-size:11.5px;color:var(--ink2);padding:5px 10px;border-radius:7px;border:1px solid var(--line2)}
-  .miniBtn:hover{color:var(--primary);border-color:#2a3a4a}
+        .top .canvasName {
+            font-size: 13px;
+            font-weight: 600
+        }
 
-  /* ───── 右侧抽屉 ───── */
-  .drawer{position:fixed;top:52px;right:0;bottom:0;width:390px;z-index:38;background:#161718;border-left:1px solid var(--line);
-    transform:translateX(102%);transition:transform .18s ease;display:flex;flex-direction:column}
-  .drawer.open{transform:none}
-  .dHead{display:flex;align-items:center;gap:9px;padding:14px 16px 11px;border-bottom:1px solid var(--line)}
-  .dHead b{flex:1;font-size:14px}
-  .dHead small{color:var(--ink3);font-size:11px}
-  .dBody{flex:1;overflow:auto;padding:13px 16px 20px;display:grid;gap:11px;align-content:start}
-  .dSec{border:1px solid var(--line);border-radius:10px;background:#1b1c1e;overflow:hidden}
-  .dSec>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:12px;font-weight:600;cursor:pointer}
-  .dSec>summary::-webkit-details-marker{display:none}
-  .dSec>summary .n{margin-left:auto;font-size:10px;color:var(--ink3);font-weight:400}
-  .dSec[open]>summary{border-bottom:1px solid var(--line)}
-  .dPad{padding:10px 12px;display:grid;gap:8px}
-  .vRow{display:flex;align-items:center;gap:9px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#131415;font-size:11.5px}
-  .vRow .vTh{width:52px;height:32px;border-radius:5px;position:relative;overflow:hidden;flex:0 0 auto}
-  .vRow .vInfo{flex:1;min-width:0}
-  .vRow .vInfo b{display:block;font-size:11.5px}
-  .vRow .vInfo small{color:var(--ink3)}
-  .vRow .cur{font-size:10px;color:var(--primary);border:1px solid #2a3a4a;border-radius:99px;padding:2px 7px}
-  .vRow .setBtn{font-size:11px;color:var(--ink2);border:1px solid var(--line2);border-radius:6px;padding:3px 8px}
-  .vRow .setBtn:hover{color:var(--primary);border-color:#2a3a4a}
-  .effPre{margin:0;padding:9px 10px;border-radius:8px;background:#101113;border:1px solid var(--line);font-size:11px;line-height:1.7;
-    white-space:pre-wrap;word-break:break-word;color:var(--ink2);max-height:190px;overflow:auto}
-  .effPre .sys{color:#9fd1ff}
-  .copyRow{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink3)}
-  .copyRow button{color:var(--primary);font-size:11px}
-  .dNote{font-size:11px;color:var(--ink3);line-height:1.6;margin:0}
-  .tlRow{display:grid;grid-template-columns:26px 1fr 74px;gap:8px;align-items:center;font-size:11.5px;color:var(--ink2)}
-  .tlRow .idx{width:22px;height:22px;border-radius:6px;background:#26282b;display:grid;place-items:center;font-size:10px}
-  .tlRow input{width:100%;padding:5px 8px;border:1px solid var(--line2);border-radius:6px;background:#101113;color:var(--ink);font-size:11.5px;outline:none}
+        .top .save {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--ok);
+            margin: 0 2px
+        }
 
-  .toastWrap{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:60;display:grid;gap:8px}
-  .toast{background:#1f2937;border:1px solid #334155;border-radius:8px;padding:9px 16px;font-size:12px;color:#dbeafe;box-shadow:0 8px 24px #000a;animation:tin .18s ease}
-  .toast.ok{border-color:#365314;background:#16241a;color:#bbf7d0}
-  @keyframes tin{from{opacity:0;transform:translateY(-6px)}to{opacity:1}}
+        .viewSwitch {
+            margin-left: auto;
+            display: flex;
+            background: #0f1011;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 3px
+        }
 
-  .zoomCtl{position:fixed;right:16px;bottom:16px;z-index:30;display:flex;align-items:center;gap:2px;background:#17181a;border:1px solid var(--line);border-radius:9px;padding:3px}
-  .zoomCtl button{width:28px;height:26px;border-radius:6px;color:var(--ink2);font-size:14px}
-  .zoomCtl button:hover{background:#26282b}
-  .zoomCtl span{min-width:44px;text-align:center;font-size:11px;color:var(--ink3)}
+        .viewSwitch button {
+            padding: 5px 14px;
+            border-radius: 6px;
+            color: var(--ink2);
+            font-size: 12px
+        }
 
-  .hint{position:fixed;left:16px;bottom:16px;z-index:29;max-width:310px;font-size:11px;color:var(--ink3);line-height:1.7;
-    background:#14151788;border:1px solid var(--line);border-radius:10px;padding:9px 12px}
-</style>
+        .viewSwitch button.on {
+            background: #2b2d2f;
+            color: var(--ink)
+        }
+
+        .top .gear {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            display: grid;
+            place-items: center;
+            color: var(--ink2);
+            font-size: 15px
+        }
+
+        .top .demoTag {
+            font-size: 11px;
+            color: var(--ink3);
+            border: 1px dashed var(--line2);
+            border-radius: 6px;
+            padding: 3px 8px
+        }
+
+        /* ───── 画布 ───── */
+        .stage {
+            position: absolute;
+            inset: 52px 0 0 0;
+            overflow: hidden;
+            background-color: var(--bg);
+            background-image: radial-gradient(circle, var(--grid) 1px, transparent 1px);
+            background-size: 16px 16px
+        }
+
+        .boardWrap {
+            position: absolute;
+            inset: 0;
+            overflow: auto
+        }
+
+        .board {
+            position: relative;
+            width: 1600px;
+            height: 1300px;
+            transform-origin: 0 0
+        }
+
+        svg.edges {
+            position: absolute;
+            inset: 0;
+            overflow: visible;
+            pointer-events: none;
+            z-index: 1
+        }
+
+        .edge {
+            fill: none;
+            stroke: #4a4d52;
+            stroke-width: 1.8;
+            opacity: .5;
+            transition: opacity .15s, stroke-width .15s
+        }
+
+        .edge.hl {
+            opacity: 1;
+            stroke-width: 2.4;
+            stroke: var(--primary)
+        }
+
+        .edge.assoc {
+            stroke: var(--ok);
+            stroke-dasharray: 7 5;
+            opacity: .8
+        }
+
+        .edge.dimflow {
+            stroke-dasharray: 4 4;
+            opacity: .35
+        }
+
+        .edgeLbl {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 2;
+            font-size: 10px;
+            color: #9fd1ff;
+            background: #141517;
+            border: 1px solid #2a3a4a;
+            border-radius: 99px;
+            padding: 1px 8px;
+            pointer-events: none;
+            white-space: nowrap
+        }
+
+        .edgeLbl.assoc {
+            color: #a5da8c;
+            border-color: #2c3a26
+        }
+
+        .edgeLbl.dim {
+            color: var(--ink3);
+            border-color: var(--line)
+        }
+
+        /* ───── 全出血媒体节点 ───── */
+        .node {
+            position: absolute;
+            z-index: 5;
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            background: var(--card);
+            box-shadow: 0 6px 18px #00000066;
+            overflow: hidden;
+            user-select: none;
+            cursor: pointer
+        }
+
+        .node:hover {
+            border-color: #4d6a8a
+        }
+
+        .node.sel {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px var(--primary-weak), 0 8px 22px #00000077
+        }
+
+        .node.dragging {
+            transition: none !important;
+            cursor: grabbing;
+            z-index: 9
+        }
+
+        .node.bleed {
+            background: #0e1013
+        }
+
+        .node.bleed .bleedMedia {
+            position: absolute;
+            inset: 0
+        }
+
+        .node.bleed.failed {
+            border-color: #7a3a3a
+        }
+
+        .node.bleed.failed:hover {
+            border-color: var(--danger)
+        }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex: 0 0 auto;
+            background: #5a5d61
+        }
+
+        .dot.ok {
+            background: var(--ok)
+        }
+
+        .dot.run {
+            background: var(--primary);
+            animation: pulse 1.1s ease-in-out infinite
+        }
+
+        .dot.fail {
+            background: var(--danger)
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                box-shadow: 0 0 0 0 #409eff66
+            }
+            55% {
+                box-shadow: 0 0 0 5px #409eff00
+            }
+        }
+
+        /* 左上角时间徽标：hover 出现；生成常驻 */
+        .genBadge {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            z-index: 3;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 9px;
+            border-radius: 99px;
+            background: #000000b3;
+            border: 1px solid #ffffff22;
+            color: #e8eef5;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            opacity: 0;
+            transition: opacity .12s;
+            pointer-events: none
+        }
+
+        .genBadge .dot {
+            width: 6px;
+            height: 6px
+        }
+
+        .node:hover .genBadge, .node.running .genBadge {
+            opacity: 1
+        }
+
+        .node.running .genBadge {
+            border-color: #409eff88
+        }
+
+        .play {
+            position: absolute;
+            inset: 0;
+            margin: auto;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: #0000008c;
+            border: 1px solid #ffffff33;
+            display: grid;
+            place-items: center;
+            color: #fff;
+            font-size: 13px;
+            pointer-events: none
+        }
+
+        .durTag {
+            position: absolute;
+            right: 8px;
+            bottom: 8px;
+            font-size: 10px;
+            background: #000000aa;
+            border-radius: 4px;
+            padding: 1px 6px;
+            color: #dfe6ec;
+            opacity: 0;
+            transition: opacity .12s;
+            pointer-events: none
+        }
+
+        .node:hover .durTag {
+            opacity: 1
+        }
+
+        /* 文本态节点（文本 / 分镜） */
+        .nhead {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 8px 10px 5px
+        }
+
+        .nhead .ntitle {
+            flex: 1;
+            min-width: 0;
+            font-size: 12px;
+            font-weight: 600;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap
+        }
+
+        .node .chip {
+            flex: 0 0 auto;
+            font-size: 10px;
+            line-height: 1;
+            padding: 3px 7px;
+            border-radius: 99px;
+            background: var(--card2);
+            border: 1px solid var(--line2);
+            color: var(--ink2)
+        }
+
+        .node .chip.warn {
+            background: #e6a23c1c;
+            border-color: #e6a23c55;
+            color: var(--warn)
+        }
+
+        .ntext-body {
+            padding: 1px 11px 4px;
+            font-size: 11px;
+            color: var(--ink2);
+            line-height: 1.6;
+            overflow: hidden;
+            word-break: break-word;
+            display: -webkit-box;
+            -webkit-box-orient: vertical
+        }
+
+        .nfoot {
+            padding: 4px 10px 9px;
+            font-size: 10px;
+            color: var(--ink3);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis
+        }
+
+        .neon {
+            background: radial-gradient(70px 30px at 18% 30%, #3d7bff66, transparent 70%),
+            radial-gradient(52px 24px at 74% 62%, #ff5aa04d, transparent 75%),
+            radial-gradient(100px 38px at 50% 84%, #7a4de055, transparent 70%),
+            linear-gradient(160deg, #141a27 0%, #0d1220 55%, #101625 100%)
+        }
+
+        .neon2 {
+            background: radial-gradient(56px 26px at 70% 26%, #ff7ab855, transparent 72%),
+            radial-gradient(70px 32px at 24% 66%, #3fc3ff4a, transparent 70%),
+            linear-gradient(200deg, #12161f 0%, #151020 60%, #0e1120 100%)
+        }
+
+        .shimmer {
+            background: linear-gradient(110deg, #141821 30%, #1c2330 45%, #141821 60%);
+            background-size: 220% 100%;
+            animation: sh 1.4s linear infinite
+        }
+
+        @keyframes sh {
+            to {
+                background-position: -220% 0
+            }
+        }
+
+        /* 低缩放降级 */
+        .board.z0 .nfoot, .board.z0 .node .chip {
+            display: none
+        }
+
+        .board.z1 .nfoot {
+            display: none
+        }
+
+        .board.z2 .nhead .ntitle {
+            display: none
+        }
+
+        .board.z2 .ntext-body {
+            height: auto
+        }
+
+        /* ───── 底部快捷条（未选中） ───── */
+        .quickbar {
+            position: fixed;
+            left: 50%;
+            bottom: 26px;
+            transform: translateX(-50%);
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            background: #17181a;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 6px;
+            box-shadow: 0 10px 30px #00000088
+        }
+
+        .quickbar button {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            color: var(--ink2)
+        }
+
+        .quickbar button:hover {
+            background: #26282b;
+            color: var(--ink)
+        }
+
+        /* ───── 节点锚定合成器（无连线，随节点拖动） ───── */
+        .composer {
+            position: fixed;
+            z-index: 31;
+            width: min(700px, calc(100vw - 48px));
+            background: #17181a;
+            border: 1px solid #3d444c;
+            border-radius: 14px;
+            box-shadow: 0 16px 44px #000000aa;
+            overflow: hidden
+        }
+
+        .composer .cHead {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 10px 14px 8px
+        }
+
+        .composer .cHead .tIc {
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            background: #2b3038;
+            display: grid;
+            place-items: center;
+            font-size: 12px
+        }
+
+        .composer .cHead .tTxt b {
+            display: block;
+            font-size: 13px;
+            line-height: 1.25
+        }
+
+        .composer .cHead .tTxt small {
+            color: var(--ink3);
+            font-size: 10px;
+            display: flex;
+            align-items: center;
+            gap: 5px
+        }
+
+        .composer .cHead .sp {
+            flex: 1
+        }
+
+        .composer .cBtn {
+            padding: 5px 10px;
+            border-radius: 7px;
+            font-size: 12px;
+            color: var(--ink2)
+        }
+
+        .composer .cBtn:hover {
+            background: #26282b;
+            color: var(--ink)
+        }
+
+        .composer .cBody {
+            padding: 0 14px 12px;
+            display: grid;
+            gap: 9px
+        }
+
+        .cBanner {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 7px 11px;
+            border-radius: 8px;
+            background: #e6a23c14;
+            border: 1px solid #e6a23c40;
+            font-size: 11.5px;
+            color: var(--warn)
+        }
+
+        .cBanner .bBtn {
+            margin-left: auto;
+            display: flex;
+            gap: 6px
+        }
+
+        .cBanner .bBtn button {
+            padding: 3px 9px;
+            border-radius: 6px;
+            font-size: 11px;
+            border: 1px solid #e6a23c66;
+            color: var(--warn)
+        }
+
+        .cBanner .bBtn button.pri {
+            background: var(--warn);
+            color: #1c1305;
+            border-color: var(--warn);
+            font-weight: 600
+        }
+
+        .thumbRow {
+            display: flex;
+            gap: 7px;
+            align-items: center;
+            flex-wrap: wrap
+        }
+
+        .thumbRow .tt {
+            position: relative;
+            width: 64px;
+            height: 44px;
+            border-radius: 7px;
+            overflow: hidden;
+            border: 1px solid var(--line2);
+            cursor: pointer
+        }
+
+        .thumbRow .tt:hover {
+            border-color: var(--primary)
+        }
+
+        .thumbRow .tt .role {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            font-size: 9px;
+            line-height: 1.5;
+            text-align: center;
+            background: #000000a8;
+            color: #cfe3f5
+        }
+
+        .thumbRow .tt .x {
+            position: absolute;
+            top: 1px;
+            right: 1px;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #000000b0;
+            color: #dbe4ec;
+            font-size: 10px;
+            display: grid;
+            place-items: center;
+            opacity: 0
+        }
+
+        .thumbRow .tt:hover .x {
+            opacity: 1
+        }
+
+        .thumbRow .addRef {
+            width: 44px;
+            height: 44px;
+            border: 1px dashed var(--line2);
+            border-radius: 7px;
+            display: grid;
+            place-items: center;
+            color: var(--ink3);
+            font-size: 16px
+        }
+
+        .thumbRow .addRef:hover {
+            border-color: var(--primary);
+            color: var(--primary)
+        }
+
+        .thumbRow .refHint {
+            font-size: 10.5px;
+            color: var(--ink3)
+        }
+
+        .cArea {
+            width: 100%;
+            min-height: 56px;
+            max-height: 150px;
+            resize: vertical;
+            padding: 9px 11px;
+            border: 1px solid var(--line2);
+            border-radius: 9px;
+            background: #101113;
+            color: var(--ink);
+            font: 12.5px/1.65 inherit;
+            outline: none
+        }
+
+        .cArea:focus {
+            border-color: var(--primary)
+        }
+
+        .cParams {
+            display: flex;
+            align-items: center;
+            gap: 7px
+        }
+
+        .cParams .pl {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 10px;
+            border: 1px solid var(--line2);
+            border-radius: 8px;
+            background: #101113;
+            font-size: 11.5px;
+            color: var(--ink2);
+            cursor: pointer;
+            user-select: none
+        }
+
+        .cParams .pl:hover {
+            border-color: #4d6a8a
+        }
+
+        .cParams .pl small {
+            color: var(--ink3);
+            font-size: 10px
+        }
+
+        .cParams .pl .pv {
+            color: var(--ink)
+        }
+
+        .cParams .sp {
+            flex: 1
+        }
+
+        .sendUp {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: var(--primary);
+            color: #fff;
+            font-size: 16px;
+            display: grid;
+            place-items: center;
+            flex: 0 0 auto
+        }
+
+        .sendUp:hover {
+            background: #5cadff
+        }
+
+        .sendUp:disabled {
+            background: #2c3e50;
+            color: #7d8b99;
+            cursor: not-allowed
+        }
+
+        .genBtn {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 8px 16px;
+            border-radius: 9px;
+            background: var(--primary);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 600
+        }
+
+        .genBtn:hover {
+            background: #5cadff
+        }
+
+        .genBtn:disabled {
+            background: #2c3e50;
+            color: #7d8b99;
+            cursor: not-allowed
+        }
+
+        .genBtn.secondary {
+            background: #2b2d2f;
+            color: var(--ink);
+            font-weight: 400
+        }
+
+        .miniBtn {
+            font-size: 11.5px;
+            color: var(--ink2);
+            padding: 5px 10px;
+            border-radius: 7px;
+            border: 1px solid var(--line2)
+        }
+
+        .miniBtn:hover {
+            color: var(--primary);
+            border-color: #2a3a4a
+        }
+
+        /* ───── 右侧抽屉 ───── */
+        .drawer {
+            position: fixed;
+            top: 52px;
+            right: 0;
+            bottom: 0;
+            width: 390px;
+            z-index: 38;
+            background: #161718;
+            border-left: 1px solid var(--line);
+            transform: translateX(102%);
+            transition: transform .18s ease;
+            display: flex;
+            flex-direction: column
+        }
+
+        .drawer.open {
+            transform: none
+        }
+
+        .dHead {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 14px 16px 11px;
+            border-bottom: 1px solid var(--line)
+        }
+
+        .dHead b {
+            flex: 1;
+            font-size: 14px
+        }
+
+        .dHead small {
+            color: var(--ink3);
+            font-size: 11px
+        }
+
+        .dBody {
+            flex: 1;
+            overflow: auto;
+            padding: 13px 16px 20px;
+            display: grid;
+            gap: 11px;
+            align-content: start
+        }
+
+        .dSec {
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: #1b1c1e;
+            overflow: hidden
+        }
+
+        .dSec > summary {
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 12px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer
+        }
+
+        .dSec > summary::-webkit-details-marker {
+            display: none
+        }
+
+        .dSec > summary .n {
+            margin-left: auto;
+            font-size: 10px;
+            color: var(--ink3);
+            font-weight: 400
+        }
+
+        .dSec[open] > summary {
+            border-bottom: 1px solid var(--line)
+        }
+
+        .dPad {
+            padding: 10px 12px;
+            display: grid;
+            gap: 8px
+        }
+
+        .vRow {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 7px 9px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: #131415;
+            font-size: 11.5px
+        }
+
+        .vRow .vTh {
+            width: 52px;
+            height: 32px;
+            border-radius: 5px;
+            position: relative;
+            overflow: hidden;
+            flex: 0 0 auto
+        }
+
+        .vRow .vInfo {
+            flex: 1;
+            min-width: 0
+        }
+
+        .vRow .vInfo b {
+            display: block;
+            font-size: 11.5px
+        }
+
+        .vRow .vInfo small {
+            color: var(--ink3)
+        }
+
+        .vRow .cur {
+            font-size: 10px;
+            color: var(--primary);
+            border: 1px solid #2a3a4a;
+            border-radius: 99px;
+            padding: 2px 7px
+        }
+
+        .vRow .setBtn {
+            font-size: 11px;
+            color: var(--ink2);
+            border: 1px solid var(--line2);
+            border-radius: 6px;
+            padding: 3px 8px
+        }
+
+        .vRow .setBtn:hover {
+            color: var(--primary);
+            border-color: #2a3a4a
+        }
+
+        .effPre {
+            margin: 0;
+            padding: 9px 10px;
+            border-radius: 8px;
+            background: #101113;
+            border: 1px solid var(--line);
+            font-size: 11px;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: var(--ink2);
+            max-height: 190px;
+            overflow: auto
+        }
+
+        .effPre .sys {
+            color: #9fd1ff
+        }
+
+        .copyRow {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 11px;
+            color: var(--ink3)
+        }
+
+        .copyRow button {
+            color: var(--primary);
+            font-size: 11px
+        }
+
+        .dNote {
+            font-size: 11px;
+            color: var(--ink3);
+            line-height: 1.6;
+            margin: 0
+        }
+
+        .tlRow {
+            display: grid;
+            grid-template-columns:26px 1fr 74px;
+            gap: 8px;
+            align-items: center;
+            font-size: 11.5px;
+            color: var(--ink2)
+        }
+
+        .tlRow .idx {
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            background: #26282b;
+            display: grid;
+            place-items: center;
+            font-size: 10px
+        }
+
+        .tlRow input {
+            width: 100%;
+            padding: 5px 8px;
+            border: 1px solid var(--line2);
+            border-radius: 6px;
+            background: #101113;
+            color: var(--ink);
+            font-size: 11.5px;
+            outline: none
+        }
+
+        .toastWrap {
+            position: fixed;
+            top: 64px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 60;
+            display: grid;
+            gap: 8px
+        }
+
+        .toast {
+            background: #1f2937;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 9px 16px;
+            font-size: 12px;
+            color: #dbeafe;
+            box-shadow: 0 8px 24px #000a;
+            animation: tin .18s ease
+        }
+
+        .toast.ok {
+            border-color: #365314;
+            background: #16241a;
+            color: #bbf7d0
+        }
+
+        @keyframes tin {
+            from {
+                opacity: 0;
+                transform: translateY(-6px)
+            }
+            to {
+                opacity: 1
+            }
+        }
+
+        .zoomCtl {
+            position: fixed;
+            right: 16px;
+            bottom: 16px;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            background: #17181a;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            padding: 3px
+        }
+
+        .zoomCtl button {
+            width: 28px;
+            height: 26px;
+            border-radius: 6px;
+            color: var(--ink2);
+            font-size: 14px
+        }
+
+        .zoomCtl button:hover {
+            background: #26282b
+        }
+
+        .zoomCtl span {
+            min-width: 44px;
+            text-align: center;
+            font-size: 11px;
+            color: var(--ink3)
+        }
+
+        .hint {
+            position: fixed;
+            left: 16px;
+            bottom: 16px;
+            z-index: 29;
+            max-width: 310px;
+            font-size: 11px;
+            color: var(--ink3);
+            line-height: 1.7;
+            background: #14151788;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 9px 12px
+        }
+    </style>
 </head>
 <body>
 
 <header class="top">
-  <button class="back" title="返回项目">←</button>
-  <span class="proj"><b>雨夜短片</b></span>
-  <span class="sep"></span>
-  <span class="canvasName">雨夜分镜</span>
-  <span class="save" title="已保存"></span>
-  <span class="demoTag">改版 Demo · 媒体全出血 + 节点锚定合成器</span>
-  <div class="viewSwitch"><button class="on">▦ 画布</button><button>≡ 项目文件</button></div>
-  <button class="gear" title="模型设置">⚙</button>
+    <button class="back" title="返回项目">←</button>
+    <span class="proj"><b>雨夜短片</b></span>
+    <span class="sep"></span>
+    <span class="canvasName">雨夜分镜</span>
+    <span class="save" title="已保存"></span>
+    <span class="demoTag">改版 Demo · 媒体全出血 + 节点锚定合成器</span>
+    <div class="viewSwitch">
+        <button class="on">▦ 画布</button>
+        <button>≡ 项目文件</button>
+    </div>
+    <button class="gear" title="模型设置">⚙</button>
 </header>
 
 <div class="stage" id="stage">
-  <div class="boardWrap" id="boardWrap">
-    <div class="board" id="board">
-      <svg class="edges" id="edges" width="1600" height="1300"></svg>
-      <div id="edgeLabels"></div>
+    <div class="boardWrap" id="boardWrap">
+        <div class="board" id="board">
+            <svg class="edges" id="edges" width="1600" height="1300"></svg>
+            <div id="edgeLabels"></div>
+        </div>
     </div>
-  </div>
 </div>
 
 <div class="quickbar" id="quickbar">
-  <button data-t="text"><span style="font-weight:700">T</span>文本</button>
-  <button data-t="image"><span>▧</span>图片</button>
-  <button data-t="imageGeneration"><span>✦</span>图片生成</button>
-  <button data-t="videoGeneration"><span>▶</span>视频生成</button>
-  <button data-t="storyboardShot"><span>☰</span>分镜</button>
-  <button data-t="library"><span>▤</span>素材库</button>
+    <button data-t="text"><span style="font-weight:700">T</span>文本</button>
+    <button data-t="image"><span>▧</span>图片</button>
+    <button data-t="imageGeneration"><span>✦</span>图片生成</button>
+    <button data-t="videoGeneration"><span>▶</span>视频生成</button>
+    <button data-t="storyboardShot"><span>☰</span>分镜</button>
+    <button data-t="library"><span>▤</span>素材库</button>
 </div>
 
 <div class="composer" id="composer" style="display:none">
-  <div class="cHead">
-    <span class="tIc" id="cIcon">▶</span>
-    <div class="tTxt"><b id="cTitle"></b><small id="cSub"></small></div>
-    <span class="sp"></span>
-    <button class="cBtn" id="cDetail">详情 ⤢</button>
-    <button class="cBtn" id="cClose">完成 ✕</button>
-  </div>
-  <div class="cBody" id="cBody"></div>
+    <div class="cHead">
+        <span class="tIc" id="cIcon">▶</span>
+        <div class="tTxt"><b id="cTitle"></b><small id="cSub"></small></div>
+        <span class="sp"></span>
+        <button class="cBtn" id="cDetail">详情 ⤢</button>
+        <button class="cBtn" id="cClose">完成 ✕</button>
+    </div>
+    <div class="cBody" id="cBody"></div>
 </div>
 
 <aside class="drawer" id="drawer">
-  <div class="dHead"><b id="dTitle">节点详情</b><small id="dSub"></small><button class="cBtn" id="dClose" style="font-size:14px">✕</button></div>
-  <div class="dBody" id="dBody"></div>
+    <div class="dHead"><b id="dTitle">节点详情</b><small id="dSub"></small>
+        <button class="cBtn" id="dClose" style="font-size:14px">✕</button>
+    </div>
+    <div class="dBody" id="dBody"></div>
 </aside>
 
-<div class="zoomCtl"><button id="zOut">−</button><span id="zVal">100%</span><button id="zIn">＋</button></div>
-<div class="hint">拖动节点 → 合成器跟随移动（无连线）<br>视频/图片卡全出血 · hover 左上角看计时 / 生成用时<br>「详情」打开抽屉：版本 / 完整提示词 / 时间线<br>Enter 生成 · Esc 收起 · 点空白回到快速创建</div>
+<div class="zoomCtl">
+    <button id="zOut">−</button>
+    <span id="zVal">100%</span>
+    <button id="zIn">＋</button>
+</div>
+<div class="hint">拖动节点 → 合成器跟随移动（无连线）<br>视频/图片卡全出血 · hover 左上角看计时 / 生成用时<br>「详情」打开抽屉：版本
+    / 完整提示词 / 时间线<br>Enter 生成 · Esc 收起 · 点空白回到快速创建
+</div>
 <div class="toastWrap" id="toasts"></div>
 
 <script>
-/* ══════════════ 演示数据（基于真实画布「雨夜分镜」扩展） ══════════════ */
-const S = {
-  zoom:1, sel:null, drawer:false,
-  nodes:[
-    {id:'text', type:'text', x:40, y:30, w:220, h:120, data:{label:'创意文本',
-      text:'雨夜霓虹街道，镜头缓慢推进。\n主角撑伞走过水洼，倒影被车灯拉长。\n色调偏冷，霓虹反光在潮湿路面上扩散。'}},
-    {id:'img', type:'image', x:320, y:30, w:240, h:150, data:{label:'雨夜参考图', name:'雨夜参考图.jpg', done:true, genCost:'—'}},
-    {id:'imgen', type:'imageGeneration', x:620, y:30, w:300, h:170, data:{
-      label:'图片生成 · 开场概念图', status:'done', prompt:'电影感雨夜街道，霓虹反光，35mm 胶片质感',
-      model:'H3 图片模型', ratio:'16:9', res:'720p', count:1, versions:1, cur:1, genCost:'36 秒',
-      thumbs:[{role:'参考图 · 已绑定', img:'img'}]}},
+    /* ══════════════ 演示数据（基于真实画布「雨夜分镜」扩展） ══════════════ */
+    const S = {
+        zoom: 1, sel: null, drawer: false,
+        nodes: [
+            {
+                id: 'text', type: 'text', x: 40, y: 30, w: 220, h: 120, data: {
+                    label: '创意文本',
+                    text: '雨夜霓虹街道，镜头缓慢推进。\n主角撑伞走过水洼，倒影被车灯拉长。\n色调偏冷，霓虹反光在潮湿路面上扩散。'
+                }
+            },
+            {
+                id: 'img',
+                type: 'image',
+                x: 320,
+                y: 30,
+                w: 240,
+                h: 150,
+                data: {label: '雨夜参考图', name: '雨夜参考图.jpg', done: true, genCost: '—'}
+            },
+            {
+                id: 'imgen', type: 'imageGeneration', x: 620, y: 30, w: 300, h: 170, data: {
+                    label: '图片生成 · 开场概念图', status: 'done', prompt: '电影感雨夜街道，霓虹反光，35mm 胶片质感',
+                    model: 'H3 图片模型', ratio: '16:9', res: '720p', count: 1, versions: 1, cur: 1, genCost: '36 秒',
+                    thumbs: [{role: '参考图 · 已绑定', img: 'img'}]
+                }
+            },
 
-    {id:'shot1', type:'storyboardShot', x:320, y:330, w:240, h:130, data:{
-      label:'镜头 01 · 撑伞入画', num:1, script:'雨夜霓虹街道，主角撑伞缓缓走入画面，在橱窗前停下，伞沿滴水。',
-      camera:'缓慢推进', duration:5, sync:'synced'}},
-    {id:'vid1', type:'videoGeneration', x:620, y:390, w:300, h:170, data:{
-      label:'视频生成 · 镜头 01', shot:'镜头 01', shotId:1, status:'done',
-      prompt:'镜头缓慢推进，雨丝划过霓虹灯，主角撑伞走入画面，地面倒影被车灯拉长。',
-      model:'MiniMax H3 本地', ratio:'16:9', res:'720p', duration:5, fps:24, genCost:'2 分 08 秒',
-      versions:[{v:1,dur:'5 秒',time:'14:02'},{v:2,dur:'5 秒',time:'14:20'}], cur:2,
-      thumbs:[{role:'首帧 · 已锁定', img:'imgen'}]}},
+            {
+                id: 'shot1', type: 'storyboardShot', x: 320, y: 330, w: 240, h: 130, data: {
+                    label: '镜头 01 · 撑伞入画',
+                    num: 1,
+                    script: '雨夜霓虹街道，主角撑伞缓缓走入画面，在橱窗前停下，伞沿滴水。',
+                    camera: '缓慢推进',
+                    duration: 5,
+                    sync: 'synced'
+                }
+            },
+            {
+                id: 'vid1', type: 'videoGeneration', x: 620, y: 390, w: 300, h: 170, data: {
+                    label: '视频生成 · 镜头 01', shot: '镜头 01', shotId: 1, status: 'done',
+                    prompt: '镜头缓慢推进，雨丝划过霓虹灯，主角撑伞走入画面，地面倒影被车灯拉长。',
+                    model: 'MiniMax H3 本地', ratio: '16:9', res: '720p', duration: 5, fps: 24, genCost: '2 分 08 秒',
+                    versions: [{v: 1, dur: '5 秒', time: '14:02'}, {v: 2, dur: '5 秒', time: '14:20'}], cur: 2,
+                    thumbs: [{role: '首帧 · 已锁定', img: 'imgen'}]
+                }
+            },
 
-    {id:'shot2', type:'storyboardShot', x:320, y:560, w:240, h:130, data:{
-      label:'镜头 02 · 橱窗回望', num:2, script:'主角在橱窗玻璃前回望街道，霓虹在伞面流动，雨水顺着伞骨架滑落。',
-      camera:'近景 · 微仰', duration:5, sync:'synced'}},
-    {id:'vid2', type:'videoGeneration', x:620, y:640, w:300, h:170, data:{
-      label:'视频生成 · 镜头 02', shot:'镜头 02', shotId:2, status:'failed', msg:'供应商限流（429），任务提交失败',
-      prompt:'主角在橱窗前回望街道，霓虹光透过伞面，水珠从伞骨滑落，近景微仰。',
-      model:'MiniMax H3 本地', ratio:'16:9', res:'720p', duration:5, fps:24,
-      versions:[{v:1,dur:'5 秒',time:'13:40'}], cur:1,
-      thumbs:[{role:'首帧 · 尾帧候选待确认', img:'vid1'}], stale:true}},
+            {
+                id: 'shot2', type: 'storyboardShot', x: 320, y: 560, w: 240, h: 130, data: {
+                    label: '镜头 02 · 橱窗回望',
+                    num: 2,
+                    script: '主角在橱窗玻璃前回望街道，霓虹在伞面流动，雨水顺着伞骨架滑落。',
+                    camera: '近景 · 微仰',
+                    duration: 5,
+                    sync: 'synced'
+                }
+            },
+            {
+                id: 'vid2', type: 'videoGeneration', x: 620, y: 640, w: 300, h: 170, data: {
+                    label: '视频生成 · 镜头 02',
+                    shot: '镜头 02',
+                    shotId: 2,
+                    status: 'failed',
+                    msg: '供应商限流（429），任务提交失败',
+                    prompt: '主角在橱窗前回望街道，霓虹光透过伞面，水珠从伞骨滑落，近景微仰。',
+                    model: 'MiniMax H3 本地',
+                    ratio: '16:9',
+                    res: '720p',
+                    duration: 5,
+                    fps: 24,
+                    versions: [{v: 1, dur: '5 秒', time: '13:40'}],
+                    cur: 1,
+                    thumbs: [{role: '首帧 · 尾帧候选待确认', img: 'vid1'}],
+                    stale: true
+                }
+            },
 
-    {id:'merge', type:'videoMerge', x:1040, y:390, w:300, h:170, data:{
-      label:'成片输出', status:'idle', shots:2, missing:1, total:5, genCost:'—',
-      rows:[{n:1,t:'镜头 01 · V2',d:5},{n:2,t:'镜头 02 · 待完成',d:undefined}]}}
-  ],
-  edges:[
-    {a:'text', b:'imgen', lbl:'提示词'},
-    {a:'img',  b:'imgen', lbl:'参考图'},
-    {a:'imgen',b:'vid1',  lbl:'首帧'},
-    {a:'shot1',b:'vid1',  lbl:'脚本关联', assoc:true},
-    {a:'vid1', b:'vid2',  lbl:'尾帧候选', dim:true},
-    {a:'shot2',b:'vid2',  lbl:'脚本关联', assoc:true},
-    {a:'vid1', b:'merge', lbl:''},
-    {a:'vid2', b:'merge', lbl:'待完成', dim:true}
-  ]
-};
-const ICON = {text:'T', image:'▧', imageGeneration:'✦', videoGeneration:'▶', storyboardShot:'☰', videoMerge:'▣'};
+            {
+                id: 'merge', type: 'videoMerge', x: 1040, y: 390, w: 300, h: 170, data: {
+                    label: '成片输出', status: 'idle', shots: 2, missing: 1, total: 5, genCost: '—',
+                    rows: [{n: 1, t: '镜头 01 · V2', d: 5}, {n: 2, t: '镜头 02 · 待完成', d: undefined}]
+                }
+            }
+        ],
+        edges: [
+            {a: 'text', b: 'imgen', lbl: '提示词'},
+            {a: 'img', b: 'imgen', lbl: '参考图'},
+            {a: 'imgen', b: 'vid1', lbl: '首帧'},
+            {a: 'shot1', b: 'vid1', lbl: '脚本关联', assoc: true},
+            {a: 'vid1', b: 'vid2', lbl: '尾帧候选', dim: true},
+            {a: 'shot2', b: 'vid2', lbl: '脚本关联', assoc: true},
+            {a: 'vid1', b: 'merge', lbl: ''},
+            {a: 'vid2', b: 'merge', lbl: '待完成', dim: true}
+        ]
+    };
+    const ICON = {
+        text: 'T',
+        image: '▧',
+        imageGeneration: '✦',
+        videoGeneration: '▶',
+        storyboardShot: '☰',
+        videoMerge: '▣'
+    };
 
-/* ══════════════ 工具 ══════════════ */
-const $ = id => document.getElementById(id);
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),2600);}
-const byId = id => S.nodes.find(n=>n.id===id);
-function fmtElapsed(s){return s<60 ? s.toFixed(1).replace(/\.0$/,'')+' 秒' : Math.floor(s/60)+' 分 '+Math.floor(s%60)+' 秒'}
+    /* ══════════════ 工具 ══════════════ */
+    const $ = id => document.getElementById(id);
 
-/* ══════════════ 节点渲染 ══════════════ */
-function badge(n){
-  const d=n.data;
-  if(d.status==='running') return `<span class="genBadge"><span class="dot run"></span><span data-timer="${n.id}">${(d._el||0).toFixed(1)} 秒</span></span>`;
-  if(d.status==='failed')  return `<span class="genBadge"><span class="dot fail"></span>${esc(d.msg||'生成失败')}</span>`;
-  if(d.status==='done'&&d.genCost&&d.genCost!=='—') return `<span class="genBadge"><span class="dot ok"></span>生成用时 ${d.genCost}</span>`;
-  return '';
-}
-function mediaBleed(n){ /* 全出血媒体类：videoGeneration / imageGeneration / merge / 素材 */
-  const d=n.data, cls = d.status==='running' ? 'shimmer' : (n.id==='vid1'||n.id==='vid2'||n.id==='merge')?'neon':(n.id==='img'||n.id==='imgen')?'neon':'neon2';
-  const running = d.status==='running';
-  const play = (!running && (d.status==='done')) ? '<span class="play">▶</span>' : '';
-  const dur = n.type==='videoMerge' && d.status==='done' ? `<span class="durTag">${d.total} 秒</span>` : '';
-  const emptyText = n.type==='image'||n.type==='video' ? '点击上传 / 从素材库选择' : '结果将出现在这里';
-  const inner = (d.status==='done'||(d.done&&n.type!=='imageGeneration'))
-    ? play+dur
-    : `<div style="position:absolute;inset:0;display:grid;place-items:center;gap:6px;color:var(--ink3);font-size:11px;text-align:center;padding:0 14px"><div>${running?'':''}<b style="display:block;font-size:17px;font-weight:400;margin-bottom:4px">${ICON[n.type]||'·'}</b>${running?'生成中，结果将出现在这里…':d.status==='failed'?esc(d.msg||'生成失败'):emptyText}</div></div>`;
-  return `<div class="bleedMedia ${cls} ${running?'shimmer':''}">${running?'':inner}</div>`;
-}
-function node(n){
-  const d=n.data;
-  const bleed = ['videoGeneration','imageGeneration','videoMerge','image','video'].includes(n.type);
-  if(bleed){
-    return `<div class="node bleed ${d.status==='running'?'running':''} ${d.status==='failed'?'failed':''}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px" data-id="${n.id}" title="${esc(d.label)}">
+    function esc(s) {
+        return String(s).replace(/[&<>"']/g, c => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[c]))
+    }
+
+    function toast(msg, cls) {
+        const t = document.createElement('div');
+        t.className = 'toast ' + (cls || '');
+        t.textContent = msg;
+        $('toasts').appendChild(t);
+        setTimeout(() => t.remove(), 2600);
+    }
+
+    const byId = id => S.nodes.find(n => n.id === id);
+
+    function fmtElapsed(s) {
+        return s < 60 ? s.toFixed(1).replace(/\.0$/, '') + ' 秒' : Math.floor(s / 60) + ' 分 ' + Math.floor(s % 60) + ' 秒'
+    }
+
+    /* ══════════════ 节点渲染 ══════════════ */
+    function badge(n) {
+        const d = n.data;
+        if (d.status === 'running') return `<span class="genBadge"><span class="dot run"></span><span data-timer="${n.id}">${(d._el || 0).toFixed(1)} 秒</span></span>`;
+        if (d.status === 'failed') return `<span class="genBadge"><span class="dot fail"></span>${esc(d.msg || '生成失败')}</span>`;
+        if (d.status === 'done' && d.genCost && d.genCost !== '—') return `<span class="genBadge"><span class="dot ok"></span>生成用时 ${d.genCost}</span>`;
+        return '';
+    }
+
+    function mediaBleed(n) { /* 全出血媒体类：videoGeneration / imageGeneration / merge / 素材 */
+        const d = n.data,
+            cls = d.status === 'running' ? 'shimmer' : (n.id === 'vid1' || n.id === 'vid2' || n.id === 'merge') ? 'neon' : (n.id === 'img' || n.id === 'imgen') ? 'neon' : 'neon2';
+        const running = d.status === 'running';
+        const play = (!running && (d.status === 'done')) ? '<span class="play">▶</span>' : '';
+        const dur = n.type === 'videoMerge' && d.status === 'done' ? `<span class="durTag">${d.total} 秒</span>` : '';
+        const emptyText = n.type === 'image' || n.type === 'video' ? '点击上传 / 从素材库选择' : '结果将出现在这里';
+        const inner = (d.status === 'done' || (d.done && n.type !== 'imageGeneration'))
+            ? play + dur
+            : `<div style="position:absolute;inset:0;display:grid;place-items:center;gap:6px;color:var(--ink3);font-size:11px;text-align:center;padding:0 14px"><div>${running ? '' : ''}<b style="display:block;font-size:17px;font-weight:400;margin-bottom:4px">${ICON[n.type] || '·'}</b>${running ? '生成中，结果将出现在这里…' : d.status === 'failed' ? esc(d.msg || '生成失败') : emptyText}</div></div>`;
+        return `<div class="bleedMedia ${cls} ${running ? 'shimmer' : ''}">${running ? '' : inner}</div>`;
+    }
+
+    function node(n) {
+        const d = n.data;
+        const bleed = ['videoGeneration', 'imageGeneration', 'videoMerge', 'image', 'video'].includes(n.type);
+        if (bleed) {
+            return `<div class="node bleed ${d.status === 'running' ? 'running' : ''} ${d.status === 'failed' ? 'failed' : ''}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px" data-id="${n.id}" title="${esc(d.label)}">
       ${mediaBleed(n)}${badge(n)}</div>`;
-  }
-  /* 文本 / 分镜：轻文本卡 */
-  const chip = n.type==='storyboardShot'
-    ? (d.sync==='stale'?'<span class="chip warn">待同步</span>':'')
-    : '';
-  const body = n.type==='storyboardShot'
-    ? `<div class="ntext-body" style="height:58px">${esc(d.script)}</div>`
-    : `<div class="ntext-body" style="height:52px">${esc(d.text)}</div>`;
-  const foot = n.type==='storyboardShot'
-    ? `镜头 ${d.num} · ${d.duration} 秒 · ${d.camera}${d.sync==='stale'?'':' · 已同步'}`
-    : `文本 · ${d.text.length} 字`;
-  return `<div class="node" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px" data-id="${n.id}">
-    <div class="nhead"><span class="dot ${d.sync==='stale'?'':''}"></span><span class="ntitle">${esc(d.label)}</span>${chip}</div>
+        }
+        /* 文本 / 分镜：轻文本卡 */
+        const chip = n.type === 'storyboardShot'
+            ? (d.sync === 'stale' ? '<span class="chip warn">待同步</span>' : '')
+            : '';
+        const body = n.type === 'storyboardShot'
+            ? `<div class="ntext-body" style="height:58px">${esc(d.script)}</div>`
+            : `<div class="ntext-body" style="height:52px">${esc(d.text)}</div>`;
+        const foot = n.type === 'storyboardShot'
+            ? `镜头 ${d.num} · ${d.duration} 秒 · ${d.camera}${d.sync === 'stale' ? '' : ' · 已同步'}`
+            : `文本 · ${d.text.length} 字`;
+        return `<div class="node" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px" data-id="${n.id}">
+    <div class="nhead"><span class="dot ${d.sync === 'stale' ? '' : ''}"></span><span class="ntitle">${esc(d.label)}</span>${chip}</div>
     ${body}<div class="nfoot">${esc(foot)}</div></div>`;
-}
-function renderEdges(){
-  const bottom=t=>(t==='text'||t==='storyboardShot')?120:150;
-  let svg='', labels='';
-  for(const e of S.edges){
-    const a=byId(e.a), b=byId(e.b); if(!a||!b) continue;
-    const vertical = Math.abs(a.x-b.x)<40 && b.y>a.y+60;
-    const x1=vertical?a.x+a.w/2:a.x+a.w+4, y1=vertical?a.y+bottom(a.type):a.y+60;
-    const x2=vertical?b.x+b.w/2:b.x-6,       y2=vertical?b.y-8:b.y+60;
-    const mx=(x1+x2)/2, same=Math.abs(y1-y2)<8;
-    const dpath = same?`M${x1},${y1} L${x2},${y2}`:`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
-    svg+=`<path class="edge ${e.assoc?'assoc':''} ${e.dim?'dimflow':''} ${S.sel===e.a||S.sel===e.b?'hl':''}" d="${dpath}"/>`;
-    if(e.lbl){const cls=e.assoc?'assoc':e.dim?'dim':'';
-      labels+=`<span class="edgeLbl ${cls}" style="left:${mx}px;top:${(y1+y2)/2}px">${e.lbl}</span>`;}
-  }
-  $('edges').innerHTML=svg; $('edgeLabels').innerHTML=labels;
-}
-function renderBoard(){
-  $('board').innerHTML=`<svg class="edges" id="edges" width="1600" height="1300"></svg><div id="edgeLabels"></div>`
-    + S.nodes.map(node).join('');
-  renderEdges();
-  document.querySelectorAll('.node').forEach(bindNode);
-  applyZoom();
-}
-function applyZoom(){
-  const z=S.zoom, b=$('board');
-  b.style.transform=`scale(${z})`;
-  b.classList.toggle('z0',z<0.65); b.classList.toggle('z1',z<0.65&&z>=0.45); b.classList.toggle('z2',z<0.45);
-  $('zVal').textContent=Math.round(z*100)+'%';
-}
+    }
 
-/* ══════════════ 绑定：点击 / 拖动（合成器随节点移动） ══════════════ */
-function bindNode(el){
-  const id=el.dataset.id;
-  let drag=null;
-  el.addEventListener('pointerdown',ev=>{
-    if(ev.button!==0) return;
-    const n=byId(id);
-    select(id);
-    drag={sx:ev.clientX, sy:ev.clientY, nx:n.x, ny:n.y, moved:false};
-    el.setPointerCapture(ev.pointerId);
-  });
-  el.addEventListener('pointermove',ev=>{
-    if(!drag) return;
-    const n=byId(id), dx=(ev.clientX-drag.sx)/S.zoom, dy=(ev.clientY-drag.sy)/S.zoom;
-    if(!drag.moved && Math.abs(dx)<3/S.zoom && Math.abs(dy)<3/S.zoom) return;
-    if(!drag.moved){drag.moved=true; el.classList.add('dragging');}
-    n.x=Math.max(0,Math.min(1600-n.w, drag.nx+dx));
-    n.y=Math.max(0,Math.min(1300-n.h, drag.ny+dy));
-    el.style.left=n.x+'px'; el.style.top=n.y+'px';
-    renderEdges(); positionComposer();
-  });
-  const end=ev=>{ if(drag&&drag.moved){el.classList.remove('dragging');} drag=null; };
-  el.addEventListener('pointerup',end); el.addEventListener('pointercancel',end);
-}
+    function renderEdges() {
+        const bottom = t => (t === 'text' || t === 'storyboardShot') ? 120 : 150;
+        let svg = '', labels = '';
+        for (const e of S.edges) {
+            const a = byId(e.a), b = byId(e.b);
+            if (!a || !b) continue;
+            const vertical = Math.abs(a.x - b.x) < 40 && b.y > a.y + 60;
+            const x1 = vertical ? a.x + a.w / 2 : a.x + a.w + 4, y1 = vertical ? a.y + bottom(a.type) : a.y + 60;
+            const x2 = vertical ? b.x + b.w / 2 : b.x - 6, y2 = vertical ? b.y - 8 : b.y + 60;
+            const mx = (x1 + x2) / 2, same = Math.abs(y1 - y2) < 8;
+            const dpath = same ? `M${x1},${y1} L${x2},${y2}` : `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+            svg += `<path class="edge ${e.assoc ? 'assoc' : ''} ${e.dim ? 'dimflow' : ''} ${S.sel === e.a || S.sel === e.b ? 'hl' : ''}" d="${dpath}"/>`;
+            if (e.lbl) {
+                const cls = e.assoc ? 'assoc' : e.dim ? 'dim' : '';
+                labels += `<span class="edgeLbl ${cls}" style="left:${mx}px;top:${(y1 + y2) / 2}px">${e.lbl}</span>`;
+            }
+        }
+        $('edges').innerHTML = svg;
+        $('edgeLabels').innerHTML = labels;
+    }
 
-/* ══════════════ 选中 / 取消 ══════════════ */
-function select(id){
-  if(S.sel!==id){S.sel=id; renderBoard();
-    document.querySelectorAll('.node').forEach(el=>el.classList.toggle('sel',el.dataset.id===id));}
-  renderComposer(); positionComposer();
-  $('quickbar').style.display='none'; $('composer').style.display='block';
-  if(!S.drawer) $('drawer').classList.remove('open');
-}
-function deselect(){
-  S.sel=null; S.drawer=false;
-  $('drawer').classList.remove('open');
-  $('composer').style.display='none'; $('quickbar').style.display='flex';
-  renderBoard();
-}
-$('stage').addEventListener('click',e=>{
-  if(e.target.id==='stage'||e.target.id==='boardWrap'||e.target.id==='board'||e.target.closest('#edges,#edgeLabels')) deselect();
-});
+    function renderBoard() {
+        $('board').innerHTML = `<svg class="edges" id="edges" width="1600" height="1300"></svg><div id="edgeLabels"></div>`
+            + S.nodes.map(node).join('');
+        renderEdges();
+        document.querySelectorAll('.node').forEach(bindNode);
+        applyZoom();
+    }
 
-/* ══════════════ 合成器定位：直接锚在节点下方，无连线 ══════════════ */
-function positionComposer(){
-  const cp=$('composer'); if(cp.style.display==='none'||!S.sel) return;
-  const n=byId(S.sel); if(!n) return;
-  const stage=$('stage').getBoundingClientRect(), wrap=$('boardWrap');
-  const left=Math.max(10,Math.min(window.innerWidth-cp.offsetWidth-10, stage.left+n.x*S.zoom-wrap.scrollLeft*S.zoom));
-  const belowTop=stage.top+(n.y+n.h)*S.zoom-wrap.scrollTop*S.zoom+12;
-  const aboveTop=stage.top+n.y*S.zoom-wrap.scrollTop*S.zoom-cp.offsetHeight-12;
-  cp.style.top=Math.max(60, belowTop+cp.offsetHeight<=window.innerHeight-10 ? belowTop : Math.max(60,aboveTop))+'px';
-  cp.style.left=left+'px';
-}
-window.addEventListener('resize',positionComposer);
-$('boardWrap').addEventListener('scroll',positionComposer);
+    function applyZoom() {
+        const z = S.zoom, b = $('board');
+        b.style.transform = `scale(${z})`;
+        b.classList.toggle('z0', z < 0.65);
+        b.classList.toggle('z1', z < 0.65 && z >= 0.45);
+        b.classList.toggle('z2', z < 0.45);
+        $('zVal').textContent = Math.round(z * 100) + '%';
+    }
 
-/* ══════════════ 合成器内容：即梦式（缩略图行 → 提示词 → 参数 pills + ↑） ══════════════ */
-function thumbsRow(d){
-  const chips=(d.thumbs||[]).map((t,i)=>`<span class="tt neon ${t.img==='vid1'?'':'neon2'}"><span class="x" data-act="rm" data-i="${i}">✕</span><span class="role">${esc(t.role)}</span></span>`).join('');
-  const hint=(d.thumbs&&d.thumbs.length)?'':'<span class="refHint">从图片节点连线，或点 + 添加图片</span>';
-  return `<div class="thumbRow">${chips}<button class="addRef" data-act="addRef" title="添加图片">＋</button>${hint}</div>`;
-}
-function pills(list){return list.map(([k,v])=>`<span class="pl"><small>${k}</small><span class="pv">${v}</span></span>`).join('')}
+    /* ══════════════ 绑定：点击 / 拖动（合成器随节点移动） ══════════════ */
+    function bindNode(el) {
+        const id = el.dataset.id;
+        let drag = null;
+        el.addEventListener('pointerdown', ev => {
+            if (ev.button !== 0) return;
+            const n = byId(id);
+            select(id);
+            drag = {sx: ev.clientX, sy: ev.clientY, nx: n.x, ny: n.y, moved: false};
+            el.setPointerCapture(ev.pointerId);
+        });
+        el.addEventListener('pointermove', ev => {
+            if (!drag) return;
+            const n = byId(id), dx = (ev.clientX - drag.sx) / S.zoom, dy = (ev.clientY - drag.sy) / S.zoom;
+            if (!drag.moved && Math.abs(dx) < 3 / S.zoom && Math.abs(dy) < 3 / S.zoom) return;
+            if (!drag.moved) {
+                drag.moved = true;
+                el.classList.add('dragging');
+            }
+            n.x = Math.max(0, Math.min(1600 - n.w, drag.nx + dx));
+            n.y = Math.max(0, Math.min(1300 - n.h, drag.ny + dy));
+            el.style.left = n.x + 'px';
+            el.style.top = n.y + 'px';
+            renderEdges();
+            positionComposer();
+        });
+        const end = ev => {
+            if (drag && drag.moved) {
+                el.classList.remove('dragging');
+            }
+            drag = null;
+        };
+        el.addEventListener('pointerup', end);
+        el.addEventListener('pointercancel', end);
+    }
 
-function composerVideo(n){
-  const d=n.data;
-  const stale = d.stale?`<div class="cBanner">脚本已更新，提示词基于旧脚本。<span class="bBtn"><button data-act="sync">按脚本同步</button><button data-act="keep">保留当前提示词</button></span></div>`:'';
-  return `${stale}
+    /* ══════════════ 选中 / 取消 ══════════════ */
+    function select(id) {
+        if (S.sel !== id) {
+            S.sel = id;
+            renderBoard();
+            document.querySelectorAll('.node').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
+        }
+        renderComposer();
+        positionComposer();
+        $('quickbar').style.display = 'none';
+        $('composer').style.display = 'block';
+        if (!S.drawer) $('drawer').classList.remove('open');
+    }
+
+    function deselect() {
+        S.sel = null;
+        S.drawer = false;
+        $('drawer').classList.remove('open');
+        $('composer').style.display = 'none';
+        $('quickbar').style.display = 'flex';
+        renderBoard();
+    }
+
+    $('stage').addEventListener('click', e => {
+        if (e.target.id === 'stage' || e.target.id === 'boardWrap' || e.target.id === 'board' || e.target.closest('#edges,#edgeLabels')) deselect();
+    });
+
+    /* ══════════════ 合成器定位：直接锚在节点下方，无连线 ══════════════ */
+    function positionComposer() {
+        const cp = $('composer');
+        if (cp.style.display === 'none' || !S.sel) return;
+        const n = byId(S.sel);
+        if (!n) return;
+        const stage = $('stage').getBoundingClientRect(), wrap = $('boardWrap');
+        const left = Math.max(10, Math.min(window.innerWidth - cp.offsetWidth - 10, stage.left + n.x * S.zoom - wrap.scrollLeft * S.zoom));
+        const belowTop = stage.top + (n.y + n.h) * S.zoom - wrap.scrollTop * S.zoom + 12;
+        const aboveTop = stage.top + n.y * S.zoom - wrap.scrollTop * S.zoom - cp.offsetHeight - 12;
+        cp.style.top = Math.max(60, belowTop + cp.offsetHeight <= window.innerHeight - 10 ? belowTop : Math.max(60, aboveTop)) + 'px';
+        cp.style.left = left + 'px';
+    }
+
+    window.addEventListener('resize', positionComposer);
+    $('boardWrap').addEventListener('scroll', positionComposer);
+
+    /* ══════════════ 合成器内容：即梦式（缩略图行 → 提示词 → 参数 pills + ↑） ══════════════ */
+    function thumbsRow(d) {
+        const chips = (d.thumbs || []).map((t, i) => `<span class="tt neon ${t.img === 'vid1' ? '' : 'neon2'}"><span class="x" data-act="rm" data-i="${i}">✕</span><span class="role">${esc(t.role)}</span></span>`).join('');
+        const hint = (d.thumbs && d.thumbs.length) ? '' : '<span class="refHint">从图片节点连线，或点 + 添加图片</span>';
+        return `<div class="thumbRow">${chips}<button class="addRef" data-act="addRef" title="添加图片">＋</button>${hint}</div>`;
+    }
+
+    function pills(list) {
+        return list.map(([k, v]) => `<span class="pl"><small>${k}</small><span class="pv">${v}</span></span>`).join('')
+    }
+
+    function composerVideo(n) {
+        const d = n.data;
+        const stale = d.stale ? `<div class="cBanner">脚本已更新，提示词基于旧脚本。<span class="bBtn"><button data-act="sync">按脚本同步</button><button data-act="keep">保留当前提示词</button></span></div>` : '';
+        return `${stale}
     ${thumbsRow(d)}
-    <textarea class="cArea" id="cPrompt" rows="2" placeholder="描述主体动作、场景与镜头运动…">${esc(d.prompt||'')}</textarea>
+    <textarea class="cArea" id="cPrompt" rows="2" placeholder="描述主体动作、场景与镜头运动…">${esc(d.prompt || '')}</textarea>
     <div class="cParams">
-      ${pills([['模型',d.model],['分辨率',d.res],['时长',d.duration+' 秒']])}
+      ${pills([['模型', d.model], ['分辨率', d.res], ['时长', d.duration + ' 秒']])}
       <span class="sp"></span>
-      <button class="sendUp" data-act="gen" title="生成（Enter）">${d.status==='running'?'…':'↑'}</button>
+      <button class="sendUp" data-act="gen" title="生成（Enter）">${d.status === 'running' ? '…' : '↑'}</button>
     </div>`;
-}
-function composerImage(n){
-  const d=n.data;
-  return `${thumbsRow(d)}
-    <textarea class="cArea" id="cPrompt" rows="2" placeholder="描述画面主体、场景与风格…">${esc(d.prompt||'')}</textarea>
+    }
+
+    function composerImage(n) {
+        const d = n.data;
+        return `${thumbsRow(d)}
+    <textarea class="cArea" id="cPrompt" rows="2" placeholder="描述画面主体、场景与风格…">${esc(d.prompt || '')}</textarea>
     <div class="cParams">
-      ${pills([['模型',d.model],['分辨率',d.res],['数量',d.count+' 张']])}
+      ${pills([['模型', d.model], ['分辨率', d.res], ['数量', d.count + ' 张']])}
       <span class="sp"></span>
       <button class="sendUp" data-act="gen" title="生成（Enter）">↑</button>
     </div>`;
-}
-function composerText(n){
-  return `<textarea class="cArea" id="cPrompt" rows="3">${esc(n.data.text)}</textarea>
+    }
+
+    function composerText(n) {
+        return `<textarea class="cArea" id="cPrompt" rows="3">${esc(n.data.text)}</textarea>
     <div class="cParams">
       <span style="font-size:10.5px;color:var(--ink3)">连接到生成节点后作为其输入来源</span>
       <span class="sp"></span>
       <button class="miniBtn" data-act="toImg">生成图片</button>
       <button class="miniBtn" data-act="toVid">生成视频</button>
     </div>`;
-}
-function composerShot(n){
-  const d=n.data;
-  const target=S.nodes.find(v=>v.type==='videoGeneration'&&v.data.shotId===d.num);
-  return `<textarea class="cArea" id="cPrompt" rows="3">${esc(d.script)}</textarea>
+    }
+
+    function composerShot(n) {
+        const d = n.data;
+        const target = S.nodes.find(v => v.type === 'videoGeneration' && v.data.shotId === d.num);
+        return `<textarea class="cArea" id="cPrompt" rows="3">${esc(d.script)}</textarea>
     <div class="cParams">
-      ${pills([['运镜',d.camera],['时长',d.duration+' 秒'],['镜头','第 '+d.num+' 镜 · 承接镜头 '+Math.max(1,d.num-1)]])}
+      ${pills([['运镜', d.camera], ['时长', d.duration + ' 秒'], ['镜头', '第 ' + d.num + ' 镜 · 承接镜头 ' + Math.max(1, d.num - 1)]])}
       <span class="sp"></span>
-      ${target?`<button class="genBtn" style="padding:7px 14px" data-act="syncShot">同步到视频节点</button>`:''}
+      ${target ? `<button class="genBtn" style="padding:7px 14px" data-act="syncShot">同步到视频节点</button>` : ''}
     </div>`;
-}
-function composerAsset(n){
-  const d=n.data, im=n.type==='image';
-  return `${d.done?`<div class="thumbRow"><span class="tt neon" style="width:120px;height:72px"></span></div>`
-    :`<div style="height:84px;display:grid;place-items:center;color:var(--ink3);border:1px dashed var(--line2);border-radius:9px"><div style="text-align:center"><b style="font-size:17px;font-weight:400">＋</b><div style="font-size:11px">拖入文件，或从素材库选择</div></div></div>`}
+    }
+
+    function composerAsset(n) {
+        const d = n.data, im = n.type === 'image';
+        return `${d.done ? `<div class="thumbRow"><span class="tt neon" style="width:120px;height:72px"></span></div>`
+            : `<div style="height:84px;display:grid;place-items:center;color:var(--ink3);border:1px dashed var(--line2);border-radius:9px"><div style="text-align:center"><b style="font-size:17px;font-weight:400">＋</b><div style="font-size:11px">拖入文件，或从素材库选择</div></div></div>`}
     <div class="cParams">
-      <span style="font-size:11px;color:var(--ink2)">${esc(d.name||'未选择素材')}</span>
+      <span style="font-size:11px;color:var(--ink2)">${esc(d.name || '未选择素材')}</span>
       <span class="sp"></span>
       <button class="miniBtn" data-act="replace">替换</button>
       <button class="miniBtn" data-act="lib">素材库</button>
-      <button class="miniBtn" data-act="branch">${im?'图生图':'转视频'}</button>
+      <button class="miniBtn" data-act="branch">${im ? '图生图' : '转视频'}</button>
     </div>`;
-}
-function composerMerge(n){
-  const d=n.data;
-  const mp=[['交付比例','16:9'],['分辨率','720p'],['模式','约时长'],['镜头',d.shots+' 个 · 当前 '+d.total+' 秒'+(d.missing?' · 缺 '+d.missing+' 镜':'')]];
-  return `<div class="thumbRow">${d.rows.map(r=>`<span class="tt ${r.d?'neon':''}" style="${r.d?'':'border-style:dashed'}"><span class="role">${r.d?esc(r.t):'待完成'}</span></span>`).join('')}</div>
+    }
+
+    function composerMerge(n) {
+        const d = n.data;
+        const mp = [['交付比例', '16:9'], ['分辨率', '720p'], ['模式', '约时长'], ['镜头', d.shots + ' 个 · 当前 ' + d.total + ' 秒' + (d.missing ? ' · 缺 ' + d.missing + ' 镜' : '')]];
+        return `<div class="thumbRow">${d.rows.map(r => `<span class="tt ${r.d ? 'neon' : ''}" style="${r.d ? '' : 'border-style:dashed'}"><span class="role">${r.d ? esc(r.t) : '待完成'}</span></span>`).join('')}</div>
     <div class="cParams">
       ${pills(mp)}
       <span class="sp"></span>
-      <button class="sendUp" data-act="merge" ${d.missing?'disabled title="等待全部镜头完成"':''}>↑</button>
+      <button class="sendUp" data-act="merge" ${d.missing ? 'disabled title="等待全部镜头完成"' : ''}>↑</button>
     </div>`;
-}
-const COMPOSERS={videoGeneration:composerVideo,imageGeneration:composerImage,text:composerText,storyboardShot:composerShot,videoMerge:composerMerge,image:composerAsset,video:composerAsset};
-const SUBS={videoGeneration:'图片转视频 · 缩略图为选用首帧',imageGeneration:'文生图 / 图生图',text:'文本内容',storyboardShot:'镜头脚本',videoMerge:'镜头顺序 · 交付设置',image:'图片素材',video:'视频素材'};
-
-function renderComposer(){
-  const n=byId(S.sel); if(!n) return;
-  const d=n.data;
-  $('cIcon').textContent=ICON[n.type]||'?';
-  $('cTitle').textContent=d.label;
-  const st = d.status==='running' ? `<span class="dot run"></span>正在生成 · <span data-timer="${n.id}">${(d._el||0).toFixed(1)}</span> 秒`
-    : d.status==='failed' ? `<span class="dot fail"></span><span style="color:var(--danger)">${esc(d.msg||'生成失败')}</span>`
-    : d.status==='done' ? `<span class="dot ok"></span>完成 · 用时 ${d.genCost}`
-    : '';
-  $('cSub').innerHTML=(st?st+' · ':'')+(SUBS[n.type]||'');
-  $('cBody').innerHTML=COMPOSERS[n.type](n);
-  $('cBody').querySelectorAll('[data-act]').forEach(b=>b.addEventListener('click',()=>act(n,b.dataset.act,b)));
-  const ta=$('cPrompt');
-  if(ta){
-    ta.addEventListener('keydown',e=>{
-      if(e.key==='Escape'){e.stopPropagation();collapse();}
-      if(e.key==='Enter'&&!e.shiftKey&&(n.type==='videoGeneration'||n.type==='imageGeneration')){e.preventDefault();act(n,'gen');}
-    });
-    ta.addEventListener('input',()=>{
-      if(n.type==='text')n.data.text=ta.value;
-      else if(n.type==='storyboardShot')n.data.script=ta.value;
-      else n.data.prompt=ta.value;
-    });
-  }
-  positionComposer();
-}
-function collapse(){ $('composer').style.display='none'; $('quickbar').style.display='flex'; S.sel=null; S.drawer=false; $('drawer').classList.remove('open'); renderBoard(); }
-$('cClose').addEventListener('click',collapse);
-$('cDetail').addEventListener('click',openDrawer);
-$('dClose').addEventListener('click',()=>{S.drawer=false;$('drawer').classList.remove('open');});
-
-/* ══════════════ 生成流程（计时 0.0 秒递增） ══════════════ */
-let tick=null;
-function ensureTimer(){
-  if(tick) return;
-  tick=setInterval(()=>{
-    const running=S.nodes.filter(n=>n.data.status==='running');
-    if(!running.length){clearInterval(tick);tick=null;return;}
-    for(const n of running){
-      n.data._el=(n.data._el||0)+0.1;
-      document.querySelectorAll(`[data-timer="${n.id}"]`).forEach(el=>el.textContent=n.data._el.toFixed(1).replace(/\.0$/,'.0'));
     }
-  },100);
-}
-function act(n,a,btn){
-  const d=n.data;
-  if(a==='gen')return runGen(n);
-  if(a==='merge'){return runMerge(n);}
-  if(a==='sync'){d.stale=false;d.prompt=byId('shot2').data.script;renderComposer();renderBoard();toast('已按脚本同步提示词','ok');return;}
-  if(a==='keep'){d.stale=false;renderComposer();renderBoard();toast('已保留当前提示词','ok');return;}
-  if(a==='syncShot'){const vid=S.nodes.find(v=>v.type==='videoGeneration'&&v.data.shotId===d.num);if(vid){vid.data.prompt=d.script;vid.data.stale=false;}d.sync='synced';renderComposer();renderBoard();toast('已同步到视频节点','ok');return;}
-  if(a==='addRef'){toast('Demo 演示：打开参考图选择器');return;}
-  if(a==='rm'){d.thumbs.splice(Number(btn.dataset.i),1);renderComposer();return;}
-  if(a==='toImg'||a==='toVid'||a==='replace'||a==='lib'||a==='branch'){toast('Demo 演示：'+({toImg:'创建图片生成节点并引用本文本',toVid:'创建视频生成节点并引用本文本',replace:'打开替换素材流程',lib:'打开素材库',branch:'创建下游生成节点'})[a]);return;}
-}
-function runGen(n){
-  const d=n.data;
-  if(d.status==='running')return;
-  d.status='running'; d._el=0; ensureTimer(); renderBoard(); renderComposer();
-  const cost = n.type==='imageGeneration'?2500:4500;
-  setTimeout(()=>{
-    d.status='done'; d.msg='';
-    d.genCost = n.type==='imageGeneration' ? '36 秒' : fmtElapsed(d._el);
-    if(n.type==='videoGeneration'){
-      d.versions.push({v:d.versions.length+1,dur:d.duration+' 秒',time:new Date().toTimeString().slice(0,5)});
-      d.cur=d.versions.length;
-    }
-    toast((n.type==='imageGeneration'?'图片':'视频')+'生成完成 · 用时 '+d.genCost,'ok');
-    if(n.id==='vid2'){const m=byId('merge');m.data.missing=0;m.data.rows[1].d=5;m.data.rows[1].t='镜头 02 · V1';}
-    renderBoard(); if(S.sel===n.id)renderComposer();
-  },cost);
-}
-function runMerge(n){
-  const d=n.data;
-  if(d.status==='running')return;
-  d.status='running';d._el=0;ensureTimer();renderBoard();renderComposer();
-  setTimeout(()=>{d.status='done';d.genCost=fmtElapsed(d._el);d.missing=0;toast('成片合并完成','ok');renderBoard();if(S.sel===n.id)renderComposer();},3500);
-}
 
-/* ══════════════ 抽屉 ══════════════ */
-function openDrawer(){
-  const n=byId(S.sel);if(!n)return;
-  const d=n.data;
-  $('dTitle').textContent=d.label;$('dSub').textContent='版本 · 完整提示词 · 高级信息';
-  let html='';
-  if(n.type==='videoGeneration'){
-    html=`
-    <details class="dSec" open><summary>版本历史与选片<span class="n">${(d.versions||[]).length} 个版本</span></summary><div class="dPad">
-      ${(d.versions||[]).slice().reverse().map(v=>`<div class="vRow"><span class="vTh ${v.v%2?'neon':'neon2'}"></span><span class="vInfo"><b>版本 V${v.v} · ${v.dur}</b><small>${v.time} · ${d.model}</small></span>${v.v===d.cur?'<span class="cur">当前</span>':`<button class="setBtn" data-v="${v.v}">设为当前</button>`}</div>`).join('')}
+    const COMPOSERS = {
+        videoGeneration: composerVideo,
+        imageGeneration: composerImage,
+        text: composerText,
+        storyboardShot: composerShot,
+        videoMerge: composerMerge,
+        image: composerAsset,
+        video: composerAsset
+    };
+    const SUBS = {
+        videoGeneration: '图片转视频 · 缩略图为选用首帧',
+        imageGeneration: '文生图 / 图生图',
+        text: '文本内容',
+        storyboardShot: '镜头脚本',
+        videoMerge: '镜头顺序 · 交付设置',
+        image: '图片素材',
+        video: '视频素材'
+    };
+
+    function renderComposer() {
+        const n = byId(S.sel);
+        if (!n) return;
+        const d = n.data;
+        $('cIcon').textContent = ICON[n.type] || '?';
+        $('cTitle').textContent = d.label;
+        const st = d.status === 'running' ? `<span class="dot run"></span>正在生成 · <span data-timer="${n.id}">${(d._el || 0).toFixed(1)}</span> 秒`
+            : d.status === 'failed' ? `<span class="dot fail"></span><span style="color:var(--danger)">${esc(d.msg || '生成失败')}</span>`
+                : d.status === 'done' ? `<span class="dot ok"></span>完成 · 用时 ${d.genCost}`
+                    : '';
+        $('cSub').innerHTML = (st ? st + ' · ' : '') + (SUBS[n.type] || '');
+        $('cBody').innerHTML = COMPOSERS[n.type](n);
+        $('cBody').querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => act(n, b.dataset.act, b)));
+        const ta = $('cPrompt');
+        if (ta) {
+            ta.addEventListener('keydown', e => {
+                if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    collapse();
+                }
+                if (e.key === 'Enter' && !e.shiftKey && (n.type === 'videoGeneration' || n.type === 'imageGeneration')) {
+                    e.preventDefault();
+                    act(n, 'gen');
+                }
+            });
+            ta.addEventListener('input', () => {
+                if (n.type === 'text') n.data.text = ta.value;
+                else if (n.type === 'storyboardShot') n.data.script = ta.value;
+                else n.data.prompt = ta.value;
+            });
+        }
+        positionComposer();
+    }
+
+    function collapse() {
+        $('composer').style.display = 'none';
+        $('quickbar').style.display = 'flex';
+        S.sel = null;
+        S.drawer = false;
+        $('drawer').classList.remove('open');
+        renderBoard();
+    }
+
+    $('cClose').addEventListener('click', collapse);
+    $('cDetail').addEventListener('click', openDrawer);
+    $('dClose').addEventListener('click', () => {
+        S.drawer = false;
+        $('drawer').classList.remove('open');
+    });
+
+    /* ══════════════ 生成流程（计时 0.0 秒递增） ══════════════ */
+    let tick = null;
+
+    function ensureTimer() {
+        if (tick) return;
+        tick = setInterval(() => {
+            const running = S.nodes.filter(n => n.data.status === 'running');
+            if (!running.length) {
+                clearInterval(tick);
+                tick = null;
+                return;
+            }
+            for (const n of running) {
+                n.data._el = (n.data._el || 0) + 0.1;
+                document.querySelectorAll(`[data-timer="${n.id}"]`).forEach(el => el.textContent = n.data._el.toFixed(1).replace(/\.0$/, '.0'));
+            }
+        }, 100);
+    }
+
+    function act(n, a, btn) {
+        const d = n.data;
+        if (a === 'gen') return runGen(n);
+        if (a === 'merge') {
+            return runMerge(n);
+        }
+        if (a === 'sync') {
+            d.stale = false;
+            d.prompt = byId('shot2').data.script;
+            renderComposer();
+            renderBoard();
+            toast('已按脚本同步提示词', 'ok');
+            return;
+        }
+        if (a === 'keep') {
+            d.stale = false;
+            renderComposer();
+            renderBoard();
+            toast('已保留当前提示词', 'ok');
+            return;
+        }
+        if (a === 'syncShot') {
+            const vid = S.nodes.find(v => v.type === 'videoGeneration' && v.data.shotId === d.num);
+            if (vid) {
+                vid.data.prompt = d.script;
+                vid.data.stale = false;
+            }
+            d.sync = 'synced';
+            renderComposer();
+            renderBoard();
+            toast('已同步到视频节点', 'ok');
+            return;
+        }
+        if (a === 'addRef') {
+            toast('Demo 演示：打开参考图选择器');
+            return;
+        }
+        if (a === 'rm') {
+            d.thumbs.splice(Number(btn.dataset.i), 1);
+            renderComposer();
+            return;
+        }
+        if (a === 'toImg' || a === 'toVid' || a === 'replace' || a === 'lib' || a === 'branch') {
+            toast('Demo 演示：' + ({
+                toImg: '创建图片生成节点并引用本文本',
+                toVid: '创建视频生成节点并引用本文本',
+                replace: '打开替换素材流程',
+                lib: '打开素材库',
+                branch: '创建下游生成节点'
+            })[a]);
+            return;
+        }
+    }
+
+    function runGen(n) {
+        const d = n.data;
+        if (d.status === 'running') return;
+        d.status = 'running';
+        d._el = 0;
+        ensureTimer();
+        renderBoard();
+        renderComposer();
+        const cost = n.type === 'imageGeneration' ? 2500 : 4500;
+        setTimeout(() => {
+            d.status = 'done';
+            d.msg = '';
+            d.genCost = n.type === 'imageGeneration' ? '36 秒' : fmtElapsed(d._el);
+            if (n.type === 'videoGeneration') {
+                d.versions.push({
+                    v: d.versions.length + 1,
+                    dur: d.duration + ' 秒',
+                    time: new Date().toTimeString().slice(0, 5)
+                });
+                d.cur = d.versions.length;
+            }
+            toast((n.type === 'imageGeneration' ? '图片' : '视频') + '生成完成 · 用时 ' + d.genCost, 'ok');
+            if (n.id === 'vid2') {
+                const m = byId('merge');
+                m.data.missing = 0;
+                m.data.rows[1].d = 5;
+                m.data.rows[1].t = '镜头 02 · V1';
+            }
+            renderBoard();
+            if (S.sel === n.id) renderComposer();
+        }, cost);
+    }
+
+    function runMerge(n) {
+        const d = n.data;
+        if (d.status === 'running') return;
+        d.status = 'running';
+        d._el = 0;
+        ensureTimer();
+        renderBoard();
+        renderComposer();
+        setTimeout(() => {
+            d.status = 'done';
+            d.genCost = fmtElapsed(d._el);
+            d.missing = 0;
+            toast('成片合并完成', 'ok');
+            renderBoard();
+            if (S.sel === n.id) renderComposer();
+        }, 3500);
+    }
+
+    /* ══════════════ 抽屉 ══════════════ */
+    function openDrawer() {
+        const n = byId(S.sel);
+        if (!n) return;
+        const d = n.data;
+        $('dTitle').textContent = d.label;
+        $('dSub').textContent = '版本 · 完整提示词 · 高级信息';
+        let html = '';
+        if (n.type === 'videoGeneration') {
+            html = `
+    <details class="dSec" open><summary>版本历史与选片<span class="n">${(d.versions || []).length} 个版本</span></summary><div class="dPad">
+      ${(d.versions || []).slice().reverse().map(v => `<div class="vRow"><span class="vTh ${v.v % 2 ? 'neon' : 'neon2'}"></span><span class="vInfo"><b>版本 V${v.v} · ${v.dur}</b><small>${v.time} · ${d.model}</small></span>${v.v === d.cur ? '<span class="cur">当前</span>' : `<button class="setBtn" data-v="${v.v}">设为当前</button>`}</div>`).join('')}
       <p class="dNote">切换选片会提示下游更新，不删除旧版本。</p>
     </div></details>
     <details class="dSec" open><summary>最终提交提示词<span class="n">系统组装 · 只读</span></summary><div class="dPad">
@@ -610,39 +1743,53 @@ function openDrawer(){
       <div class="copyRow"><span>普通模式不直接修改系统约束</span><button id="copyEff">复制全部</button></div>
     </div></details>
     <details class="dSec"><summary>任务信息</summary><div class="dPad">
-      <p class="dNote">任务 ID：mm-h3-${n.id}-9f3c2a<br>生成用时：${d.genCost||'—'}<br>首帧：${(d.thumbs&&d.thumbs[0])?esc(d.thumbs[0].role):'无'}<br>尾帧候选：${n.id==='vid1'?'已生成，供镜头 02 确认':'—'}</p>
+      <p class="dNote">任务 ID：mm-h3-${n.id}-9f3c2a<br>生成用时：${d.genCost || '—'}<br>首帧：${(d.thumbs && d.thumbs[0]) ? esc(d.thumbs[0].role) : '无'}<br>尾帧候选：${n.id === 'vid1' ? '已生成，供镜头 02 确认' : '—'}</p>
     </div></details>`;
-  }else if(n.type==='imageGeneration'){
-    html=`<details class="dSec" open><summary>批次与候选</summary><div class="dPad">
+        } else if (n.type === 'imageGeneration') {
+            html = `<details class="dSec" open><summary>批次与候选</summary><div class="dPad">
       <div class="vRow"><span class="vTh neon2"></span><span class="vInfo"><b>第 1 批 · 1/1 张</b><small>生成用时 36 秒 · 采用候选 01</small></span><span class="cur">当前</span></div>
       <p class="dNote">旧批次保留，可补齐缺张、切换采用结果。</p></div></details>`;
-  }else if(n.type==='videoMerge'){
-    html=`<details class="dSec" open><summary>成片时间线</summary><div class="dPad">
-      ${d.rows.map(r=>`<div class="tlRow"><span class="idx">${r.n}</span><span>${esc(r.t)}</span><input value="${r.d?r.d.toFixed(1):'—'}" ${r.d?'':'disabled'}/></div>`).join('')}
+        } else if (n.type === 'videoMerge') {
+            html = `<details class="dSec" open><summary>成片时间线</summary><div class="dPad">
+      ${d.rows.map(r => `<div class="tlRow"><span class="idx">${r.n}</span><span>${esc(r.t)}</span><input value="${r.d ? r.d.toFixed(1) : '—'}" ${r.d ? '' : 'disabled'}/></div>`).join('')}
       <p class="dNote">顺序仅影响剪辑，不改变剧情承接；转场只保存说明文字。</p></div></details>`;
-  }else if(n.type==='storyboardShot'){
-    html=`<details class="dSec" open><summary>镜头信息</summary><div class="dPad">
-      <p class="dNote">镜头 ${d.num} · ${d.duration} 秒 · ${d.camera}<br>同步状态：${d.sync==='stale'?'待同步':'已同步'}<br>开始：主角尚未入画 → 结束：主角在橱窗前停步</p></div></details>`;
-  }else{
-    html=`<details class="dSec" open><summary>来源与引用</summary><div class="dPad"><p class="dNote">${n.type==='text'?'文本被「图片生成」节点连线引用。':'素材被「图片生成」节点作为参考图引用。'}</p></div></details>`;
-  }
-  $('dBody').innerHTML=html;
-  $('dBody').querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{
-    d.cur=Number(b.dataset.v);openDrawer();renderBoard();if(S.sel)renderComposer();toast(`已切换到 V${d.cur}，下游节点将提示检查引用`,'ok');
-  }));
-  const cp=$('copyEff'); if(cp)cp.addEventListener('click',()=>toast('已复制最终提交提示词','ok'));
-  S.drawer=true;$('drawer').classList.add('open');
-}
+        } else if (n.type === 'storyboardShot') {
+            html = `<details class="dSec" open><summary>镜头信息</summary><div class="dPad">
+      <p class="dNote">镜头 ${d.num} · ${d.duration} 秒 · ${d.camera}<br>同步状态：${d.sync === 'stale' ? '待同步' : '已同步'}<br>开始：主角尚未入画 → 结束：主角在橱窗前停步</p></div></details>`;
+        } else {
+            html = `<details class="dSec" open><summary>来源与引用</summary><div class="dPad"><p class="dNote">${n.type === 'text' ? '文本被「图片生成」节点连线引用。' : '素材被「图片生成」节点作为参考图引用。'}</p></div></details>`;
+        }
+        $('dBody').innerHTML = html;
+        $('dBody').querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => {
+            d.cur = Number(b.dataset.v);
+            openDrawer();
+            renderBoard();
+            if (S.sel) renderComposer();
+            toast(`已切换到 V${d.cur}，下游节点将提示检查引用`, 'ok');
+        }));
+        const cp = $('copyEff');
+        if (cp) cp.addEventListener('click', () => toast('已复制最终提交提示词', 'ok'));
+        S.drawer = true;
+        $('drawer').classList.add('open');
+    }
 
-/* ══════════════ 缩放 & 快捷创建 ══════════════ */
-$('zIn').addEventListener('click',()=>{S.zoom=Math.min(1.4,+(S.zoom+0.1).toFixed(2));renderBoard();positionComposer();});
-$('zOut').addEventListener('click',()=>{S.zoom=Math.max(0.4,+(S.zoom-0.1).toFixed(2));renderBoard();positionComposer();});
-$('quickbar').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>toast('Demo 演示：在真实应用中会创建「'+b.textContent.trim()+'」节点')));
+    /* ══════════════ 缩放 & 快捷创建 ══════════════ */
+    $('zIn').addEventListener('click', () => {
+        S.zoom = Math.min(1.4, +(S.zoom + 0.1).toFixed(2));
+        renderBoard();
+        positionComposer();
+    });
+    $('zOut').addEventListener('click', () => {
+        S.zoom = Math.max(0.4, +(S.zoom - 0.1).toFixed(2));
+        renderBoard();
+        positionComposer();
+    });
+    $('quickbar').querySelectorAll('button').forEach(b => b.addEventListener('click', () => toast('Demo 演示：在真实应用中会创建「' + b.textContent.trim() + '」节点')));
 
-/* ══════════════ 初始 ══════════════ */
-renderBoard();
-/* 初始选中镜头 02：演示 失败徽标 + 待同步横幅 + 尾帧候选缩略图 */
-select('vid2');
+    /* ══════════════ 初始 ══════════════ */
+    renderBoard();
+    /* 初始选中镜头 02：演示 失败徽标 + 待同步横幅 + 尾帧候选缩略图 */
+    select('vid2');
 </script>
 </body>
 </html>

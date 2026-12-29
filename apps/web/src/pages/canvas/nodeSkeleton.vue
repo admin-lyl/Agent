@@ -1,114 +1,123 @@
 <template>
   <div
-    class="nodeSkeleton"
-    :class="{ selected: nodeSelected, resizing: sizing, composer: composerEligible, mediaBleed, mediaAdaptive, borderlessMedia, mediaUserSized: mediaAdaptive && hasUserSizedWidth, lowZoom }"
-    :aria-label="data.label"
-    :style="nodeStyle"
-    @contextmenu.prevent.stop="openMenu($event)">
+      class="nodeSkeleton"
+      :class="{ selected: nodeSelected, resizing: sizing, composer: composerEligible, mediaBleed, mediaAdaptive, borderlessMedia, mediaUserSized: mediaAdaptive && hasUserSizedWidth, lowZoom }"
+      :aria-label="data.label"
+      :style="nodeStyle"
+      @contextmenu.prevent.stop="openMenu($event)">
     <div class="titleBar">
-      <component :is="spec.icon" class="titleIcon" :size="16" aria-hidden="true" />
+      <component :is="spec.icon" class="titleIcon" :size="16" aria-hidden="true"/>
       <input
-        v-if="editing"
-        ref="labelInput"
-        v-model="labelDraft"
-        class="labelInput nodrag nopan"
-        aria-label="节点名称"
-        @pointerdown.stop
-        @keydown.stop
-        @keydown.enter="commitLabel"
-        @keydown.esc.prevent="editing = false"
-        @blur="commitLabel" />
+          v-if="editing"
+          ref="labelInput"
+          v-model="labelDraft"
+          class="labelInput nodrag nopan"
+          aria-label="节点名称"
+          @pointerdown.stop
+          @keydown.stop
+          @keydown.enter="commitLabel"
+          @keydown.esc.prevent="editing = false"
+          @blur="commitLabel"/>
       <span
-        v-else
-        class="labelText"
-        :title="`${data.label}（双击重命名）`"
-        @dblclick.stop="startEdit">{{ data.label }}</span>
+          v-else
+          class="labelText"
+          :title="`${data.label}（双击重命名）`"
+          @dblclick.stop="startEdit">{{ data.label }}</span>
       <span v-if="detail" class="titleDetail" dir="ltr">{{ detail }}</span>
       <span v-if="statusTimingLabel" class="statusTiming" role="note">{{ statusTimingLabel }}</span>
       <div v-if="!data.agentManaged" class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
-        <el-button v-if="$slots.bottom && bottomPanelMode === 'manual'" class="panelToggle" text size="small" :aria-expanded="bottomPanelOpen" :aria-controls="`node-panel-${id}`" :aria-label="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`" :title="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`" @click.stop="bottomPanelOpen = !bottomPanelOpen">{{ bottomPanelOpen ? '收起' : bottomPanelLabel }}</el-button>
-        <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本" @click.stop="actions?.duplicateNode(id)" />
-        <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)" />
-        <el-button text :icon="IconDots" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event)" />
+        <el-button v-if="$slots.bottom && bottomPanelMode === 'manual'" class="panelToggle" text size="small"
+                   :aria-expanded="bottomPanelOpen" :aria-controls="`node-panel-${id}`"
+                   :aria-label="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`"
+                   :title="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`"
+                   @click.stop="bottomPanelOpen = !bottomPanelOpen">{{ bottomPanelOpen ? '收起' : bottomPanelLabel }}
+        </el-button>
+        <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本"
+                   @click.stop="actions?.duplicateNode(id)"/>
+        <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)"/>
+        <el-button text :icon="IconDots" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event)"/>
       </div>
     </div>
     <div class="cardContainer">
-      <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never" :body-style="{ padding: '8px', ...(size.height ? { minHeight: `${Math.max(0, size.height - 28)}px` } : {}) }">
-        <slot />
+      <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never"
+               :body-style="{ padding: '8px', ...(size.height ? { minHeight: `${Math.max(0, size.height - 28)}px` } : {}) }">
+        <slot/>
       </el-card>
       <Handle
-        v-for="(port, index) in spec.inputs"
-        :id="port.id"
-        :key="port.id"
-        class="nodeHandle target"
-        type="target"
-        :position="Position.Left"
-        :style="{ top: `${((index + 1) / (spec.inputs.length + 1)) * 100}%` }"
-        :is-valid-connection="isValidConnection"
-        :title="`${port.label} · ${port.dataType}`">
-        <component :is="connectedIds.has(port.id) ? IconCircleDot : IconCircleDashed" class="handleIcon" :size="18" />
+          v-for="(port, index) in spec.inputs"
+          :id="port.id"
+          :key="port.id"
+          class="nodeHandle target"
+          type="target"
+          :position="Position.Left"
+          :style="{ top: `${((index + 1) / (spec.inputs.length + 1)) * 100}%` }"
+          :is-valid-connection="isValidConnection"
+          :title="`${port.label} · ${port.dataType}`">
+        <component :is="connectedIds.has(port.id) ? IconCircleDot : IconCircleDashed" class="handleIcon" :size="18"/>
       </Handle>
       <Handle
-        v-for="(port, index) in spec.outputs"
-        :id="port.id"
-        :key="port.id"
-        class="nodeHandle source"
-        type="source"
-        :position="Position.Right"
-        :style="{ top: `${((index + 1) / (spec.outputs.length + 1)) * 100}%` }"
-        :is-valid-connection="isValidConnection"
-        :title="`${port.label} · ${port.dataType}`">
-        <component :is="connectedIds.has(port.id) ? IconCircleDot : IconCircleDashed" class="handleIcon" :size="18" />
+          v-for="(port, index) in spec.outputs"
+          :id="port.id"
+          :key="port.id"
+          class="nodeHandle source"
+          type="source"
+          :position="Position.Right"
+          :style="{ top: `${((index + 1) / (spec.outputs.length + 1)) * 100}%` }"
+          :is-valid-connection="isValidConnection"
+          :title="`${port.label} · ${port.dataType}`">
+        <component :is="connectedIds.has(port.id) ? IconCircleDot : IconCircleDashed" class="handleIcon" :size="18"/>
       </Handle>
       <button
-        v-if="spec.resizable"
-        class="resizeCorner nodrag nopan"
-        type="button"
-        aria-label="调整节点大小"
-        @pointerdown.stop.prevent="startResize"
-        @pointermove.stop="moveResize"
-        @pointerup.stop="finishResize"
-        @pointercancel="finishResize"
-        @lostpointercapture="finishResize"
-        @dblclick.stop />
+          v-if="spec.resizable"
+          class="resizeCorner nodrag nopan"
+          type="button"
+          aria-label="调整节点大小"
+          @pointerdown.stop.prevent="startResize"
+          @pointermove.stop="moveResize"
+          @pointerup.stop="finishResize"
+          @pointercancel="finishResize"
+          @lostpointercapture="finishResize"
+          @dblclick.stop/>
     </div>
-    <Teleport v-if="$slots.bottom && composerEligible && composer && composerSelected" :to="'#' + composer.composerTarget">
+    <Teleport v-if="$slots.bottom && composerEligible && composer && composerSelected"
+              :to="'#' + composer.composerTarget">
       <section class="nodeComposerContents nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
-        <slot name="bottom" />
+        <slot name="bottom"/>
       </section>
     </Teleport>
-    <Teleport v-if="$slots.detail && composerEligible && composer && composerSelected" :to="'#' + composer.extrasTarget">
+    <Teleport v-if="$slots.detail && composerEligible && composer && composerSelected"
+              :to="'#' + composer.extrasTarget">
       <section class="nodeDrawerContents nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
-        <slot name="detail" />
+        <slot name="detail"/>
       </section>
     </Teleport>
     <div
-      v-if="$slots.bottom && (!composerEligible || !composer) && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
-      :id="`node-panel-${id}`"
-      class="nodeBottomPanel nodrag nopan nowheel"
-      :style="panelStyle"
-      @keydown.esc.stop="bottomPanelMode === 'manual' && (bottomPanelOpen = false)"
-      @pointerdown.stop
-      @dblclick.stop
-      @wheel.stop>
+        v-if="$slots.bottom && (!composerEligible || !composer) && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
+        :id="`node-panel-${id}`"
+        class="nodeBottomPanel nodrag nopan nowheel"
+        :style="panelStyle"
+        @keydown.esc.stop="bottomPanelMode === 'manual' && (bottomPanelOpen = false)"
+        @pointerdown.stop
+        @dblclick.stop
+        @wheel.stop>
       <header v-if="bottomPanelMode === 'manual'" class="panelHeading">
         <strong>{{ data.label }} · {{ bottomPanelLabel }}</strong>
         <el-button text size="small" aria-label="关闭编辑面板" @click.stop="bottomPanelOpen = false">收起</el-button>
       </header>
-      <slot name="bottom" />
+      <slot name="bottom"/>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { Handle, Position, useVueFlow, type Connection } from "@vue-flow/core";
-import { IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash } from "@tabler/icons-vue";
-import { specOf, type H3NodeData, type NodeType } from "./nodeSpecs";
-import { legacyMediaTemplateWidth } from "./canvasModel";
-import { canvasNodeActionsKey } from "./canvasContext";
-import { canvasComposerKey } from './composerContext';
-import { generationDurationLabel, type GenerationTiming } from "@h3-video/shared/generationTiming";
+import {computed, inject, onBeforeUnmount, ref, shallowRef, watch} from "vue";
+import {Handle, Position, useVueFlow, type Connection} from "@vue-flow/core";
+import {IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash} from "@tabler/icons-vue";
+import {specOf, type H3NodeData, type NodeType} from "./nodeSpecs";
+import {legacyMediaTemplateWidth} from "./canvasModel";
+import {canvasNodeActionsKey} from "./canvasContext";
+import {canvasComposerKey} from './composerContext';
+import {generationDurationLabel, type GenerationTiming} from "@h3-video/shared/generationTiming";
 
 const props = withDefaults(defineProps<{
   id: string;
@@ -123,14 +132,18 @@ const props = withDefaults(defineProps<{
   mediaBleed?: boolean;
   mediaAdaptive?: boolean;
   mediaBorderless?: boolean;
-}>(), { bottomPanelMode: 'selected', bottomPanelLabel: '编辑', mediaBorderless: true });
+}>(), {bottomPanelMode: 'selected', bottomPanelLabel: '编辑', mediaBorderless: true});
 const timingNow = ref(Date.now());
 let timingClock: ReturnType<typeof setInterval> | undefined;
 watch(() => props.statusTimingStatus === 'running' && !!props.statusTiming?.runStartedAt, active => {
   if (timingClock) clearInterval(timingClock);
-  timingClock = active ? setInterval(() => { timingNow.value = Date.now(); }, 1000) : undefined;
-}, { immediate: true });
-onBeforeUnmount(() => { if (timingClock) clearInterval(timingClock); });
+  timingClock = active ? setInterval(() => {
+    timingNow.value = Date.now();
+  }, 1000) : undefined;
+}, {immediate: true});
+onBeforeUnmount(() => {
+  if (timingClock) clearInterval(timingClock);
+});
 const statusTimingLabel = computed(() => generationDurationLabel(props.statusTiming, props.statusTimingStatus || 'succeeded', timingNow.value));
 const flow = useVueFlow();
 const actions = inject(canvasNodeActionsKey, undefined);
@@ -153,15 +166,17 @@ const hasUserSizedWidth = computed(() => {
   // those legacy defaults follow the media's own dimensions.
   const legacyWidth = legacyMediaTemplateWidth(props.nodeType);
   return Number.isFinite(savedWidth) && savedWidth > 0
-    && Math.abs(savedWidth - spec.value.width) > 1
-    && Math.abs(savedWidth - (legacyWidth || spec.value.width)) > 1;
+      && Math.abs(savedWidth - spec.value.width) > 1
+      && Math.abs(savedWidth - (legacyWidth || spec.value.width)) > 1;
 });
 const autoMediaSize = computed(() => !!props.mediaAdaptive && !hasUserSizedWidth.value);
 const nodeStyle = computed(() => autoMediaSize.value
-  ? { width: 'fit-content', maxWidth: 'min(72vw, 180px)' }
-  : { width: `${size.value.width}px`, ...(size.value.height?{height:`${size.value.height}px`}:{}) });
-const bottomPanelOpen = defineModel<boolean>('panelOpen', { default: false });
-watch(nodeSelected, selected => { if (!selected) bottomPanelOpen.value = false; });
+    ? {width: 'fit-content', maxWidth: 'min(72vw, 180px)'}
+    : {width: `${size.value.width}px`, ...(size.value.height ? {height: `${size.value.height}px`} : {})});
+const bottomPanelOpen = defineModel<boolean>('panelOpen', {default: false});
+watch(nodeSelected, selected => {
+  if (!selected) bottomPanelOpen.value = false;
+});
 watch(bottomPanelOpen, open => {
   if (!open || props.bottomPanelMode !== 'manual') return;
   const node = flow.findNode(props.id);
@@ -178,20 +193,35 @@ const panelStyle = computed(() => {
   const height = Math.min(560, window.innerHeight - 120);
   const left = Math.max(16, Math.min(point.x, window.innerWidth - width * zoom - 16));
   const top = Math.max(80, Math.min(point.y + (node.dimensions.height + 12) * zoom, window.innerHeight - height - 16));
-  return { left: `${(left - point.x) / zoom}px`, top: `${(top - point.y) / zoom}px`, width: `${width}px`, maxHeight: `${height / zoom}px`, overflowY: 'auto' as const };
+  return {
+    left: `${(left - point.x) / zoom}px`,
+    top: `${(top - point.y) / zoom}px`,
+    width: `${width}px`,
+    maxHeight: `${height / zoom}px`,
+    overflowY: 'auto' as const
+  };
 });
 const editing = ref(false);
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();
+
 function savedStyleSize(axis: 'width' | 'height') {
   const style = flow.findNode(props.id)?.style;
   return style && typeof style === 'object' ? Number.parseFloat(String(style[axis] || '')) : NaN;
 }
+
 const size = ref({
   width: Number(props.data.width) || savedStyleSize('width') || spec.value.width,
   height: Number(props.data.height) || savedStyleSize('height') || 0,
 });
-const sizing = shallowRef<{ startX: number; startY: number; width: number; height: number; pointerId: number; node: HTMLElement }>();
+const sizing = shallowRef<{
+  startX: number;
+  startY: number;
+  width: number;
+  height: number;
+  pointerId: number;
+  node: HTMLElement
+}>();
 const connectedIds = computed(() => {
   const ids = new Set<string>();
   for (const edge of flow.getEdges.value) {
@@ -222,7 +252,7 @@ function openMenu(event: MouseEvent) {
 }
 
 function startEdit() {
-  if(props.data.agentManaged)return;
+  if (props.data.agentManaged) return;
   labelDraft.value = props.data.label;
   editing.value = true;
   requestAnimationFrame(() => labelInput.value?.select());
@@ -231,7 +261,7 @@ function startEdit() {
 function commitLabel() {
   if (!editing.value) return;
   const label = labelDraft.value.trim();
-  if (label && label !== props.data.label) flow.updateNodeData(props.id, { label });
+  if (label && label !== props.data.label) flow.updateNodeData(props.id, {label});
   editing.value = false;
 }
 
@@ -254,15 +284,15 @@ function moveResize(event: PointerEvent) {
   const zoom = flow.viewport.value.zoom || 1;
   const width = Math.max(spec.value.width, Math.round(state.width + (event.clientX - state.startX) / zoom));
   const height = Math.max(80, Math.round(state.height + (event.clientY - state.startY) / zoom));
-  size.value = { width, height };
-  flow.updateNode(props.id, { style: { width: `${width}px` } });
+  size.value = {width, height};
+  flow.updateNode(props.id, {style: {width: `${width}px`}});
 }
 
 function finishResize() {
   const state = sizing.value;
   if (!state) return;
   sizing.value = undefined;
-  flow.updateNodeData(props.id, { width: size.value.width, height: size.value.height });
+  flow.updateNodeData(props.id, {width: size.value.width, height: size.value.height});
 }
 </script>
 
@@ -372,8 +402,11 @@ function finishResize() {
   opacity: 0;
   transition: opacity .12s ease;
 }
+
 .nodeSkeleton .titleBar:hover .statusTiming,
-.nodeSkeleton .titleBar:focus-within .statusTiming { opacity: 1; }
+.nodeSkeleton .titleBar:focus-within .statusTiming {
+  opacity: 1;
+}
 
 .nodeSkeleton .nodeActions {
   grid-area: 1 / 3;
@@ -399,7 +432,10 @@ function finishResize() {
   margin: 0;
   padding: 0;
 }
-.nodeSkeleton.composer .nodeActions :deep(.panelToggle) { display: none; }
+
+.nodeSkeleton.composer .nodeActions :deep(.panelToggle) {
+  display: none;
+}
 
 .nodeSkeleton .nodeActions :deep(.panelToggle) {
   width: auto;
@@ -422,22 +458,82 @@ function finishResize() {
 .nodeSkeleton .contentCard.selected {
   border-color: color-mix(in srgb, var(--el-color-primary) 55%, var(--el-border-color));
 }
-.nodeSkeleton.mediaBleed .titleBar{position:absolute;z-index:6;left:8px;right:8px;top:8px;min-height:28px;padding:0;pointer-events:auto}
-.nodeSkeleton.mediaBleed .titleIcon,.nodeSkeleton.mediaBleed .labelText,.nodeSkeleton.mediaBleed .titleDetail{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.nodeSkeleton.mediaBleed .nodeActions{position:absolute;top:0;right:0;grid-area:auto;justify-self:end;padding:2px;border-radius:7px;background:#111b26dd;pointer-events:auto}
-.nodeSkeleton.mediaBleed .contentCard{overflow:hidden;border-radius:10px}
-.nodeSkeleton.borderlessMedia .contentCard{border-color:transparent;background:transparent;box-shadow:none}
-.nodeSkeleton.borderlessMedia.selected .contentCard{outline:2px solid var(--el-color-primary);outline-offset:2px}
-.nodeSkeleton.mediaBleed :deep(.el-card__body){padding:0!important}
-.nodeSkeleton.mediaBleed.mediaAdaptive .contentCard{width:100%}
-.nodeSkeleton.mediaBleed.mediaAdaptive :deep(.el-card__body){width:100%}
-.nodeSkeleton.mediaUserSized :deep(.assetMedia img),.nodeSkeleton.mediaUserSized :deep(.assetMedia video),.nodeSkeleton.mediaUserSized :deep(.imageMediaCard>img),.nodeSkeleton.mediaUserSized :deep(.imageStackSheet.front img),.nodeSkeleton.mediaUserSized :deep(.videoResultPreview>img),.nodeSkeleton.mediaUserSized :deep(.videoResultPreview>video){max-width:100%;max-height:min(68vh,560px)}
-.nodeSkeleton.mediaBleed .statusTiming{display:none}
+
+.nodeSkeleton.mediaBleed .titleBar {
+  position: absolute;
+  z-index: 6;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  min-height: 28px;
+  padding: 0;
+  pointer-events: auto
+}
+
+.nodeSkeleton.mediaBleed .titleIcon, .nodeSkeleton.mediaBleed .labelText, .nodeSkeleton.mediaBleed .titleDetail {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%)
+}
+
+.nodeSkeleton.mediaBleed .nodeActions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  grid-area: auto;
+  justify-self: end;
+  padding: 2px;
+  border-radius: 7px;
+  background: #111b26dd;
+  pointer-events: auto
+}
+
+.nodeSkeleton.mediaBleed .contentCard {
+  overflow: hidden;
+  border-radius: 10px
+}
+
+.nodeSkeleton.borderlessMedia .contentCard {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none
+}
+
+.nodeSkeleton.borderlessMedia.selected .contentCard {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px
+}
+
+.nodeSkeleton.mediaBleed :deep(.el-card__body) {
+  padding: 0 !important
+}
+
+.nodeSkeleton.mediaBleed.mediaAdaptive .contentCard {
+  width: 100%
+}
+
+.nodeSkeleton.mediaBleed.mediaAdaptive :deep(.el-card__body) {
+  width: 100%
+}
+
+.nodeSkeleton.mediaUserSized :deep(.assetMedia img), .nodeSkeleton.mediaUserSized :deep(.assetMedia video), .nodeSkeleton.mediaUserSized :deep(.imageMediaCard>img), .nodeSkeleton.mediaUserSized :deep(.imageStackSheet.front img), .nodeSkeleton.mediaUserSized :deep(.videoResultPreview>img), .nodeSkeleton.mediaUserSized :deep(.videoResultPreview>video) {
+  max-width: 100%;
+  max-height: min(68vh, 560px)
+}
+
+.nodeSkeleton.mediaBleed .statusTiming {
+  display: none
+}
+
 .nodeSkeleton.lowZoom:not(.selected) :deep(.candidateStrip),
 .nodeSkeleton.lowZoom:not(.selected) :deep(.mediaVersion),
 .nodeSkeleton.lowZoom:not(.selected) :deep(.mediaTiming:not(.always)),
 .nodeSkeleton.lowZoom:not(.selected) :deep(.imageTime:not(.always)),
-.nodeSkeleton.lowZoom:not(.selected) :deep(.sourceTiming){display:none}
+.nodeSkeleton.lowZoom:not(.selected) :deep(.sourceTiming) {
+  display: none
+}
 
 .nodeSkeleton :deep(.el-card__body) {
   overflow: hidden;
@@ -511,6 +607,7 @@ function finishResize() {
     display: flex;
     opacity: 1;
   }
+
   .nodeSkeleton .titleDetail {
     display: none;
   }

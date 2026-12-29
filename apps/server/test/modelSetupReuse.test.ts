@@ -1,3 +1,4 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +38,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
+async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {body=await fixtureCanvasCommand(runtime.url,path,body,method);
   const response = await fetch(runtime.url + path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...await response.json() };
 }

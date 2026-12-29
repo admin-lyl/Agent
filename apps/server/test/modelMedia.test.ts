@@ -24,6 +24,46 @@ let videoStatusResult: Record<string, unknown> | undefined;
 let videoStatusHttp = 200;
 const firstFramePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6X8AAAAASUVORK5CYII=", "base64");
 
+test('stopping during reference preparation prevents dispatch and refresh cannot restart it', async () => {
+  let release!: () => void, entered!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const controller = new AbortController();
+  const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }),
+    readReference: async () => { entered(); await blocked; return { content: firstFramePng, name: 'ref.png' }; },
+    writeAsset: async () => 'unused' });
+  store.addModel('test-image-provider', { displayName: 'Qwen', modelKey: 'Qwen/Qwen-Image-Edit', enabled: true,
+    routes: [{ taskType: 'image', adapterType: 'siliconflow-image', params: {}, enabled: true }] }, 'guarded-qwen');
+  const input = { clientRequestId: 'stopped-before-dispatch', taskType: 'image', modelId: 'guarded-qwen',
+    projectId: 'project', canvasId: 'canvas', nodeId: 'guarded', prompt: 'a bridge', params: { count: 2 }, images: [{ url: '/ref.png' }] };
+  const pending = media.submit(input, { signal: controller.signal });
+  await ready; controller.abort(); release();
+  await pending.catch(() => undefined);
+  const job = media.findByRequestId(input.clientRequestId)!;
+  expect(job.status).toBe('failed');
+  expect(job.errorCode).toBe('MEDIA_DISPATCH_STOPPED');
+  expect(submitted).toBe(0);
+  await media.refresh(job.jobId);
+  expect(() => media.completeImages(job.jobId)).toThrow('原流程');
+  for (let i = 0; i < 10 && media.hasPendingWork(); i++) await Bun.sleep(5);
+  expect(submitted).toBe(0);
+});
+
+test('a stopped image batch saves the accepted result and does not dispatch its next image', async () => {
+  const controller = new AbortController();
+  store.addModel('test-image-provider', { displayName: 'Qwen', modelKey: 'Qwen/Qwen-Image', enabled: true,
+    routes: [{ taskType: 'image', adapterType: 'siliconflow-image', params: {}, enabled: true }] }, 'guarded-qwen');
+  const media = createModelMedia({ store, findProject: () => ({ id: 'project', directory }),
+    readReference: async () => { throw Error('unused'); }, writeAsset: async () => { controller.abort(); return 'saved.png'; } });
+  const job = await media.submit({ clientRequestId: 'stop-between-images', taskType: 'image', modelId: 'guarded-qwen',
+    projectId: 'project', canvasId: 'canvas', nodeId: 'guarded', prompt: 'a bridge', params: { count: 2 } }, { signal: controller.signal });
+  expect(job.status).toBe('failed');
+  expect(job.assets).toHaveLength(1);
+  expect(submitted).toBe(1);
+  await media.refresh(job.jobId);
+  expect(submitted).toBe(1);
+});
+
 beforeEach(() => {
   submitted = 0;
   videoPolled = 0;

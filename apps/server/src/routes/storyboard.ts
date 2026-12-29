@@ -1,39 +1,65 @@
-import { textModelSupportsImages } from '@h3-video/shared/creationAttachments';
-import type { Database } from "bun:sqlite";
+import {textModelSupportsImages} from '@h3-video/shared/creationAttachments';
+import type {Database} from "bun:sqlite";
 import express from "express";
-import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import type { ApplicationContext } from "../infrastructure/applicationContext";
-import { applyStoryboardContinuity, confirmedStoryboardSchema, heuristicStoryboard, requestH3Storyboard, storyboardPlanSchema } from "../infrastructure/applicationContext";
-import { attachmentIdsSchema } from '../modules/assets/creationAttachments';
-import { modelError } from "../modules/models/modelStore";
-import { analysisInstruction, executionSource, generateStructuredText, generatedAnalysisSchema, generatedPlanSchema, planningInstruction, structuredOutputError } from "../modules/models/modelText";
-import { distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "../modules/storyboard/storyboardBrief";
+import {randomUUID} from "node:crypto";
+import {z} from "zod";
+import type {ApplicationContext} from "../infrastructure/applicationContext";
+import {confirmedStoryboardSchema, storyboardPlanSchema} from "../modules/storyboard/schema";
+import {applyStoryboardContinuity, heuristicStoryboard} from "../modules/storyboard/planning";
+import {requestH3Storyboard} from "../modules/storyboard/adapters/h3Storyboard";
+import {attachmentIdsSchema} from '../modules/assets/creationAttachments';
+import {modelError} from "../modules/models/modelStore";
+import {
+    analysisInstruction,
+    executionSource,
+    generateStructuredText,
+    generatedAnalysisSchema,
+    generatedPlanSchema,
+    planningInstruction,
+    structuredOutputError
+} from "../modules/models/modelText";
+import {distributeShotDurations, modelDurationFor, parseStoryboardBrief} from "../modules/storyboard/storyboardBrief";
+
 export function installStoryboardRoutes(app: express.Express, database: Database, context: ApplicationContext) {
-    const { tracked, modelStore, creationAttachments } = context;
+    const {tracked, modelStore, creationAttachments} = context;
     app.post("/api/storyboard/analyze", tracked(async (req, res, next) => {
         try {
-            const input = z.object({ prompt: z.string().trim().min(1).max(12000), attachmentIds: attachmentIdsSchema.optional(), useAttachmentImages: z.boolean().optional() }).parse(req.body);
+            const input = z.object({
+                prompt: z.string().trim().min(1).max(12000),
+                attachmentIds: attachmentIdsSchema.optional(),
+                useAttachmentImages: z.boolean().optional()
+            }).parse(req.body);
             const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
             const prompt = prepared.prompt;
             const selected = req.body.textMode !== 'rules' && (req.body.textMode === 'model' || req.body.textModelId) ? modelStore.resolve(req.body.textModelId, 'text') : undefined;
-            if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined))
+            if (prepared.images.length && !textModelSupportsImages(selected ? {
+                ...selected.model,
+                routes: [selected.route]
+            } : undefined))
                 throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
             const brief = parseStoryboardBrief(prompt);
             let selectedAnalysis: Record<string, any> | undefined;
-            let analysisSource: Record<string, unknown> = { textMode: "rules", stage: "analyze" };
+            let analysisSource: Record<string, unknown> = {textMode: "rules", stage: "analyze"};
             if (selected) {
                 const release = modelStore.lockText(selected.provider.id);
                 try {
                     analysisSource = executionSource(selected, "analyze");
                     if (selected.route.adapterType === "local-qwen-storyboard") {
-                        const planned = await requestH3Storyboard({ prompt }, selected.provider.timeoutMs, selected, true);
+                        const planned = await requestH3Storyboard({prompt}, selected.provider.timeoutMs, selected, true);
                         if (!planned)
                             throw modelError("MODEL_NOT_READY", "本地 Qwen 未返回分析结果，请检查服务或更换模型", 502);
-                        selectedAnalysis = { detected: { ...brief.settings, title: planned.title, shotCount: planned.shots.length }, storyBible: undefined };
-                    }
-                    else {
-                        const response = await generateStructuredText(selected, analysisInstruction, { prompt, explicitShots: brief.explicitShots }, { images: prepared.images });
+                        selectedAnalysis = {
+                            detected: {
+                                ...brief.settings,
+                                title: planned.title,
+                                shotCount: planned.shots.length
+                            }, storyBible: undefined
+                        };
+                    } else {
+                        const response = await generateStructuredText(selected, analysisInstruction, {
+                            prompt,
+                            explicitShots: brief.explicitShots
+                        }, {images: prepared.images});
                         const validated = generatedAnalysisSchema.safeParse(response);
                         if (!validated.success)
                             throw structuredOutputError("创作分析", validated.error.issues);
@@ -41,16 +67,15 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                     }
                     if (!selectedAnalysis.detected || typeof selectedAnalysis.detected !== "object")
                         throw modelError("STRUCTURED_OUTPUT_INVALID", "模型分析缺少 detected 结构", 502);
-                    const detected = { ...brief.settings, ...selectedAnalysis.detected };
+                    const detected = {...brief.settings, ...selectedAnalysis.detected};
                     if (brief.explicitShots.length) {
                         detected.shotCount = brief.explicitShots.length;
                         detected.explicitShotDurations = true;
                     }
                     if (/时长|\d+\s*秒/.test(prompt))
                         detected.targetDuration = brief.settings.targetDuration;
-                    brief.settings = { ...brief.settings, ...confirmedStoryboardSchema.shape.detected.unwrap().parse(detected) };
-                }
-                finally {
+                    brief.settings = {...brief.settings, ...confirmedStoryboardSchema.shape.detected.unwrap().parse(detected)};
+                } finally {
                     release();
                 }
             }
@@ -84,8 +109,7 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                 },
                 message: brief.explicitShots.length ? "已识别创作要求和分镜时间表" : "已识别创作要求",
             });
-        }
-        catch (error) {
+        } catch (error) {
             next(error);
         }
     }));
@@ -95,7 +119,10 @@ export function installStoryboardRoutes(app: express.Express, database: Database
             const selected = input.textMode !== "rules" && (input.textMode === "model" || input.textModelId) ? modelStore.resolve(input.textModelId, "text") : undefined;
             const prepared = creationAttachments.prepare(input.attachmentIds, input.prompt, undefined, input.useAttachmentImages !== false);
             input.prompt = prepared.prompt;
-            if (prepared.images.length && !textModelSupportsImages(selected ? { ...selected.model, routes: [selected.route] } : undefined))
+            if (prepared.images.length && !textModelSupportsImages(selected ? {
+                ...selected.model,
+                routes: [selected.route]
+            } : undefined))
                 throw modelError('VISION_UNSUPPORTED', '当前文字模型不支持识图，请更换模型或关闭「使用图片参考」');
             let planned: Awaited<ReturnType<typeof requestH3Storyboard>> = null;
             if (selected) {
@@ -104,30 +131,64 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                     if (selected.route.adapterType === "local-qwen-storyboard")
                         planned = await requestH3Storyboard(input, selected.provider.timeoutMs, selected);
                     else {
-                        const response = await generateStructuredText(selected, planningInstruction, { ...input, brief: parseStoryboardBrief(input.prompt, input), confirmedBrief: req.body.confirmedBrief }, { images: prepared.images });
+                        const response = await generateStructuredText(selected, planningInstruction, {
+                            ...input,
+                            brief: parseStoryboardBrief(input.prompt, input),
+                            confirmedBrief: req.body.confirmedBrief
+                        }, {images: prepared.images});
                         const validated = generatedPlanSchema.safeParse(response);
                         if (!validated.success)
                             throw structuredOutputError("分镜", validated.error.issues);
                         const data = validated.data;
-                        planned = { title: data.title, source: selected.provider.name, model: selected.model.displayName, duration: input.duration || 15, ratio: input.ratio || "16:9", style: input.style || "电影感", shots: data.shots.map((shot) => ({ ...shot, id: randomUUID(), script: shot.script || shot.videoPrompt || shot.prompt || "", videoPrompt: shot.videoPrompt || shot.prompt || shot.script || "", prompt: shot.videoPrompt || shot.prompt || shot.script || "", duration: shot.duration || (input.duration || 15) / data.shots.length, camera: shot.camera || "中景", narration: shot.narration || "", narrationRole: String(shot.narrationRole || ""), overlayText: String(shot.overlayText || ""), audioCue: String(shot.audioCue || ""), transition: String(shot.transition || ""), characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [], location: String(shot.location || ""), startState: shot.startState || "", action: shot.action || shot.script || "", endState: shot.endState || "", storyBeat: String(shot.storyBeat || shot.script || ""), subtitle: String(shot.subtitle || ""), screenText: String(shot.screenText || ""), continuityFrom: String(shot.continuityFrom || ""), continuityNotes: String(shot.continuityNotes || ""), effectiveVideoPrompt: "" })) };
+                        planned = {
+                            title: data.title,
+                            source: selected.provider.name,
+                            model: selected.model.displayName,
+                            duration: input.duration || 15,
+                            ratio: input.ratio || "16:9",
+                            style: input.style || "电影感",
+                            shots: data.shots.map((shot) => ({
+                                ...shot,
+                                id: randomUUID(),
+                                script: shot.script || shot.videoPrompt || shot.prompt || "",
+                                videoPrompt: shot.videoPrompt || shot.prompt || shot.script || "",
+                                prompt: shot.videoPrompt || shot.prompt || shot.script || "",
+                                duration: shot.duration || (input.duration || 15) / data.shots.length,
+                                camera: shot.camera || "中景",
+                                narration: shot.narration || "",
+                                narrationRole: String(shot.narrationRole || ""),
+                                overlayText: String(shot.overlayText || ""),
+                                audioCue: String(shot.audioCue || ""),
+                                transition: String(shot.transition || ""),
+                                characters: Array.isArray(shot.characters) ? shot.characters.filter((item): item is string => typeof item === "string") : [],
+                                location: String(shot.location || ""),
+                                startState: shot.startState || "",
+                                action: shot.action || shot.script || "",
+                                endState: shot.endState || "",
+                                storyBeat: String(shot.storyBeat || shot.script || ""),
+                                subtitle: String(shot.subtitle || ""),
+                                screenText: String(shot.screenText || ""),
+                                continuityFrom: String(shot.continuityFrom || ""),
+                                continuityNotes: String(shot.continuityNotes || ""),
+                                effectiveVideoPrompt: ""
+                            }))
+                        };
                     }
                     if (!planned)
                         throw modelError("MODEL_NOT_READY", "所选文本模型未返回分镜结果，请重试或主动更换模型", 502);
                     planned.model = selected.model.displayName;
                     planned.source = selected.provider.name;
-                }
-                finally {
+                } finally {
                     release();
                 }
-            }
-            else if (input.textMode !== "rules")
+            } else if (input.textMode !== "rules")
                 planned = await requestH3Storyboard(input);
             const brief = parseStoryboardBrief(input.prompt, input);
             const base = planned ?? heuristicStoryboard(input);
             if (input.textMode === "rules")
                 base.source = "本地规则规划（用户选择）";
             if (brief.explicitShots.length) {
-                const fallbackShots = heuristicStoryboard({ ...input, shots: brief.explicitShots.length }).shots;
+                const fallbackShots = heuristicStoryboard({...input, shots: brief.explicitShots.length}).shots;
                 base.shots = brief.explicitShots.map((authored, index) => {
                     const shot = base.shots[index] || fallbackShots[index]!;
                     const generatedPrompt = shot.videoPrompt || shot.prompt;
@@ -177,8 +238,7 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                         transition: authored.transition,
                     };
                 });
-            }
-            else {
+            } else {
                 if (base.shots.length !== (input.shots || base.shots.length)) {
                     if (selected)
                         throw modelError("STRUCTURED_OUTPUT_INVALID", "模型返回的镜头数量与要求不一致，请重新规划", 502);
@@ -200,7 +260,10 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                     ...continuous,
                     textMode: selected ? "model" : input.textMode || "rules",
                     textModelId: selected?.model.id,
-                    executionSource: selected ? executionSource(selected, "plan") : { textMode: planned ? "model" : "rules", stage: "plan" },
+                    executionSource: selected ? executionSource(selected, "plan") : {
+                        textMode: planned ? "model" : "rules",
+                        stage: "plan"
+                    },
                     title: brief.settings.title || continuous.title,
                     duration: brief.settings.targetDuration,
                     ratio: brief.settings.ratio,
@@ -215,8 +278,7 @@ export function installStoryboardRoutes(app: express.Express, database: Database
                 },
                 message: selected ? selected.model.displayName + " 分镜规划完成" : planned ? "本地 Qwen 分镜规划完成" : "已使用本地规则生成可编辑分镜",
             });
-        }
-        catch (error) {
+        } catch (error) {
             next(error);
         }
     }));

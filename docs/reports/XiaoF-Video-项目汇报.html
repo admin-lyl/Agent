@@ -1,307 +1,1163 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#102027">
-  <title>XiaoF Video｜项目功能汇报</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #102027;
-      --panel: #172a32;
-      --panel-strong: #1d343d;
-      --line: #34505a;
-      --text: #f2f6f3;
-      --muted: #b2c4c7;
-      --accent: #79d8d1;
-      --accent-dark: #173c40;
-      --warm: #ebbe87;
-      --radius: 18px;
-      --max: 1240px;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; line-height: 1.7; }
-    a { color: inherit; }
-    button { font: inherit; }
-    img { display: block; max-width: 100%; }
-    ::selection { background: #79d8d1; color: #102027; }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-    .skip { position: absolute; left: 12px; top: -80px; z-index: 100; padding: 10px 16px; background: var(--accent); color: var(--bg); }
-    .skip:focus { top: 12px; }
-    .shell { width: min(calc(100% - 64px), var(--max)); margin-inline: auto; }
-    .site-header { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid rgba(121,216,209,.2); background: rgba(16,32,39,.95); backdrop-filter: blur(16px); }
-    .header-inner { min-height: 76px; display: flex; align-items: center; gap: 28px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; flex: none; text-decoration: none; font-weight: 800; letter-spacing: -.04em; font-size: 21px; }
-    .brand-mark { width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--accent); border-radius: 9px; color: var(--accent); font-size: 16px; line-height: 1; }
-    .brand small { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: 0; margin-left: 4px; }
-    .main-nav { display: flex; gap: 26px; margin-left: auto; }
-    .main-nav a { color: var(--muted); text-decoration: none; font-size: 14px; white-space: nowrap; }
-    .main-nav a:hover { color: var(--accent); }
-    .print-button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; color: var(--text); background: transparent; cursor: pointer; white-space: nowrap; }
-    .print-button:hover { border-color: var(--accent); background: var(--accent-dark); }
-    main > section { scroll-margin-top: 105px; }
-    .hero { padding: 78px 0 76px; position: relative; overflow: hidden; }
-    .hero::before { content: ""; position: absolute; width: 680px; height: 680px; top: -390px; right: -180px; border: 1px solid rgba(121,216,209,.2); border-radius: 50%; pointer-events: none; }
-    .hero-copy { max-width: 850px; position: relative; }
-    .hero-label { margin: 0 0 18px; color: var(--accent); font-size: 15px; letter-spacing: .12em; font-weight: 700; }
-    h1, h2, h3, p { margin-top: 0; }
-    h1 { font-size: clamp(42px, 6vw, 84px); line-height: 1.14; letter-spacing: -.06em; margin-bottom: 26px; }
-    .hero-lede { max-width: 680px; color: var(--muted); font-size: clamp(17px, 1.6vw, 21px); margin-bottom: 32px; }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .action { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 20px; border-radius: 10px; font-weight: 700; text-decoration: none; }
-    .action-primary { background: var(--accent); color: #102027; }
-    .action-primary:hover { background: #9be7df; }
-    .action-secondary { border: 1px solid var(--line); color: var(--text); }
-    .action-secondary:hover { border-color: var(--accent); }
-    .hero-visual { margin-top: 60px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); box-shadow: 0 32px 80px rgba(0,0,0,.2); }
-    .hero-visual img { width: 100%; aspect-ratio: 16 / 8.6; object-fit: cover; object-position: center top; }
-    .visual-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-    .visual-bar strong { color: var(--accent); font-weight: 700; }
-    .section { padding: 96px 0; border-top: 1px solid var(--line); }
-    .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 38px; }
-    .section-heading h2 { font-size: clamp(30px, 3.2vw, 46px); line-height: 1.2; letter-spacing: -.04em; margin: 0; }
-    .section-heading p { max-width: 480px; margin: 0; color: var(--muted); font-size: 16px; }
-    .overview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .overview-item { min-height: 224px; padding: 26px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-    .overview-item .num { display: block; color: var(--accent); font-size: 14px; font-weight: 800; margin-bottom: 30px; }
-    .overview-item h3 { font-size: 23px; margin-bottom: 10px; }
-    .overview-item p { color: var(--muted); margin: 0; font-size: 15px; }
-    .features-list { display: grid; gap: 22px; }
-    .feature { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 42px; align-items: center; padding: 36px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-    .feature:nth-child(even) { grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); }
-    .feature:nth-child(even) .feature-media { order: -1; }
-    .feature-index { color: var(--accent); font-weight: 800; font-size: 14px; letter-spacing: .08em; }
-    .feature h3 { font-size: clamp(25px, 2.4vw, 34px); line-height: 1.25; letter-spacing: -.03em; margin: 16px 0; }
-    .feature p { color: var(--muted); margin: 0 0 16px; }
-    .feature ul { padding-left: 1.2em; margin: 0; color: var(--text); font-size: 15px; }
-    .feature li + li { margin-top: 8px; }
-    .feature-media { min-width: 0; overflow: hidden; border-radius: 12px; border: 1px solid var(--line); background: #0c161b; }
-    .feature-media img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: center top; }
-    .feature-media figcaption { padding: 9px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
-    figure { margin: 0; }
-    .assistant-panel { min-height: 280px; display: grid; align-content: center; gap: 10px; padding: 26px; border: 1px solid var(--line); border-radius: 12px; background: #102329; }
-    .assistant-panel div { display: flex; gap: 14px; align-items: center; border-bottom: 1px solid var(--line); padding: 10px 0; font-weight: 700; }
-    .assistant-panel div:last-child { border-bottom: 0; }
-    .assistant-panel span { color: var(--accent); font-size: 13px; }
-    .delivery-panel { min-height: 280px; padding: 28px; border: 1px solid var(--line); border-radius: 12px; background: #102329; display: grid; align-content: center; }
-    .delivery-panel .film { width: min(100%, 420px); aspect-ratio: 16 / 9; margin: auto; border: 1px solid #517078; border-radius: 11px; display: grid; place-items: center; background: #1c333b; }
-    .delivery-panel .play { width: 66px; height: 66px; border: 2px solid var(--accent); border-radius: 50%; display: grid; place-items: center; color: var(--accent); font-size: 25px; padding-left: 4px; }
-    .delivery-panel p { text-align: center; color: var(--muted); margin: 16px 0 0; font-size: 13px; }
-    .workflow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-    .step { border-top: 2px solid var(--accent); padding: 22px 12px 0 0; }
-    .step span { color: var(--accent); font-size: 13px; font-weight: 800; }
-    .step h3 { font-size: 20px; margin: 14px 0 10px; }
-    .step p { font-size: 14px; color: var(--muted); margin: 0; }
-    .architecture { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-    .architecture div { border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; background: var(--panel); }
-    .architecture strong { display: block; font-size: 17px; margin-bottom: 8px; }
-    .architecture span { color: var(--muted); font-size: 14px; }
-    .note { margin-top: 28px; padding: 20px 24px; border-left: 3px solid var(--warm); background: var(--panel); color: var(--muted); font-size: 14px; }
-    .note strong { color: var(--text); }
-    .issue-intro { max-width: 850px; margin: -12px 0 28px; color: var(--muted); }
-    .issue-groups { display: grid; gap: 18px; }
-    .issue-group { padding: 30px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-    .issue-group-head { display: flex; align-items: baseline; gap: 18px; margin-bottom: 18px; }
-    .issue-group-head span { color: var(--warm); font-size: 13px; font-weight: 800; letter-spacing: .08em; }
-    .issue-group h3 { margin: 0; font-size: 25px; line-height: 1.35; }
-    .issue-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-    .issue-item { padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: #102329; }
-    .issue-item h4 { margin: 0 0 10px; font-size: 18px; line-height: 1.4; }
-    .issue-item p { margin: 0 0 11px; color: var(--muted); font-size: 14px; }
-    .issue-item p:last-child { margin-bottom: 0; }
-    .issue-item strong { color: var(--text); }
-    .issue-item .evidence { padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; overflow-wrap: anywhere; }
-    .issue-item .evidence a { color: var(--accent); text-underline-offset: 3px; }
-    .issue-item code { font-family: Consolas, "Cascadia Code", monospace; }
-    .footer { padding: 34px 0 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-    .footer-inner { display: flex; justify-content: space-between; gap: 24px; }
-    .footer a { text-decoration-color: var(--accent); text-underline-offset: 3px; }
-    @media (max-width: 1000px) {
-      .feature, .feature:nth-child(even) { gap: 24px; padding: 25px; }
-      .architecture { grid-template-columns: repeat(2, 1fr); }
-      .section { padding: 76px 0; }
-    }
-    @media (max-width: 760px) {
-      .shell { width: min(calc(100% - 36px), var(--max)); }
-      .header-inner { min-height: 66px; gap: 12px; }
-      .brand small, .main-nav { display: none; }
-      .print-button { margin-left: auto; }
-      .hero { padding: 60px 0; }
-      .hero-visual { margin-top: 42px; }
-      .section-heading { display: block; }
-      .section-heading p { margin-top: 15px; }
-      .overview { grid-template-columns: 1fr; }
-      .overview-item { min-height: 0; }
-      .overview-item .num { margin-bottom: 14px; }
-      .feature, .feature:nth-child(even) { grid-template-columns: 1fr; gap: 24px; }
-      .feature:nth-child(even) .feature-media { order: 0; }
-      .workflow { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 26px; }
-      .issue-list { grid-template-columns: 1fr; }
-      .issue-group { padding: 22px; }
-    }
-    @media (max-width: 480px) {
-      .brand { font-size: 18px; }
-      .brand-mark { width: 30px; height: 30px; }
-      .print-button { padding: 0 11px; font-size: 13px; }
-      .hero { padding: 50px 0; }
-      h1 { font-size: 39px; }
-      .hero-visual img { aspect-ratio: 16 / 11; }
-      .section { padding: 62px 0; }
-      .feature { padding: 20px; }
-      .workflow, .architecture { grid-template-columns: 1fr; }
-      .footer-inner { display: block; }
-    }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-    @media print {
-      :root { color-scheme: light; --bg: #fff; --panel: #fff; --panel-strong: #fff; --line: #d8e1e2; --text: #102027; --muted: #42575c; --accent: #087e7d; --accent-dark: #e5f5f2; }
-      html { scroll-behavior: auto; }
-      body { background: #fff; }
-      .site-header, .hero-actions, .skip { display: none !important; }
-      .hero { padding: 20px 0 34px; }
-      .hero::before { display: none; }
-      .hero-visual { margin-top: 26px; box-shadow: none; }
-      .section { padding: 35px 0; }
-      .feature, .overview-item, .architecture div, .step, .hero-visual, .issue-item { break-inside: avoid; }
-      .feature-media, .assistant-panel, .delivery-panel { background: #fff; }
-      .issue-item { background: #fff; }
-      .delivery-panel .film { background: #f3f6f6; }
-      .shell { width: 100%; }
-      .footer { padding-bottom: 0; }
-      @page { size: A4; margin: 14mm; }
-    }
-  </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#102027">
+    <title>XiaoF Video｜项目功能汇报</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #102027;
+            --panel: #172a32;
+            --panel-strong: #1d343d;
+            --line: #34505a;
+            --text: #f2f6f3;
+            --muted: #b2c4c7;
+            --accent: #79d8d1;
+            --accent-dark: #173c40;
+            --warm: #ebbe87;
+            --radius: 18px;
+            --max: 1240px;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html {
+            scroll-behavior: smooth;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+            line-height: 1.7;
+        }
+
+        a {
+            color: inherit;
+        }
+
+        button {
+            font: inherit;
+        }
+
+        img {
+            display: block;
+            max-width: 100%;
+        }
+
+        ::selection {
+            background: #79d8d1;
+            color: #102027;
+        }
+
+        :focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 4px;
+        }
+
+        .skip {
+            position: absolute;
+            left: 12px;
+            top: -80px;
+            z-index: 100;
+            padding: 10px 16px;
+            background: var(--accent);
+            color: var(--bg);
+        }
+
+        .skip:focus {
+            top: 12px;
+        }
+
+        .shell {
+            width: min(calc(100% - 64px), var(--max));
+            margin-inline: auto;
+        }
+
+        .site-header {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            border-bottom: 1px solid rgba(121, 216, 209, .2);
+            background: rgba(16, 32, 39, .95);
+            backdrop-filter: blur(16px);
+        }
+
+        .header-inner {
+            min-height: 76px;
+            display: flex;
+            align-items: center;
+            gap: 28px;
+        }
+
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            flex: none;
+            text-decoration: none;
+            font-weight: 800;
+            letter-spacing: -.04em;
+            font-size: 21px;
+        }
+
+        .brand-mark {
+            width: 32px;
+            height: 32px;
+            display: grid;
+            place-items: center;
+            border: 2px solid var(--accent);
+            border-radius: 9px;
+            color: var(--accent);
+            font-size: 16px;
+            line-height: 1;
+        }
+
+        .brand small {
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0;
+            margin-left: 4px;
+        }
+
+        .main-nav {
+            display: flex;
+            gap: 26px;
+            margin-left: auto;
+        }
+
+        .main-nav a {
+            color: var(--muted);
+            text-decoration: none;
+            font-size: 14px;
+            white-space: nowrap;
+        }
+
+        .main-nav a:hover {
+            color: var(--accent);
+        }
+
+        .print-button {
+            min-height: 44px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 0 16px;
+            color: var(--text);
+            background: transparent;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .print-button:hover {
+            border-color: var(--accent);
+            background: var(--accent-dark);
+        }
+
+        main > section {
+            scroll-margin-top: 105px;
+        }
+
+        .hero {
+            padding: 78px 0 76px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero::before {
+            content: "";
+            position: absolute;
+            width: 680px;
+            height: 680px;
+            top: -390px;
+            right: -180px;
+            border: 1px solid rgba(121, 216, 209, .2);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+
+        .hero-copy {
+            max-width: 850px;
+            position: relative;
+        }
+
+        .hero-label {
+            margin: 0 0 18px;
+            color: var(--accent);
+            font-size: 15px;
+            letter-spacing: .12em;
+            font-weight: 700;
+        }
+
+        h1, h2, h3, p {
+            margin-top: 0;
+        }
+
+        h1 {
+            font-size: clamp(42px, 6vw, 84px);
+            line-height: 1.14;
+            letter-spacing: -.06em;
+            margin-bottom: 26px;
+        }
+
+        .hero-lede {
+            max-width: 680px;
+            color: var(--muted);
+            font-size: clamp(17px, 1.6vw, 21px);
+            margin-bottom: 32px;
+        }
+
+        .hero-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 48px;
+            padding: 10px 20px;
+            border-radius: 10px;
+            font-weight: 700;
+            text-decoration: none;
+        }
+
+        .action-primary {
+            background: var(--accent);
+            color: #102027;
+        }
+
+        .action-primary:hover {
+            background: #9be7df;
+        }
+
+        .action-secondary {
+            border: 1px solid var(--line);
+            color: var(--text);
+        }
+
+        .action-secondary:hover {
+            border-color: var(--accent);
+        }
+
+        .hero-visual {
+            margin-top: 60px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            overflow: hidden;
+            background: var(--panel);
+            box-shadow: 0 32px 80px rgba(0, 0, 0, .2);
+        }
+
+        .hero-visual img {
+            width: 100%;
+            aspect-ratio: 16 / 8.6;
+            object-fit: cover;
+            object-position: center top;
+        }
+
+        .visual-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 12px 18px;
+            border-top: 1px solid var(--line);
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .visual-bar strong {
+            color: var(--accent);
+            font-weight: 700;
+        }
+
+        .section {
+            padding: 96px 0;
+            border-top: 1px solid var(--line);
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: end;
+            justify-content: space-between;
+            gap: 28px;
+            margin-bottom: 38px;
+        }
+
+        .section-heading h2 {
+            font-size: clamp(30px, 3.2vw, 46px);
+            line-height: 1.2;
+            letter-spacing: -.04em;
+            margin: 0;
+        }
+
+        .section-heading p {
+            max-width: 480px;
+            margin: 0;
+            color: var(--muted);
+            font-size: 16px;
+        }
+
+        .overview {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 14px;
+        }
+
+        .overview-item {
+            min-height: 224px;
+            padding: 26px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            background: var(--panel);
+        }
+
+        .overview-item .num {
+            display: block;
+            color: var(--accent);
+            font-size: 14px;
+            font-weight: 800;
+            margin-bottom: 30px;
+        }
+
+        .overview-item h3 {
+            font-size: 23px;
+            margin-bottom: 10px;
+        }
+
+        .overview-item p {
+            color: var(--muted);
+            margin: 0;
+            font-size: 15px;
+        }
+
+        .features-list {
+            display: grid;
+            gap: 22px;
+        }
+
+        .feature {
+            display: grid;
+            grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+            gap: 42px;
+            align-items: center;
+            padding: 36px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            background: var(--panel);
+        }
+
+        .feature:nth-child(even) {
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+        }
+
+        .feature:nth-child(even) .feature-media {
+            order: -1;
+        }
+
+        .feature-index {
+            color: var(--accent);
+            font-weight: 800;
+            font-size: 14px;
+            letter-spacing: .08em;
+        }
+
+        .feature h3 {
+            font-size: clamp(25px, 2.4vw, 34px);
+            line-height: 1.25;
+            letter-spacing: -.03em;
+            margin: 16px 0;
+        }
+
+        .feature p {
+            color: var(--muted);
+            margin: 0 0 16px;
+        }
+
+        .feature ul {
+            padding-left: 1.2em;
+            margin: 0;
+            color: var(--text);
+            font-size: 15px;
+        }
+
+        .feature li + li {
+            margin-top: 8px;
+        }
+
+        .feature-media {
+            min-width: 0;
+            overflow: hidden;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            background: #0c161b;
+        }
+
+        .feature-media img {
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            object-fit: cover;
+            object-position: center top;
+        }
+
+        .feature-media figcaption {
+            padding: 9px 12px;
+            font-size: 12px;
+            color: var(--muted);
+            border-top: 1px solid var(--line);
+        }
+
+        figure {
+            margin: 0;
+        }
+
+        .assistant-panel {
+            min-height: 280px;
+            display: grid;
+            align-content: center;
+            gap: 10px;
+            padding: 26px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #102329;
+        }
+
+        .assistant-panel div {
+            display: flex;
+            gap: 14px;
+            align-items: center;
+            border-bottom: 1px solid var(--line);
+            padding: 10px 0;
+            font-weight: 700;
+        }
+
+        .assistant-panel div:last-child {
+            border-bottom: 0;
+        }
+
+        .assistant-panel span {
+            color: var(--accent);
+            font-size: 13px;
+        }
+
+        .delivery-panel {
+            min-height: 280px;
+            padding: 28px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #102329;
+            display: grid;
+            align-content: center;
+        }
+
+        .delivery-panel .film {
+            width: min(100%, 420px);
+            aspect-ratio: 16 / 9;
+            margin: auto;
+            border: 1px solid #517078;
+            border-radius: 11px;
+            display: grid;
+            place-items: center;
+            background: #1c333b;
+        }
+
+        .delivery-panel .play {
+            width: 66px;
+            height: 66px;
+            border: 2px solid var(--accent);
+            border-radius: 50%;
+            display: grid;
+            place-items: center;
+            color: var(--accent);
+            font-size: 25px;
+            padding-left: 4px;
+        }
+
+        .delivery-panel p {
+            text-align: center;
+            color: var(--muted);
+            margin: 16px 0 0;
+            font-size: 13px;
+        }
+
+        .workflow {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .step {
+            border-top: 2px solid var(--accent);
+            padding: 22px 12px 0 0;
+        }
+
+        .step span {
+            color: var(--accent);
+            font-size: 13px;
+            font-weight: 800;
+        }
+
+        .step h3 {
+            font-size: 20px;
+            margin: 14px 0 10px;
+        }
+
+        .step p {
+            font-size: 14px;
+            color: var(--muted);
+            margin: 0;
+        }
+
+        .architecture {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+        }
+
+        .architecture div {
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 22px;
+            background: var(--panel);
+        }
+
+        .architecture strong {
+            display: block;
+            font-size: 17px;
+            margin-bottom: 8px;
+        }
+
+        .architecture span {
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        .note {
+            margin-top: 28px;
+            padding: 20px 24px;
+            border-left: 3px solid var(--warm);
+            background: var(--panel);
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        .note strong {
+            color: var(--text);
+        }
+
+        .issue-intro {
+            max-width: 850px;
+            margin: -12px 0 28px;
+            color: var(--muted);
+        }
+
+        .issue-groups {
+            display: grid;
+            gap: 18px;
+        }
+
+        .issue-group {
+            padding: 30px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            background: var(--panel);
+        }
+
+        .issue-group-head {
+            display: flex;
+            align-items: baseline;
+            gap: 18px;
+            margin-bottom: 18px;
+        }
+
+        .issue-group-head span {
+            color: var(--warm);
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: .08em;
+        }
+
+        .issue-group h3 {
+            margin: 0;
+            font-size: 25px;
+            line-height: 1.35;
+        }
+
+        .issue-list {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .issue-item {
+            padding: 22px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #102329;
+        }
+
+        .issue-item h4 {
+            margin: 0 0 10px;
+            font-size: 18px;
+            line-height: 1.4;
+        }
+
+        .issue-item p {
+            margin: 0 0 11px;
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        .issue-item p:last-child {
+            margin-bottom: 0;
+        }
+
+        .issue-item strong {
+            color: var(--text);
+        }
+
+        .issue-item .evidence {
+            padding-top: 10px;
+            border-top: 1px solid var(--line);
+            font-size: 12px;
+            overflow-wrap: anywhere;
+        }
+
+        .issue-item .evidence a {
+            color: var(--accent);
+            text-underline-offset: 3px;
+        }
+
+        .issue-item code {
+            font-family: Consolas, "Cascadia Code", monospace;
+        }
+
+        .footer {
+            padding: 34px 0 48px;
+            border-top: 1px solid var(--line);
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .footer-inner {
+            display: flex;
+            justify-content: space-between;
+            gap: 24px;
+        }
+
+        .footer a {
+            text-decoration-color: var(--accent);
+            text-underline-offset: 3px;
+        }
+
+        @media (max-width: 1000px) {
+            .feature, .feature:nth-child(even) {
+                gap: 24px;
+                padding: 25px;
+            }
+
+            .architecture {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .section {
+                padding: 76px 0;
+            }
+        }
+
+        @media (max-width: 760px) {
+            .shell {
+                width: min(calc(100% - 36px), var(--max));
+            }
+
+            .header-inner {
+                min-height: 66px;
+                gap: 12px;
+            }
+
+            .brand small, .main-nav {
+                display: none;
+            }
+
+            .print-button {
+                margin-left: auto;
+            }
+
+            .hero {
+                padding: 60px 0;
+            }
+
+            .hero-visual {
+                margin-top: 42px;
+            }
+
+            .section-heading {
+                display: block;
+            }
+
+            .section-heading p {
+                margin-top: 15px;
+            }
+
+            .overview {
+                grid-template-columns: 1fr;
+            }
+
+            .overview-item {
+                min-height: 0;
+            }
+
+            .overview-item .num {
+                margin-bottom: 14px;
+            }
+
+            .feature, .feature:nth-child(even) {
+                grid-template-columns: 1fr;
+                gap: 24px;
+            }
+
+            .feature:nth-child(even) .feature-media {
+                order: 0;
+            }
+
+            .workflow {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                row-gap: 26px;
+            }
+
+            .issue-list {
+                grid-template-columns: 1fr;
+            }
+
+            .issue-group {
+                padding: 22px;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .brand {
+                font-size: 18px;
+            }
+
+            .brand-mark {
+                width: 30px;
+                height: 30px;
+            }
+
+            .print-button {
+                padding: 0 11px;
+                font-size: 13px;
+            }
+
+            .hero {
+                padding: 50px 0;
+            }
+
+            h1 {
+                font-size: 39px;
+            }
+
+            .hero-visual img {
+                aspect-ratio: 16 / 11;
+            }
+
+            .section {
+                padding: 62px 0;
+            }
+
+            .feature {
+                padding: 20px;
+            }
+
+            .workflow, .architecture {
+                grid-template-columns: 1fr;
+            }
+
+            .footer-inner {
+                display: block;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html {
+                scroll-behavior: auto;
+            }
+        }
+
+        @media print {
+            :root {
+                color-scheme: light;
+                --bg: #fff;
+                --panel: #fff;
+                --panel-strong: #fff;
+                --line: #d8e1e2;
+                --text: #102027;
+                --muted: #42575c;
+                --accent: #087e7d;
+                --accent-dark: #e5f5f2;
+            }
+
+            html {
+                scroll-behavior: auto;
+            }
+
+            body {
+                background: #fff;
+            }
+
+            .site-header, .hero-actions, .skip {
+                display: none !important;
+            }
+
+            .hero {
+                padding: 20px 0 34px;
+            }
+
+            .hero::before {
+                display: none;
+            }
+
+            .hero-visual {
+                margin-top: 26px;
+                box-shadow: none;
+            }
+
+            .section {
+                padding: 35px 0;
+            }
+
+            .feature, .overview-item, .architecture div, .step, .hero-visual, .issue-item {
+                break-inside: avoid;
+            }
+
+            .feature-media, .assistant-panel, .delivery-panel {
+                background: #fff;
+            }
+
+            .issue-item {
+                background: #fff;
+            }
+
+            .delivery-panel .film {
+                background: #f3f6f6;
+            }
+
+            .shell {
+                width: 100%;
+            }
+
+            .footer {
+                padding-bottom: 0;
+            }
+
+            @page {
+                size: A4;
+                margin: 14mm;
+            }
+        }
+    </style>
 </head>
 <body>
-  <a class="skip" href="#main">跳转到正文</a>
-  <header class="site-header">
+<a class="skip" href="#main">跳转到正文</a>
+<header class="site-header">
     <div class="shell header-inner">
-      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">X</span><span>XiaoF Video <small>项目功能汇报</small></span></a>
-      <nav class="main-nav" aria-label="章节导航">
-        <a href="#overview">项目有什么</a><a href="#features">实现了什么</a><a href="#workflow">制作流程</a><a href="#issues">现存问题</a><a href="#architecture">技术组成</a>
-      </nav>
-      <button class="print-button" type="button" onclick="window.print()">打印 / 导出 PDF</button>
+        <a class="brand" href="#top"><span class="brand-mark"
+                                           aria-hidden="true">X</span><span>XiaoF Video <small>项目功能汇报</small></span></a>
+        <nav class="main-nav" aria-label="章节导航">
+            <a href="#overview">项目有什么</a><a href="#features">实现了什么</a><a href="#workflow">制作流程</a><a
+                href="#issues">现存问题</a><a href="#architecture">技术组成</a>
+        </nav>
+        <button class="print-button" type="button" onclick="window.print()">打印 / 导出 PDF</button>
     </div>
-  </header>
-  <main id="main">
+</header>
+<main id="main">
     <section class="hero" id="top" aria-labelledby="hero-title">
-      <div class="shell">
-        <div class="hero-copy">
-          <p class="hero-label">XIAOF VIDEO · 项目汇报</p>
-          <h1 id="hero-title">从想法到成片，<br>在一张画布中完成</h1>
-          <p class="hero-lede">XiaoF Video 是本地优先的 AI 视频创作工作台。它把需求整理、分镜规划、素材管理、图片与视频生成、审片修改和成片输出串成可编辑的制作流程。</p>
-          <div class="hero-actions"><a class="action action-primary" href="#features">查看已实现功能 ↓</a><a class="action action-secondary" href="#workflow">查看制作流程</a></div>
+        <div class="shell">
+            <div class="hero-copy">
+                <p class="hero-label">XIAOF VIDEO · 项目汇报</p>
+                <h1 id="hero-title">从想法到成片，<br>在一张画布中完成</h1>
+                <p class="hero-lede">XiaoF Video 是本地优先的 AI
+                    视频创作工作台。它把需求整理、分镜规划、素材管理、图片与视频生成、审片修改和成片输出串成可编辑的制作流程。</p>
+                <div class="hero-actions"><a class="action action-primary" href="#features">查看已实现功能 ↓</a><a
+                        class="action action-secondary" href="#workflow">查看制作流程</a></div>
+            </div>
+            <figure class="hero-visual">
+                <img src="../screenshots/canvas.png" alt="XiaoF Video 节点画布界面" width="1418" height="802">
+                <figcaption class="visual-bar"><strong>项目实际界面</strong><span>节点画布 · 分镜与生成流程</span>
+                </figcaption>
+            </figure>
         </div>
-        <figure class="hero-visual">
-          <img src="../screenshots/canvas.png" alt="XiaoF Video 节点画布界面" width="1418" height="802">
-          <figcaption class="visual-bar"><strong>项目实际界面</strong><span>节点画布 · 分镜与生成流程</span></figcaption>
-        </figure>
-      </div>
     </section>
 
     <section class="section" id="overview" aria-labelledby="overview-title">
-      <div class="shell">
-        <div class="section-heading"><h2 id="overview-title">项目有什么</h2><p>围绕一次视频创作，项目提供三个相互衔接的工作层：创作入口、可编辑工程、生成与交付。</p></div>
-        <div class="overview">
-          <article class="overview-item"><span class="num">01 / 输入</span><h3>创作台</h3><p>从视频、图片、Agent 模式或空白画布开始，提交文字与附件，先整理需求和制作方向。</p></article>
-          <article class="overview-item"><span class="num">02 / 编辑</span><h3>项目与画布</h3><p>项目保存到本机文件夹。分镜、素材、生成节点和成片时间线都能在画布中查看与调整。</p></article>
-          <article class="overview-item"><span class="num">03 / 输出</span><h3>制作工具</h3><p>接入云端 API 或本地模型，跟踪生成任务，审片、重做并合成可下载的成片。</p></article>
+        <div class="shell">
+            <div class="section-heading"><h2 id="overview-title">项目有什么</h2>
+                <p>围绕一次视频创作，项目提供三个相互衔接的工作层：创作入口、可编辑工程、生成与交付。</p></div>
+            <div class="overview">
+                <article class="overview-item"><span class="num">01 / 输入</span>
+                    <h3>创作台</h3>
+                    <p>从视频、图片、Agent 模式或空白画布开始，提交文字与附件，先整理需求和制作方向。</p></article>
+                <article class="overview-item"><span class="num">02 / 编辑</span>
+                    <h3>项目与画布</h3>
+                    <p>项目保存到本机文件夹。分镜、素材、生成节点和成片时间线都能在画布中查看与调整。</p></article>
+                <article class="overview-item"><span class="num">03 / 输出</span>
+                    <h3>制作工具</h3>
+                    <p>接入云端 API 或本地模型，跟踪生成任务，审片、重做并合成可下载的成片。</p></article>
+            </div>
         </div>
-      </div>
     </section>
 
     <section class="section" id="features" aria-labelledby="features-title">
-      <div class="shell">
-        <div class="section-heading"><h2 id="features-title">实现了什么功能</h2><p>以下能力依据项目 README 与当前前后端代码整理；配图均来自仓库现有截图。</p></div>
-        <div class="features-list">
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">01 / CREATION</span><h3>多种创作入口</h3><p>创作台可选择视频生成、图片生成、Agent 模式，也能直接创建空白画布。</p><ul><li>支持输入描述、添加图片或文本附件。</li><li>可用文本模型优化描述，并在采用前查看、编辑建议。</li><li>视频先规划分镜；图片可设置模型、比例、尺寸和数量。</li></ul></div>
-            <figure class="feature-media"><img loading="lazy" src="../screenshots/home.png" alt="创作台界面，显示输入框与创作模式" width="1418" height="802"><figcaption>创作台</figcaption></figure>
-          </article>
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">02 / PROJECTS</span><h3>本地项目与多画布</h3><p>用户选择保存位置后，项目以独立文件夹存放；画布内容保存为项目内的 JSON 文件。</p><ul><li>新建、打开、跨目录登记与批量导入项目。</li><li>一个项目管理多张画布，支持重命名和删除。</li><li>项目列表显示最近打开记录与目录状态。</li></ul></div>
-            <figure class="feature-media"><img loading="lazy" src="../screenshots/project-page.png" alt="项目详情页面中的画布列表" width="1418" height="802"><figcaption>项目与画布列表</figcaption></figure>
-          </article>
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">03 / CANVAS</span><h3>可编辑的节点画布</h3><p>文本、图片、视频、生成和成片节点组成制作工程；连线表达素材与任务之间的关系。</p><ul><li>搜索节点、拖线建节点，并校验文字、图片、视频端口类型。</li><li>框选批量操作、打组、自动排版、撤销重做和节点搜索。</li><li>编辑后自动保存，顶栏显示保存状态。</li></ul></div>
-            <figure class="feature-media"><img loading="lazy" src="../screenshots/group.png" alt="节点画布中的分组编辑界面" width="1418" height="802"><figcaption>画布分组操作</figcaption></figure>
-          </article>
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">04 / ASSISTANT</span><h3>统一创作助手</h3><p>普通画布和 Agent 工程共用创作助手。它能读取本轮需求与引用资料，提出方案，再按用户选择推进制作。</p><ul><li>连续对话、附件与项目资料引用、单镜修改提案。</li><li>先看方案再应用；可选择分阶段或连续制作。</li><li>生成资产、分镜图和逐镜视频时记录进度与结果。</li></ul></div>
-            <div class="assistant-panel" role="img" aria-label="创作助手流程：需求与资料、规划提案、应用到画布、分阶段制作"><div><span>01</span>需求与资料</div><div><span>02</span>规划提案</div><div><span>03</span>应用到画布</div><div><span>04</span>分阶段制作</div></div>
-          </article>
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">05 / ASSETS</span><h3>全局素材库</h3><p>素材库独立于单个项目，可以在整页管理，也可以从画布中打开浮动面板。</p><ul><li>按目录、类型与文件名浏览和搜索；支持上传、预览、下载、重命名与移动。</li><li>多选素材插入画布，也能把节点产物保存回素材库。</li><li>插入画布的素材复制到项目目录，便于项目独立保存。</li></ul></div>
-            <figure class="feature-media"><img loading="lazy" src="../screenshots/asset-library-page.png" alt="全局素材库的目录与素材卡片" width="1600" height="900"><figcaption>全局素材库</figcaption></figure>
-          </article>
-          <article class="feature">
-            <div class="feature-copy"><span class="feature-index">06 / DELIVERY</span><h3>任务、审片与成片输出</h3><p>生成任务在任务中心显示状态与进度；视频结果可抽帧审片、记录意见，并按意见生成独立新版本。</p><ul><li>查看任务详情、继续或停止跟踪任务，已完成结果可预览。</li><li>逐镜视频保留候选版本，审片重做不会直接覆盖原选片。</li><li>成片时间线可调整顺序与保留时长，合成后预览、下载视频。</li></ul></div>
-            <div class="delivery-panel" role="img" aria-label="成片输出示意：逐镜视频合成后可预览与下载"><div class="film"><span class="play" aria-hidden="true">▶</span></div><p>逐镜视频 → 时间线 → 成片输出</p></div>
-          </article>
+        <div class="shell">
+            <div class="section-heading"><h2 id="features-title">实现了什么功能</h2>
+                <p>以下能力依据项目 README 与当前前后端代码整理；配图均来自仓库现有截图。</p></div>
+            <div class="features-list">
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">01 / CREATION</span>
+                        <h3>多种创作入口</h3>
+                        <p>创作台可选择视频生成、图片生成、Agent 模式，也能直接创建空白画布。</p>
+                        <ul>
+                            <li>支持输入描述、添加图片或文本附件。</li>
+                            <li>可用文本模型优化描述，并在采用前查看、编辑建议。</li>
+                            <li>视频先规划分镜；图片可设置模型、比例、尺寸和数量。</li>
+                        </ul>
+                    </div>
+                    <figure class="feature-media"><img loading="lazy" src="../screenshots/home.png"
+                                                       alt="创作台界面，显示输入框与创作模式" width="1418" height="802">
+                        <figcaption>创作台</figcaption>
+                    </figure>
+                </article>
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">02 / PROJECTS</span>
+                        <h3>本地项目与多画布</h3>
+                        <p>用户选择保存位置后，项目以独立文件夹存放；画布内容保存为项目内的 JSON 文件。</p>
+                        <ul>
+                            <li>新建、打开、跨目录登记与批量导入项目。</li>
+                            <li>一个项目管理多张画布，支持重命名和删除。</li>
+                            <li>项目列表显示最近打开记录与目录状态。</li>
+                        </ul>
+                    </div>
+                    <figure class="feature-media"><img loading="lazy" src="../screenshots/project-page.png"
+                                                       alt="项目详情页面中的画布列表" width="1418" height="802">
+                        <figcaption>项目与画布列表</figcaption>
+                    </figure>
+                </article>
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">03 / CANVAS</span>
+                        <h3>可编辑的节点画布</h3>
+                        <p>文本、图片、视频、生成和成片节点组成制作工程；连线表达素材与任务之间的关系。</p>
+                        <ul>
+                            <li>搜索节点、拖线建节点，并校验文字、图片、视频端口类型。</li>
+                            <li>框选批量操作、打组、自动排版、撤销重做和节点搜索。</li>
+                            <li>编辑后自动保存，顶栏显示保存状态。</li>
+                        </ul>
+                    </div>
+                    <figure class="feature-media"><img loading="lazy" src="../screenshots/group.png"
+                                                       alt="节点画布中的分组编辑界面" width="1418" height="802">
+                        <figcaption>画布分组操作</figcaption>
+                    </figure>
+                </article>
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">04 / ASSISTANT</span>
+                        <h3>统一创作助手</h3>
+                        <p>普通画布和 Agent
+                            工程共用创作助手。它能读取本轮需求与引用资料，提出方案，再按用户选择推进制作。</p>
+                        <ul>
+                            <li>连续对话、附件与项目资料引用、单镜修改提案。</li>
+                            <li>先看方案再应用；可选择分阶段或连续制作。</li>
+                            <li>生成资产、分镜图和逐镜视频时记录进度与结果。</li>
+                        </ul>
+                    </div>
+                    <div class="assistant-panel" role="img"
+                         aria-label="创作助手流程：需求与资料、规划提案、应用到画布、分阶段制作">
+                        <div><span>01</span>需求与资料</div>
+                        <div><span>02</span>规划提案</div>
+                        <div><span>03</span>应用到画布</div>
+                        <div><span>04</span>分阶段制作</div>
+                    </div>
+                </article>
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">05 / ASSETS</span>
+                        <h3>全局素材库</h3>
+                        <p>素材库独立于单个项目，可以在整页管理，也可以从画布中打开浮动面板。</p>
+                        <ul>
+                            <li>按目录、类型与文件名浏览和搜索；支持上传、预览、下载、重命名与移动。</li>
+                            <li>多选素材插入画布，也能把节点产物保存回素材库。</li>
+                            <li>插入画布的素材复制到项目目录，便于项目独立保存。</li>
+                        </ul>
+                    </div>
+                    <figure class="feature-media"><img loading="lazy" src="../screenshots/asset-library-page.png"
+                                                       alt="全局素材库的目录与素材卡片" width="1600" height="900">
+                        <figcaption>全局素材库</figcaption>
+                    </figure>
+                </article>
+                <article class="feature">
+                    <div class="feature-copy"><span class="feature-index">06 / DELIVERY</span>
+                        <h3>任务、审片与成片输出</h3>
+                        <p>生成任务在任务中心显示状态与进度；视频结果可抽帧审片、记录意见，并按意见生成独立新版本。</p>
+                        <ul>
+                            <li>查看任务详情、继续或停止跟踪任务，已完成结果可预览。</li>
+                            <li>逐镜视频保留候选版本，审片重做不会直接覆盖原选片。</li>
+                            <li>成片时间线可调整顺序与保留时长，合成后预览、下载视频。</li>
+                        </ul>
+                    </div>
+                    <div class="delivery-panel" role="img" aria-label="成片输出示意：逐镜视频合成后可预览与下载">
+                        <div class="film"><span class="play" aria-hidden="true">▶</span></div>
+                        <p>逐镜视频 → 时间线 → 成片输出</p></div>
+                </article>
+            </div>
         </div>
-      </div>
     </section>
 
     <section class="section" id="workflow" aria-labelledby="workflow-title">
-      <div class="shell">
-        <div class="section-heading"><h2 id="workflow-title">一次完整制作如何进行</h2><p>手动编辑与助手推进共用同一项目工程，用户可以在每个阶段检查和调整结果。</p></div>
-        <div class="workflow">
-          <div class="step"><span>01</span><h3>提出需求</h3><p>输入创作目标，加入剧本、说明文字或参考图片。</p></div>
-          <div class="step"><span>02</span><h3>确定方案</h3><p>优化描述或查看助手提案，确认分镜与制作范围。</p></div>
-          <div class="step"><span>03</span><h3>生成内容</h3><p>生成图片、分镜图和逐镜视频，查看任务进度。</p></div>
-          <div class="step"><span>04</span><h3>审片修改</h3><p>检查候选版本，记录问题并按需重做镜头。</p></div>
-          <div class="step"><span>05</span><h3>合成导出</h3><p>调整成片顺序与时长，合成并下载最终视频。</p></div>
+        <div class="shell">
+            <div class="section-heading"><h2 id="workflow-title">一次完整制作如何进行</h2>
+                <p>手动编辑与助手推进共用同一项目工程，用户可以在每个阶段检查和调整结果。</p></div>
+            <div class="workflow">
+                <div class="step"><span>01</span>
+                    <h3>提出需求</h3>
+                    <p>输入创作目标，加入剧本、说明文字或参考图片。</p></div>
+                <div class="step"><span>02</span>
+                    <h3>确定方案</h3>
+                    <p>优化描述或查看助手提案，确认分镜与制作范围。</p></div>
+                <div class="step"><span>03</span>
+                    <h3>生成内容</h3>
+                    <p>生成图片、分镜图和逐镜视频，查看任务进度。</p></div>
+                <div class="step"><span>04</span>
+                    <h3>审片修改</h3>
+                    <p>检查候选版本，记录问题并按需重做镜头。</p></div>
+                <div class="step"><span>05</span>
+                    <h3>合成导出</h3>
+                    <p>调整成片顺序与时长，合成并下载最终视频。</p></div>
+            </div>
         </div>
-      </div>
     </section>
 
     <section class="section" id="issues" aria-labelledby="issues-title">
-      <div class="shell">
-        <div class="section-heading"><h2 id="issues-title">现存问题与改进方向</h2><p>以下逐项列出源码中的触发条件和可预期影响。生成画面品质仍需用真实模型做逐镜验收。</p></div>
-        <p class="issue-intro">核查范围是当前工作区的前端、服务端和共享逻辑。这里将可直接推导的流程缺口与模型效果风险分开表述，不把“模型可能画错”当成已复现的软件故障。</p>
-        <div class="issue-groups">
-          <div class="issue-group">
-            <div class="issue-group-head"><span>01 / CONTINUITY</span><h3>人物在镜头之间仍可能不统一</h3></div>
-            <div class="issue-list">
-              <article class="issue-item"><h4>未绑定人物资产时，生成仍可继续</h4><p><strong>触发：</strong>普通镜头没有设置人物、造型或视图资产，或者只使用文字连续性生成视频。</p><p><strong>影响：</strong>媒体提交直接沿用文字提示词，没有统一人物参考图作为强制输入；相邻镜头的脸、发型和服装只能依赖模型遵循文字描述。</p><p class="evidence">依据：<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第 645–662、664–673 行；<a href="../../apps/server/src/modules/production/production.ts">production.ts</a> 第 638–659、697–705 行。</p></article>
-              <article class="issue-item"><h4>现有校验只检查单镜绑定</h4><p><strong>触发：</strong>同一人物出现在多个镜头，分别绑定不同造型；项目又没有明确的换装安排。</p><p><strong>影响：</strong>校验可以发现同一镜头内的互斥造型，却没有跨镜头比较造型延续关系。Agent 视频阶段也只把该镜分镜图作为首帧；跨镜头外观是否一致仍需人工审片。</p><p class="evidence">依据：<a href="../../packages/shared/src/assetWorkflow.ts">assetWorkflow.ts</a> 第 31–86 行；<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第 745–763 行。</p></article>
+        <div class="shell">
+            <div class="section-heading"><h2 id="issues-title">现存问题与改进方向</h2>
+                <p>以下逐项列出源码中的触发条件和可预期影响。生成画面品质仍需用真实模型做逐镜验收。</p></div>
+            <p class="issue-intro">
+                核查范围是当前工作区的前端、服务端和共享逻辑。这里将可直接推导的流程缺口与模型效果风险分开表述，不把“模型可能画错”当成已复现的软件故障。</p>
+            <div class="issue-groups">
+                <div class="issue-group">
+                    <div class="issue-group-head"><span>01 / CONTINUITY</span>
+                        <h3>人物在镜头之间仍可能不统一</h3></div>
+                    <div class="issue-list">
+                        <article class="issue-item"><h4>未绑定人物资产时，生成仍可继续</h4>
+                            <p><strong>触发：</strong>普通镜头没有设置人物、造型或视图资产，或者只使用文字连续性生成视频。
+                            </p>
+                            <p><strong>影响：</strong>媒体提交直接沿用文字提示词，没有统一人物参考图作为强制输入；相邻镜头的脸、发型和服装只能依赖模型遵循文字描述。
+                            </p>
+                            <p class="evidence">依据：<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a>
+                                第 645–662、664–673 行；<a href="../../apps/server/src/modules/production/production.ts">production.ts</a>
+                                第 638–659、697–705 行。</p></article>
+                        <article class="issue-item"><h4>现有校验只检查单镜绑定</h4>
+                            <p><strong>触发：</strong>同一人物出现在多个镜头，分别绑定不同造型；项目又没有明确的换装安排。
+                            </p>
+                            <p><strong>影响：</strong>校验可以发现同一镜头内的互斥造型，却没有跨镜头比较造型延续关系。Agent
+                                视频阶段也只把该镜分镜图作为首帧；跨镜头外观是否一致仍需人工审片。</p>
+                            <p class="evidence">依据：<a href="../../packages/shared/src/assetWorkflow.ts">assetWorkflow.ts</a>
+                                第 31–86 行；<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a>
+                                第 745–763 行。</p></article>
+                    </div>
+                </div>
+                <div class="issue-group">
+                    <div class="issue-group-head"><span>02 / CANVAS</span>
+                        <h3>画布编辑仍有具体细节缺口</h3></div>
+                    <div class="issue-list">
+                        <article class="issue-item"><h4>分镜泳道整理可能遗漏其他节点</h4>
+                            <p><strong>触发：</strong>普通画布中每个分镜脚本都有对应视频节点，同时还放着额外的图片、文字或生成节点。
+                            </p>
+                            <p><strong>影响：</strong>“整理画布”进入分镜专用分支后，只移动脚本、视频和成片节点，随即返回；其他顶层节点留在旧位置，可能与整理后的节点相叠。
+                            </p>
+                            <p class="evidence">依据：<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a>
+                                第 91–173 行，尤其是第 156–173 行的移动范围与提前返回。</p></article>
+                        <article class="issue-item"><h4>跨分组批量排列使用了相对坐标</h4>
+                            <p><strong>触发：</strong>同时选中不同分组内的节点，点击“水平排列”“垂直排列”或“宫格排列”。</p>
+                            <p><strong>影响：</strong>排列算法直接比较并改写各节点的 <code>position</code>，没有先换算到全局坐标；不同分组的局部坐标会被混在一起，显示位置可能偏离预期。
+                            </p>
+                            <p class="evidence">依据：<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a>
+                                第 185–227 行；<a href="../../apps/web/src/pages/canvas/index.vue">index.vue</a> 第
+                                114–120 行。</p></article>
+                        <article class="issue-item"><h4>混选分组时排列按钮可能无响应</h4>
+                            <p><strong>触发：</strong>只选中一个普通节点和一个分组，浮动工具栏仍显示三个排列按钮。</p>
+                            <p><strong>影响：</strong>工具栏按选中总数判断是否可排列，真正执行时却先剔除分组；剩余节点不足两个便直接返回，界面没有解释为什么没有移动。
+                            </p>
+                            <p class="evidence">依据：<a
+                                    href="../../apps/web/src/pages/canvas/components/selectionToolbar.vue">selectionToolbar.vue</a>
+                                第 67–71 行；<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a> 第
+                                185–187 行。</p></article>
+                    </div>
+                </div>
+                <div class="issue-group">
+                    <div class="issue-group-head"><span>03 / AGENT</span>
+                        <h3>Agent 长流程的上下文与资产关系需完善</h3></div>
+                    <div class="issue-list">
+                        <article class="issue-item"><h4>图片与对话上下文会截断</h4>
+                            <p><strong>触发：</strong>项目有超过 10 张可用图片，或同一对话超过 12 条历史消息。</p>
+                            <p><strong>影响：</strong>视觉输入只取优先排序后的前 10 张，模型历史只取最近 12
+                                条；早期人物设定或未选中的参考图可能不进入本轮模型输入。界面会提示图片遗漏，但用户仍需手动选中重点资料。
+                            </p>
+                            <p class="evidence">依据：<a
+                                    href="../../apps/server/src/modules/agent/runtime/interactions.ts">interactions.ts</a>
+                                第 5–21 行；<a
+                                        href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第
+                                541–568 行。</p></article>
+                        <article class="issue-item"><h4>移除上游人物资产后可留下无归属造型</h4>
+                            <p><strong>触发：</strong>删除人物身份资产，却没有同时选择其下属造型或视图；相关镜头引用已清理且未锁定。
+                            </p>
+                            <p><strong>影响：</strong>移除逻辑会把子资产的 <code>parentId</code> 清空，而校验只在 <code>parentId</code>
+                                存在时检查造型所属人物。孤立造型可继续留在工程里，后续资产列表与引用关系难以理解。</p>
+                            <p class="evidence">依据：<a
+                                    href="../../apps/server/src/modules/agent/runtime/interactions.ts">interactions.ts</a>
+                                第 27–48 行；<a href="../../packages/shared/src/assetWorkflow.ts">assetWorkflow.ts</a> 第
+                                78–86 行；<a
+                                        href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第
+                                1134–1147 行。</p></article>
+                    </div>
+                </div>
             </div>
-          </div>
-          <div class="issue-group">
-            <div class="issue-group-head"><span>02 / CANVAS</span><h3>画布编辑仍有具体细节缺口</h3></div>
-            <div class="issue-list">
-              <article class="issue-item"><h4>分镜泳道整理可能遗漏其他节点</h4><p><strong>触发：</strong>普通画布中每个分镜脚本都有对应视频节点，同时还放着额外的图片、文字或生成节点。</p><p><strong>影响：</strong>“整理画布”进入分镜专用分支后，只移动脚本、视频和成片节点，随即返回；其他顶层节点留在旧位置，可能与整理后的节点相叠。</p><p class="evidence">依据：<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a> 第 91–173 行，尤其是第 156–173 行的移动范围与提前返回。</p></article>
-              <article class="issue-item"><h4>跨分组批量排列使用了相对坐标</h4><p><strong>触发：</strong>同时选中不同分组内的节点，点击“水平排列”“垂直排列”或“宫格排列”。</p><p><strong>影响：</strong>排列算法直接比较并改写各节点的 <code>position</code>，没有先换算到全局坐标；不同分组的局部坐标会被混在一起，显示位置可能偏离预期。</p><p class="evidence">依据：<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a> 第 185–227 行；<a href="../../apps/web/src/pages/canvas/index.vue">index.vue</a> 第 114–120 行。</p></article>
-              <article class="issue-item"><h4>混选分组时排列按钮可能无响应</h4><p><strong>触发：</strong>只选中一个普通节点和一个分组，浮动工具栏仍显示三个排列按钮。</p><p><strong>影响：</strong>工具栏按选中总数判断是否可排列，真正执行时却先剔除分组；剩余节点不足两个便直接返回，界面没有解释为什么没有移动。</p><p class="evidence">依据：<a href="../../apps/web/src/pages/canvas/components/selectionToolbar.vue">selectionToolbar.vue</a> 第 67–71 行；<a href="../../apps/web/src/pages/canvas/arrange.ts">arrange.ts</a> 第 185–187 行。</p></article>
+            <div class="note"><strong>建议先处理：</strong>为跨镜头人物增加身份与造型连续性检查；让分镜整理覆盖全部顶层节点，并统一跨组坐标；为
+                Agent 提供明确的长期设定摘要和删除上游资产时的依赖处理。上述问题均可用隔离工程复现和回归。
             </div>
-          </div>
-          <div class="issue-group">
-            <div class="issue-group-head"><span>03 / AGENT</span><h3>Agent 长流程的上下文与资产关系需完善</h3></div>
-            <div class="issue-list">
-              <article class="issue-item"><h4>图片与对话上下文会截断</h4><p><strong>触发：</strong>项目有超过 10 张可用图片，或同一对话超过 12 条历史消息。</p><p><strong>影响：</strong>视觉输入只取优先排序后的前 10 张，模型历史只取最近 12 条；早期人物设定或未选中的参考图可能不进入本轮模型输入。界面会提示图片遗漏，但用户仍需手动选中重点资料。</p><p class="evidence">依据：<a href="../../apps/server/src/modules/agent/runtime/interactions.ts">interactions.ts</a> 第 5–21 行；<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第 541–568 行。</p></article>
-              <article class="issue-item"><h4>移除上游人物资产后可留下无归属造型</h4><p><strong>触发：</strong>删除人物身份资产，却没有同时选择其下属造型或视图；相关镜头引用已清理且未锁定。</p><p><strong>影响：</strong>移除逻辑会把子资产的 <code>parentId</code> 清空，而校验只在 <code>parentId</code> 存在时检查造型所属人物。孤立造型可继续留在工程里，后续资产列表与引用关系难以理解。</p><p class="evidence">依据：<a href="../../apps/server/src/modules/agent/runtime/interactions.ts">interactions.ts</a> 第 27–48 行；<a href="../../packages/shared/src/assetWorkflow.ts">assetWorkflow.ts</a> 第 78–86 行；<a href="../../apps/server/src/modules/agent/agentProject.ts">agentProject.ts</a> 第 1134–1147 行。</p></article>
-            </div>
-          </div>
         </div>
-        <div class="note"><strong>建议先处理：</strong>为跨镜头人物增加身份与造型连续性检查；让分镜整理覆盖全部顶层节点，并统一跨组坐标；为 Agent 提供明确的长期设定摘要和删除上游资产时的依赖处理。上述问题均可用隔离工程复现和回归。</div>
-      </div>
     </section>
 
     <section class="section" id="architecture" aria-labelledby="architecture-title">
-      <div class="shell">
-        <div class="section-heading"><h2 id="architecture-title">技术组成与运行方式</h2><p>界面、服务、项目文件和桌面壳各自承担明确的工作。</p></div>
-        <div class="architecture">
-          <div><strong>创作界面</strong><span>Vue 3 · Vue Flow · Element Plus<br>完成创作台、节点画布与项目管理。</span></div>
-          <div><strong>本机服务</strong><span>Bun · Express · SQLite<br>处理项目、模型连接、任务和应用设置。</span></div>
-          <div><strong>项目文件</strong><span>独立项目文件夹 · 画布 JSON · 素材文件<br>支持跨目录保存与项目独立管理。</span></div>
-          <div><strong>桌面与媒体</strong><span>Electrobun · FFmpeg<br>提供 Windows 桌面窗口和视频处理能力。</span></div>
+        <div class="shell">
+            <div class="section-heading"><h2 id="architecture-title">技术组成与运行方式</h2>
+                <p>界面、服务、项目文件和桌面壳各自承担明确的工作。</p></div>
+            <div class="architecture">
+                <div>
+                    <strong>创作界面</strong><span>Vue 3 · Vue Flow · Element Plus<br>完成创作台、节点画布与项目管理。</span>
+                </div>
+                <div><strong>本机服务</strong><span>Bun · Express · SQLite<br>处理项目、模型连接、任务和应用设置。</span>
+                </div>
+                <div><strong>项目文件</strong><span>独立项目文件夹 · 画布 JSON · 素材文件<br>支持跨目录保存与项目独立管理。</span>
+                </div>
+                <div><strong>桌面与媒体</strong><span>Electrobun · FFmpeg<br>提供 Windows 桌面窗口和视频处理能力。</span>
+                </div>
+            </div>
+            <div class="note"><strong>使用条件：</strong>项目与画布可以先创建和编辑；调用图片、视频或文本模型前，需要配置可用的云端
+                API 或本地模型服务。生成效果和耗时取决于所接模型与设备条件。
+            </div>
         </div>
-        <div class="note"><strong>使用条件：</strong>项目与画布可以先创建和编辑；调用图片、视频或文本模型前，需要配置可用的云端 API 或本地模型服务。生成效果和耗时取决于所接模型与设备条件。</div>
-      </div>
     </section>
-  </main>
-  <footer class="footer"><div class="shell footer-inner"><span>XiaoF Video · 项目功能汇报</span><span>内容依据 <a href="../../README.md">README</a>、<a href="../../apps/web/src">前端代码</a> 与 <a href="../../apps/server/src">服务端代码</a> 整理；截图来自 docs/screenshots。</span></div></footer>
+</main>
+<footer class="footer">
+    <div class="shell footer-inner"><span>XiaoF Video · 项目功能汇报</span><span>内容依据 <a href="../../README.md">README</a>、<a
+            href="../../apps/web/src">前端代码</a> 与 <a href="../../apps/server/src">服务端代码</a> 整理；截图来自 docs/screenshots。</span>
+    </div>
+</footer>
 </body>
 </html>

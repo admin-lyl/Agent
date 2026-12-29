@@ -1,20 +1,26 @@
 <template>
   <div class="videoResultPreview">
     <template v-if="posterUrl && !playing">
-      <img :src="posterUrl" :alt="label + '封面'" @error="invalidatePoster" />
+      <img :src="posterUrl" :alt="label + '封面'" @error="invalidatePoster"/>
       <button type="button" class="posterPlay" :aria-label="'播放' + label" @click="playing = true">▶</button>
     </template>
-    <video v-else :src="sourceUrl" controls muted playsinline preload="metadata" :aria-label="label" />
+    <video v-else :src="sourceUrl" controls muted playsinline preload="metadata" :aria-label="label"/>
     <span v-if="posterError" class="posterNote" role="status">封面暂不可用，可直接播放视频</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { VideoFrames } from '@h3-video/shared/videoFrames';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import type {VideoFrames} from '@h3-video/shared/videoFrames';
 
 const posterCache = new Map<string, string>();
-const props = withDefaults(defineProps<{ projectId?: string; sourceUrl: string; poster?: string; label?: string; active?: boolean }>(), { active: false });
+const props = withDefaults(defineProps<{
+  projectId?: string;
+  sourceUrl: string;
+  poster?: string;
+  label?: string;
+  active?: boolean
+}>(), {active: false});
 const posterUrl = ref('');
 const posterError = ref(false);
 const playing = ref(false);
@@ -30,10 +36,19 @@ async function readResponse(response: Response): Promise<VideoFrames> {
 
 async function waitForUpdate(signal: AbortSignal) {
   await new Promise<void>((resolve, reject) => {
-    if (signal.aborted) { reject(signal.reason); return; }
-    const onAbort = () => { clearTimeout(timeout); reject(signal.reason); };
-    const timeout = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, 1200);
-    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timeout);
+      reject(signal.reason);
+    };
+    const timeout = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, 1200);
+    signal.addEventListener('abort', onAbort, {once: true});
   });
 }
 
@@ -42,7 +57,11 @@ async function loadPoster() {
   const key = `${props.projectId}\n${props.sourceUrl}`;
   const cached = posterCache.get(key);
   controller?.abort();
-  if (cached) { posterUrl.value = cached; posterError.value = false; return; }
+  if (cached) {
+    posterUrl.value = cached;
+    posterError.value = false;
+    return;
+  }
   if (posterError.value) return;
   const request = new AbortController();
   controller = request;
@@ -50,8 +69,8 @@ async function loadPoster() {
   const base = `/api/projects/${encodeURIComponent(props.projectId)}/video-frames`;
   try {
     let job = await readResponse(await fetch(base, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sourceUrl: props.sourceUrl }), signal: request.signal,
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sourceUrl: props.sourceUrl}), signal: request.signal,
     }));
     const deadline = Date.now() + 120_000;
     while (!request.signal.aborted && token === requestToken) {
@@ -64,7 +83,7 @@ async function loadPoster() {
       }
       if (job.status === 'failed' || Date.now() >= deadline) throw new Error(job.error || '视频封面生成超时');
       await waitForUpdate(request.signal);
-      job = await readResponse(await fetch(`${base}/${encodeURIComponent(job.id)}`, { signal: request.signal }));
+      job = await readResponse(await fetch(`${base}/${encodeURIComponent(job.id)}`, {signal: request.signal}));
     }
   } catch (error) {
     if (!request.signal.aborted && token === requestToken) posterError.value = true;
@@ -86,14 +105,70 @@ watch([() => props.projectId, () => props.sourceUrl, () => props.poster], () => 
   posterError.value = false;
   playing.value = false;
   if (props.active) void loadPoster();
-}, { immediate: true });
+}, {immediate: true});
 watch(() => props.active, active => {
   if (active) void loadPoster();
-  else { controller?.abort(); controller = undefined; requestToken += 1; }
+  else {
+    controller?.abort();
+    controller = undefined;
+    requestToken += 1;
+  }
 });
-onBeforeUnmount(() => { controller?.abort(); requestToken += 1; });
+onBeforeUnmount(() => {
+  controller?.abort();
+  requestToken += 1;
+});
 </script>
 
 <style scoped>
-.videoResultPreview{position:relative;display:block;width:auto;height:auto;overflow:hidden;background:#080b10}.videoResultPreview>img,.videoResultPreview>video{display:block;width:auto;height:auto;max-width:min(100%,160px);max-height:min(48vh,130px);object-fit:contain;background:#080b10}.posterPlay{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);display:grid;width:46px;height:46px;place-items:center;padding:0 0 0 3px;border:1px solid #ffffff99;border-radius:50%;background:#05080ad9;color:#fff;font-size:18px;cursor:pointer}.posterPlay:hover{background:#111820}.posterNote{position:absolute;right:7px;bottom:7px;padding:3px 6px;border-radius:5px;background:#080c11dd;color:#fff;font-size:9px}
+.videoResultPreview {
+  position: relative;
+  display: block;
+  width: auto;
+  height: auto;
+  overflow: hidden;
+  background: #080b10
+}
+
+.videoResultPreview > img, .videoResultPreview > video {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 160px);
+  max-height: min(48vh, 130px);
+  object-fit: contain;
+  background: #080b10
+}
+
+.posterPlay {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  padding: 0 0 0 3px;
+  border: 1px solid #ffffff99;
+  border-radius: 50%;
+  background: #05080ad9;
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer
+}
+
+.posterPlay:hover {
+  background: #111820
+}
+
+.posterNote {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #080c11dd;
+  color: #fff;
+  font-size: 9px
+}
 </style>

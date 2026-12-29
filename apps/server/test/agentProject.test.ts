@@ -1,3 +1,6 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
+import { fixtureAgentControl } from './fixtures/agentControl';
+import { agentControlTarget } from '@h3-video/shared/agentControl';
 import {afterEach,beforeEach,expect,test} from 'bun:test';
 import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync,unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -13,7 +16,7 @@ import {assetWorkflowIssues,shotContinuityIssues} from '@h3-video/shared/assetWo
 let dir:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;
 beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'h3-agent-'));fixture=await attachmentFixture(dir);fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});});
 afterEach(async()=>{await fixture.close();if(dirname(dir)!==resolve(tmpdir()))throw Error('Unexpected test path');rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
-async function api(path:string,body?:unknown,method=body?'POST':'GET'){const res=await fetch(fixture.runtime.url+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:res.status,...await res.json()};}
+async function api(path:string,body?:unknown,method=body?'POST':'GET'){body=await fixtureCanvasCommand(fixture.runtime.url,path,body,method);if(method==='POST'&&/\/agent\/(stop|resume)$/.test(path)){const prepared=await fixtureAgentControl(fixture.runtime.url,path,body);path=prepared.path;body=prepared.body;}const res=await fetch(fixture.runtime.url+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:res.status,...await res.json()};}
 const endpoint=(id:string,suffix='')=>`/api/projects/${id}/agent${suffix}`;
 async function upload(name:string,body:string|Buffer){return (await(await fetch(fixture.runtime.url+'/api/creation-attachments?name='+encodeURIComponent(name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body})).json()).data;}
 function plan(imageId?:string){return {title:'参考素材作品',script:'人物整理物品，再进入办公室',characters:'同一人物，服装保持',setting:'办公室',style:'写实',output:{width:160,height:288,fps:24},
@@ -334,10 +337,11 @@ test('rejects reordering a locked shot and recovers the paused run selected by c
  const reversed=[...state.artifacts.shots].reverse();
  expect((await api(endpoint(detail.id),{revision:state.revision,artifacts:{...state.artifacts,shots:reversed}},'PUT')).errorCode).toBe('TARGET_LOCKED');
  const conversation=await api(endpoint(detail.id,'/conversations'),{requestId:crypto.randomUUID()});
+ state=(await api(endpoint(detail.id))).data;
  const conversationId=crypto.randomUUID();state.conversations!.push({id:conversationId,title:'测试会话',createdAt:Date.now(),updatedAt:Date.now()});
  state.runs=[{...state.run,id:crypto.randomUUID(),conversationId:'default',status:'paused',phase:'assets',planned:true,toolDriven:false},{...state.run,id:crypto.randomUUID(),conversationId,status:'paused',phase:'images',planned:true,toolDriven:false,confirmationInvalidated:true}];
  state.run=state.runs[0];fixture.runtime.database.query('UPDATE agent_projects SET data=? WHERE projectId=?').run(JSON.stringify(state),detail.id);
- const resumed=await api(endpoint(detail.id,'/resume'),{revision:state.revision,conversationId});
+ const resumed=await api(endpoint(detail.id,'/resume'),agentControlTarget(detail.id,state.runs[1]!,state.canvasId,crypto.randomUUID()));
  expect(resumed.errorCode).toBe('AGENT_STAGE_STALE');
 });
 
@@ -662,7 +666,7 @@ test('legacy project import preserves authored durations, references and origina
  fixture.controls.rewrite={reply:'规划',goal:'plan',artifacts:plan()};const {detail}=await create();const state=await wait(detail.id);
  const legacy={projectId:detail.id,canvasId:state.canvasId,revision:4,settings:state.settings,artifacts:{...state.artifacts,shots:[{...state.artifacts.shots[0],duration:20}]},references:state.references,messages:state.messages,batches:[],selections:{}};
  const file=join(detail.directory,'.drama','state.json');mkdirSync(dirname(file),{recursive:true});const original=JSON.stringify(legacy);writeFileSync(file,original);
- fixture.runtime.database.query('DELETE FROM agent_projects WHERE projectId=?').run(detail.id);unlinkSync(join(detail.directory,'.agent','state.json'));
+ fixture.runtime.database.query('DELETE FROM agent_projects WHERE projectId=?').run(detail.id);fixture.runtime.database.query('DELETE FROM agent_runtime_meta WHERE projectId=?').run(detail.id);unlinkSync(join(detail.directory,'.agent','state.json'));
  const restored=(await api(endpoint(detail.id))).data as AgentState;expect(restored.artifacts.shots[0]?.duration).toBe(20);expect(restored.canvasId).toBe(state.canvasId);expect(readFileSync(file,'utf8')).toBe(original);expect(JSON.parse(readFileSync(join(detail.directory,'.agent','state.json'),'utf8')).revision).toBe(4);
  expect((await api('/api/projects/'+detail.id)).data.agent).toBe(true);
 });

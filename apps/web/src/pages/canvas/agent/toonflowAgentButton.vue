@@ -7,12 +7,12 @@
 <template>
   <el-tooltip content="创作助手" placement="top" :show-arrow="false" :hide-after="0" :trigger-keys="[]">
     <el-button
-      class="agentButton"
-      :class="{ standalone }"
-      aria-label="打开创作助手"
-      aria-controls="agentPanel"
-      @click="emit('open')">
-      <img class="agentLogo" src="/toonflowAgentLogo.svg" alt="" aria-hidden="true" />
+        class="agentButton"
+        :class="{ standalone }"
+        aria-label="打开创作助手"
+        aria-controls="agentPanel"
+        @click="emit('open')">
+      <img class="agentLogo" src="/toonflowAgentLogo.svg" alt="" aria-hidden="true"/>
     </el-button>
   </el-tooltip>
 </template>

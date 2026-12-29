@@ -3,18 +3,20 @@
     <el-form class="newProjectForm" label-position="top" @submit.prevent="submit">
       <el-form-item label="项目名称" :error="nameError">
         <el-input
-          v-model="name"
-          placeholder="例如：雨夜霓虹短片"
-          maxlength="80"
-          show-word-limit
-          autofocus
-          @keydown.enter.prevent="submit" />
+            v-model="name"
+            placeholder="例如：雨夜霓虹短片"
+            maxlength="80"
+            show-word-limit
+            autofocus
+            @keydown.enter.prevent="submit"/>
       </el-form-item>
       <el-form-item label="保存到">
         <div class="location">
-          <IconFolder :size="16" aria-hidden="true" />
+          <IconFolder :size="16" aria-hidden="true"/>
           <span class="locationPath" :title="saveDirectory">{{ saveDirectory || '未选择工作目录' }}</span>
-          <el-button text :disabled="creating || workspaceUpdating" @click="emit('change-location')">{{ saveDirectory ? '更改' : '选择工作目录' }}</el-button>
+          <el-button text :disabled="creating || workspaceUpdating" @click="emit('change-location')">
+            {{ saveDirectory ? '更改' : '选择工作目录' }}
+          </el-button>
         </div>
       </el-form-item>
       <p class="hint">项目会创建在当前保存位置下。已有项目请到项目页选择“打开已有项目”。</p>
@@ -23,7 +25,9 @@
       <div class="dialogFooter">
         <div class="footerActions">
           <el-button :disabled="creating" @click="visible = false">取消</el-button>
-          <el-button type="primary" :loading="creating" :disabled="workspaceUpdating" @click="submit">{{ saveDirectory ? '创建项目' : '选择工作目录' }}</el-button>
+          <el-button type="primary" :loading="creating" :disabled="workspaceUpdating" @click="submit">
+            {{ saveDirectory ? '创建项目' : '选择工作目录' }}
+          </el-button>
         </div>
       </div>
     </template>
@@ -31,13 +35,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { ElMessage } from "element-plus";
-import { IconFolder } from "@tabler/icons-vue";
-import { createProject, type ProjectDetail, type ProjectCanvas } from "../../api/workspace";
+import {ref, watch} from "vue";
+import {ElMessage} from "element-plus";
+import {IconFolder} from "@tabler/icons-vue";
+import {createProject, type ProjectDetail, type ProjectCanvas} from "../../api/workspace";
 
 const props = defineProps<{ saveDirectory: string; initialName?: string; workspaceUpdating?: boolean }>();
-const visible = defineModel<boolean>({ required: true });
+const visible = defineModel<boolean>({required: true});
 const emit = defineEmits<{
   created: [project: ProjectDetail & { firstCanvas: ProjectCanvas }];
   "change-location": [];
@@ -69,7 +73,11 @@ async function submit() {
   }
   creating.value = true;
   try {
-    const project = await createProject(value, { originalPrompt: "", storyboard: undefined, directory: props.saveDirectory });
+    const project = await createProject(value, {
+      originalPrompt: "",
+      storyboard: undefined,
+      directory: props.saveDirectory
+    });
     emit("created", project);
     visible.value = false;
     ElMessage.success(`项目「${project.name}」已创建`);

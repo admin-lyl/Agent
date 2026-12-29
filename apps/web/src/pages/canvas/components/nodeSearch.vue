@@ -1,29 +1,29 @@
 <template>
   <el-dialog
-    v-model="visible"
-    title="画布节点搜索"
-    width="min(480px, calc(100vw - 32px))"
-    align-center
-    append-to-body
-    @opened="searchInput?.focus()">
+      v-model="visible"
+      title="画布节点搜索"
+      width="min(480px, calc(100vw - 32px))"
+      align-center
+      append-to-body
+      @opened="searchInput?.focus()">
     <div class="nodeSearch">
       <el-input
-        ref="searchInput"
-        v-model="query"
-        :prefix-icon="IconSearch"
-        placeholder="搜索节点名称或类型"
-        clearable
-        @keydown="navigateResults" />
+          ref="searchInput"
+          v-model="query"
+          :prefix-icon="IconSearch"
+          placeholder="搜索节点名称或类型"
+          clearable
+          @keydown="navigateResults"/>
       <div class="resultList" role="listbox" aria-label="画布节点">
         <button
-          v-for="(item, index) in results"
-          :key="item.node.id"
-          class="nodeResult"
-          type="button"
-          role="option"
-          :aria-selected="activeIndex === index"
-          @mouseenter="activeIndex = index"
-          @click="selectNode(index)">
+            v-for="(item, index) in results"
+            :key="item.node.id"
+            class="nodeResult"
+            type="button"
+            role="option"
+            :aria-selected="activeIndex === index"
+            @mouseenter="activeIndex = index"
+            @click="selectNode(index)">
           <span class="nodeLabel">{{ item.label }}</span>
           <span class="nodeType">{{ item.typeLabel }}</span>
         </button>
@@ -34,10 +34,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { useVueFlow, type GraphNode } from "@vue-flow/core";
-import { IconSearch } from "@tabler/icons-vue";
-import { specOf } from "../nodeSpecs";
+import {computed, nextTick, ref, watch} from "vue";
+import {useVueFlow, type GraphNode} from "@vue-flow/core";
+import {IconSearch} from "@tabler/icons-vue";
+import {specOf} from "../nodeSpecs";
 
 const props = defineProps<{ disabled?: boolean }>();
 const flow = useVueFlow();
@@ -50,21 +50,25 @@ const resultList = ref<HTMLElement>();
 const results = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase();
   return flow.getNodes.value
-    .filter((node) => !node.hidden)
-    .map((node) => ({
-      node,
-      label: String(node.data?.label || specOf(node.type)?.label || "未命名节点"),
-      typeLabel: node.type === "canvasGroup" ? "分组" : specOf(node.type)?.label ?? node.type ?? "",
-    }))
-    .filter((item) => `${item.label} ${item.typeLabel} ${item.node.id}`.toLocaleLowerCase().includes(keyword));
+      .filter((node) => !node.hidden)
+      .map((node) => ({
+        node,
+        label: String(node.data?.label || specOf(node.type)?.label || "未命名节点"),
+        typeLabel: node.type === "canvasGroup" ? "分组" : specOf(node.type)?.label ?? node.type ?? "",
+      }))
+      .filter((item) => `${item.label} ${item.typeLabel} ${item.node.id}`.toLocaleLowerCase().includes(keyword));
 });
 
-watch(query, () => { activeIndex.value = 0; });
+watch(query, () => {
+  activeIndex.value = 0;
+});
 watch(activeIndex, async (index) => {
   await nextTick();
-  resultList.value?.children[index]?.scrollIntoView({ block: "nearest" });
+  resultList.value?.children[index]?.scrollIntoView({block: "nearest"});
 });
-watch(() => props.disabled, (disabled) => { if (disabled) visible.value = false; });
+watch(() => props.disabled, (disabled) => {
+  if (disabled) visible.value = false;
+});
 
 function open() {
   if (props.disabled) return;
@@ -88,10 +92,10 @@ async function selectNode(index: number) {
   flow.removeSelectedElements();
   flow.addSelectedNodes([node]);
   await nextTick();
-  await flow.fitView({ nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: 220 });
+  await flow.fitView({nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: 220});
 }
 
-defineExpose({ open });
+defineExpose({open});
 </script>
 
 <style scoped>

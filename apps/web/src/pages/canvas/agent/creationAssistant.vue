@@ -258,7 +258,7 @@
       <p v-if="run.error">{{ run.error }}</p>
       <button v-if="['paused','failed'].includes(run.status)" class="continue"
               :disabled="busy||running||!!run.confirmationInvalidated"
-              @click="ctx.command('resume',{canvasId:run.canvasId||canvasId,conversationId})">
+              @click="ctx.command(awaitingConfirmation ? 'confirm' : 'resume')">
         <IconPlayerPlay :size="14"/>
         {{ awaitingConfirmation ? '确认并继续' : '继续处理' }}
       </button>
@@ -266,6 +266,9 @@
     <div v-if="!state?.resolvedTextModel&&!settings.text&&state" class="modelNotice">先选择文字模型，即可开始创作。
       <button @click="openModelSetup('text')">配置模型 ↗</button>
     </div>
+    <p v-if="state?.mirrorPending" class="assistantError" role="alert">项目副本待同步，已提交内容保留。
+      <button type="button" :disabled="busy" @click="ctx.command('repair')">重试同步</button>
+    </p>
     <p v-if="error" class="assistantError" role="alert">{{ error }}</p>
     <form class="composer" @submit.prevent="send" @dragover="dragAttachments" @drop="dropAttachments">
       <div class="scopeBar">
@@ -407,6 +410,13 @@ import {
   IconPencil
 } from '@tabler/icons-vue';
 import {agentContextKey} from './agentContext';
+import {
+  previewAgentBatch,
+  restoreAgentReference,
+  refreshAgentReference,
+  preflightAgentReferences,
+  addAgentNodeReference
+} from '../../../api/agent';
 import {
   agentRunning,
   agentNodeId,
@@ -647,19 +657,12 @@ async function redoSelected(kind: 'image' | 'video') {
 async function previewBatch() {
   if (!batchShotIds.value.length || !state.value) return;
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(props.projectId)}/agent/batch/preview`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        revision: state.value.revision,
-        canvasId: props.canvasId,
-        kind: batchKind.value,
-        targetIds: batchShotIds.value
-      })
+    batchPreview.value = await previewAgentBatch(props.projectId, {
+      revision: state.value.revision,
+      canvasId: props.canvasId,
+      kind: batchKind.value,
+      targetIds: batchShotIds.value
     });
-    const json = await response.json();
-    if (!response.ok) throw Error(json.message || '批量预览失败');
-    batchPreview.value = json.data;
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -718,15 +721,9 @@ watch(() => [batchShotIds.value.join('|'), batchKind.value, props.canvasId, stat
 
 async function restoreHistoricalReference(messageId: string, referenceId: string) {
   try {
-    const response = await fetch('/api/projects/' + encodeURIComponent(props.projectId) + '/agent/references/restore', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({messageId, referenceId})
-    });
-    const json = await response.json();
-    if (!response.ok) throw Error(json.message || '恢复失败');
+    const reference = await restoreAgentReference(props.projectId, {messageId, referenceId});
     await ctx.switchConversation?.(conversationId.value);
-    addReference((json.data as AgentReference).id);
+    addReference(reference.id);
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -785,15 +782,12 @@ async function refreshFileReferences() {
   for (const ref of staleFileReferences.value) {
     try {
       const nodeSource = ref.sourceCanvasId && ref.sourceNodeId;
-      const endpoint = nodeSource ? '/references/nodes' : '/references/' + encodeURIComponent(ref.id) + '/refresh';
-      const result = await fetch('/api/projects/' + encodeURIComponent(props.projectId) + '/agent' + endpoint, {
-        method: 'POST',
-        headers: nodeSource ? {'Content-Type': 'application/json'} : undefined,
-        body: nodeSource ? JSON.stringify({canvasId: ref.sourceCanvasId, nodeId: ref.sourceNodeId}) : undefined
-      });
-      const json = await result.json();
-      if (!result.ok) throw Error(json.message || '刷新失败');
-      const updated = json.data as AgentReference;
+      const updated = nodeSource
+          ? await addAgentNodeReference(props.projectId, {
+            canvasId: ref.sourceCanvasId!,
+            nodeId: ref.sourceNodeId!
+          }, '刷新失败')
+          : await refreshAgentReference(props.projectId, ref.id);
       referenceVersions.value = {...referenceVersions.value, [ref.id]: updated.sourceRevision || ''};
     } catch (e) {
       error.value = '刷新「' + ref.name + '」失败：' + (e as Error).message;
@@ -836,22 +830,13 @@ async function checkGenerationReferences() {
   try {
     const warnings: string[] = [];
     for (const kind of ['image', 'video'] as const) {
-      const response = await fetch('/api/projects/' + encodeURIComponent(props.projectId) + '/agent/references/preflight', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          canvasId: draftCanvasId.value,
-          kind,
-          modelId: settings.value[kind],
-          useImages: settings.value.useImages
-        })
+      const result = await preflightAgentReferences(props.projectId, {
+        canvasId: draftCanvasId.value,
+        kind,
+        modelId: settings.value[kind],
+        useImages: settings.value.useImages
       });
-      const json = await response.json();
-      if (!response.ok) throw Error(json.message || '参考图检查失败');
-      for (const warning of json.data.warnings as {
-        title: string;
-        error: string
-      }[]) warnings.push(`${warning.title}：${warning.error}`);
+      for (const warning of result.warnings) warnings.push(`${warning.title}：${warning.error}`);
     }
     if (current === generationCheck) generationWarnings.value = warnings;
     return warnings;
@@ -978,15 +963,12 @@ async function toggleReference(ref: AgentReference, checked: boolean) {
   if (referenceIds.value.includes(ref.id)) return;
   try {
     if (ref.sourceCanvasId && ref.sourceNodeId && !ref.explicitOnly) {
-      const response = await fetch('/api/projects/' + encodeURIComponent(props.projectId) + '/agent/references/nodes', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({canvasId: ref.sourceCanvasId, nodeId: ref.sourceNodeId})
-      });
-      const json = await response.json();
-      if (!response.ok) throw Error(json.message || '节点引用创建失败');
+      const reference = await addAgentNodeReference(props.projectId, {
+        canvasId: ref.sourceCanvasId,
+        nodeId: ref.sourceNodeId
+      }, '节点引用创建失败');
       await ctx.switchConversation?.(conversationId.value);
-      addReference((json.data as AgentReference).id, ref.sourceCanvasId);
+      addReference(reference.id, ref.sourceCanvasId);
     } else addReference(ref.id, ref.sourceCanvasId);
   } catch (e) {
     error.value = '加入引用失败：' + (e as Error).message;

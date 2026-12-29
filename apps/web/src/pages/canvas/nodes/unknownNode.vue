@@ -1,10 +1,10 @@
 <template>
   <nodeSkeleton
-    :id="id"
-    :data="data"
-    :selected="selected"
-    node-type="unknown"
-    :detail="data.originalType || '外部节点'">
+      :id="id"
+      :data="data"
+      :selected="selected"
+      node-type="unknown"
+      :detail="data.originalType || '外部节点'">
     <div class="unknownBody">
       <p>该节点来自其他版本或插件，暂不支持在 XiaoF Video 中编辑。</p>
       <code>{{ data.originalType || "unknown" }}</code>
@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import type { H3NodeData } from "../nodeSpecs";
+import type {H3NodeData} from "../nodeSpecs";
 import nodeSkeleton from "../nodeSkeleton.vue";
 
 defineProps<{ id: string; data: H3NodeData & { originalType?: string }; selected?: boolean }>();

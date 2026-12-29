@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
-import { isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
-import type { Express } from "express";
-import { z } from "zod";
-import { directoryExists } from "../modules/project/workspace";
+import {execFile} from "node:child_process";
+import {isAbsolute, join} from "node:path";
+import {promisify} from "node:util";
+import type {Express} from "express";
+import {z} from "zod";
+import {directoryExists} from "../modules/project/workspace";
 
 // IFileOpenDialog gives local browser sessions the same modern Windows folder
 // picker as the desktop host. Paths and titles are data, never PowerShell code.
@@ -87,52 +87,63 @@ $selected = [H3DirectoryPicker]::Choose($env:H3_PICKER_PATH, $env:H3_PICKER_TITL
 `;
 
 export async function chooseSystemDirectory(initialPath: string, title: string): Promise<string | null> {
-  const executable = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const { stdout } = await promisify(execFile)(executable, [
-    "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
-    Buffer.from(windowsDirectoryPickerScript, "utf16le").toString("base64"),
-  ], {
-    windowsHide: true,
-    encoding: "utf8",
-    env: { ...process.env, H3_PICKER_PATH: initialPath, H3_PICKER_TITLE: title },
-  });
-  const result = JSON.parse(stdout.replace(/^\uFEFF/, "").trim()) as { path: string | null };
-  return result.path || null;
+    const executable = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const {stdout} = await promisify(execFile)(executable, [
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
+        Buffer.from(windowsDirectoryPickerScript, "utf16le").toString("base64"),
+    ], {
+        windowsHide: true,
+        encoding: "utf8",
+        env: {...process.env, H3_PICKER_PATH: initialPath, H3_PICKER_TITLE: title},
+    });
+    const result = JSON.parse(stdout.replace(/^\uFEFF/, "").trim()) as { path: string | null };
+    return result.path || null;
 }
 
 export function installDirectoryPicker(app: Express, options: {
-  defaultPath: () => string;
-  supported?: boolean;
-  choose?: typeof chooseSystemDirectory;
+    defaultPath: () => string;
+    supported?: boolean;
+    choose?: typeof chooseSystemDirectory;
 }) {
-  let busy = false;
-  app.post("/api/workspace/directory-picker", async (req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    const host = req.hostname.replace(/^\[|\]$/g, "");
-    const origin = req.get("origin");
-    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress || "")
-      || !["localhost", "127.0.0.1", "::1"].includes(host)
-      || req.get("sec-fetch-site") === "cross-site"
-      || req.get("x-forwarded-for") || req.get("forwarded")
-      || origin && origin !== `${req.protocol}://${req.get("host")}`) {
-      res.status(403).json({ available: false, message: "系统目录选择器仅支持本机访问" }); return;
-    }
-    if (!(options.supported ?? process.platform === "win32")) {
-      res.json({ available: false }); return;
-    }
-    if (busy) { res.status(409).json({ message: "目录选择器已打开" }); return; }
-    const input = z.object({ path: z.string().max(4096).optional(), title: z.string().max(200).optional() }).safeParse(req.query);
-    if (!input.success) { res.status(400).json({ message: "目录选择参数无效" }); return; }
-    busy = true;
-    try {
-      const requestedPath = input.data.path || options.defaultPath();
-      const initialPath = isAbsolute(requestedPath) && directoryExists(requestedPath) ? requestedPath : options.defaultPath();
-      const path = await (options.choose || chooseSystemDirectory)(directoryExists(initialPath) ? initialPath : "", input.data.title || "选择文件夹");
-      res.json({ available: true, path });
-    } catch {
-      res.status(500).json({ message: "系统目录选择器打开失败，请使用目录浏览器选择" });
-    } finally {
-      busy = false;
-    }
-  });
+    let busy = false;
+    app.post("/api/workspace/directory-picker", async (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        const host = req.hostname.replace(/^\[|\]$/g, "");
+        const origin = req.get("origin");
+        if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress || "")
+            || !["localhost", "127.0.0.1", "::1"].includes(host)
+            || req.get("sec-fetch-site") === "cross-site"
+            || req.get("x-forwarded-for") || req.get("forwarded")
+            || origin && origin !== `${req.protocol}://${req.get("host")}`) {
+            res.status(403).json({available: false, message: "系统目录选择器仅支持本机访问"});
+            return;
+        }
+        if (!(options.supported ?? process.platform === "win32")) {
+            res.json({available: false});
+            return;
+        }
+        if (busy) {
+            res.status(409).json({message: "目录选择器已打开"});
+            return;
+        }
+        const input = z.object({
+            path: z.string().max(4096).optional(),
+            title: z.string().max(200).optional()
+        }).safeParse(req.query);
+        if (!input.success) {
+            res.status(400).json({message: "目录选择参数无效"});
+            return;
+        }
+        busy = true;
+        try {
+            const requestedPath = input.data.path || options.defaultPath();
+            const initialPath = isAbsolute(requestedPath) && directoryExists(requestedPath) ? requestedPath : options.defaultPath();
+            const path = await (options.choose || chooseSystemDirectory)(directoryExists(initialPath) ? initialPath : "", input.data.title || "选择文件夹");
+            res.json({available: true, path});
+        } catch {
+            res.status(500).json({message: "系统目录选择器打开失败，请使用目录浏览器选择"});
+        } finally {
+            busy = false;
+        }
+    });
 }

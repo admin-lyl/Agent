@@ -8,7 +8,8 @@
 
 **Tech Stack:** Vue、TypeScript、File System Entries API、Bun、现有 Edge 浏览器回归。
 
-**Spec:** 用户要求“上传的是文件夹，自动解析到文件中可以上传的文件”。默认递归子目录；支持格式沿用 JPG/JPEG/PNG/WebP/TXT/MD/JSON；不改变服务端存储结构或上传格式。
+**Spec:** 用户要求“上传的是文件夹，自动解析到文件中可以上传的文件”。默认递归子目录；支持格式沿用
+JPG/JPEG/PNG/WebP/TXT/MD/JSON；不改变服务端存储结构或上传格式。
 
 ## Constraints
 
@@ -36,7 +37,8 @@ Files: 新增 `apps/web/src/pages/home/attachmentFiles.ts`、`apps/web/test/atta
 
 ### Task 2: 附件界面与回归
 
-Files: `creationAttachments.vue`、首页 `index.vue`、`canvas/agent/creationAssistant.vue`、附件浏览器 smoke、`docs/creation-attachments.md`。
+Files: `creationAttachments.vue`、首页 `index.vue`、`canvas/agent/creationAssistant.vue`、附件浏览器 smoke、
+`docs/creation-attachments.md`。
 
 - [x] 为选择菜单/文件夹选择器和目录拖放增加浏览器回归，观察旧界面失败。
 - [x] 接入选择入口、递归拖放、汇总提示、扫描忙碌和退出等待；保留上传和重试。
@@ -50,7 +52,12 @@ Files: `creationAttachments.vue`、首页 `index.vue`、`canvas/agent/creationAs
 - 目录解析测试先因缺少实现失败，再通过 6 项；与服务端附件回归合计 15 项通过。
 - 浏览器旧界面先因没有选择菜单失败。目录拖放夹具需覆写 DataTransfer.items（原生索引对象不稳定），调整后通过目录读取验证。
 - 自审追加 Esc 关闭菜单及助手拖放不影响底层画布检查：两项均先复现失败，分别补充键盘关闭及阻止 drop 冒泡。
-- 验证：`bun test apps/web/test apps/server/test/creationAttachments.test.ts` 75 通过、0 失败，384 次断言；`bun run typecheck` 和 `bun run build` 退出 0，保留既有主包超过 500 KB 的提示。
-- 浏览器：`creation-attachments-smoke.ts` 最终 14 场景通过，无浏览器异常；覆盖真实文件夹选择、精确正文、子目录同名文件、拖放分批读取、扫描忙碌、首页/助手入口、桌面退出保存等待扫描及原有上传恢复流程。菜单在 1440/1024/768/390 宽度均通过边界与 44px 行高检查，对应截图与报告在 `.cache/creation-attachments-validation/`。截图工具未提供可检查的渲染显示，视觉结论限于浏览器布局断言。
+- 验证：`bun test apps/web/test apps/server/test/creationAttachments.test.ts` 75 通过、0 失败，384 次断言；
+  `bun run typecheck` 和 `bun run build` 退出 0，保留既有主包超过 500 KB 的提示。
+- 浏览器：`creation-attachments-smoke.ts` 最终 14
+  场景通过，无浏览器异常；覆盖真实文件夹选择、精确正文、子目录同名文件、拖放分批读取、扫描忙碌、首页/助手入口、桌面退出保存等待扫描及原有上传恢复流程。菜单在
+  1440/1024/768/390 宽度均通过边界与 44px 行高检查，对应截图与报告在 `.cache/creation-attachments-validation/`
+  。截图工具未提供可检查的渲染显示，视觉结论限于浏览器布局断言。
 - Final review: self-review（子代理工具不可用），复核事件内句柄捕获、完整批次枚举、失败隔离、服务器内容校验、异名同内容/同名异内容处理、扫描卸载与退出保存；未发现阻断问题。
-- 目录仅用于选择来源，上传仍按单文件保存，刷新后不持久化来源目录；保留已有名称+内容去重。当前任务未提交，用户原先暂存的 `.idea` 两项不变。
+- 目录仅用于选择来源，上传仍按单文件保存，刷新后不持久化来源目录；保留已有名称+内容去重。当前任务未提交，用户原先暂存的
+  `.idea` 两项不变。

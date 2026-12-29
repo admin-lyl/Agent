@@ -20,6 +20,7 @@
 
 - `apps/web/src`：`router` 管理路由，`layouts` 管理布局，`pages` 按页面分类，`components` 按公共用途分类，`api` 放接口客户端，`stores` 放跨页面状态，`styles` 放全局及布局样式。
 - `apps/server/src`：`modules` 放业务实现，`routes` 按顺序装配 HTTP 接口，`infrastructure` 管理数据库、运行路径、请求活动和 UI 状态。`runtime.ts` 供网页和桌面共用，`index.ts` 是网页 CLI。
+- Agent HTTP 独立在 `routes/agent.ts`，由 `serverApp.ts` 在 UI／附件与 JSON 中间件之后装配。系统指令／循环预算分别归 `modules/agent/runtime/prompt.ts`、`policy.ts`；分镜 Schema、规划与本地 Qwen 接入归 `modules/storyboard`，不再从 applicationContext 导入分镜业务。画布／助手通过 `api/agent.ts` 的具名方法访问 Agent。
 - `packages/shared/src`：共享类型与纯逻辑，经 `@h3-video/shared/...` 引用。
 - `scripts/dev`、`scripts/deploy`：开发辅助和部署辅助；桌面专属脚本留在 `apps/desktop/scripts`。
 - `docs/architecture`、`docs/features`、`docs/plans`、`docs/reports`：架构规范、功能说明、方案、汇报与验收。截图和测试素材保持各自独立目录。

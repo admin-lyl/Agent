@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { createApplicationContext, type ServerAppOptions } from "./infrastructure/applicationContext";
 import { applicationDirectory } from "./infrastructure/paths";
+import { installAgentRoutes } from "./routes/agent";
 import { installAssetsRoutes } from "./routes/assets";
 import { installCanvasesRoutes } from "./routes/canvases";
 import { installModelsRoutes } from "./routes/models";
@@ -21,6 +22,7 @@ export function createApp(database: Database, options: ServerAppOptions) {
     const app = express();
     const context = createApplicationContext(app, database, options);
     installUiRoutes(app, database, context);
+    installAgentRoutes(app, context.agentProjects, context.tracked);
     installReviewsRoutes(app, database, context);
     installSettingsRoutes(app, database, context);
     installWorkspaceRoutes(app, database, context);

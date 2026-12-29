@@ -1,3 +1,4 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ async function setup() {
   cleanup.push(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const f = await generationTasksFixture(directory); cleanup.push(() => f.close()); f.controls.allowRework = true;
   const file = join(f.project.directory, 'canvases/fixture-canvas.json');
-  async function api(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
+  async function api(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {body=await fixtureCanvasCommand(f.runtime.url,path,body,method);
     const response = await fetch(f.runtime.url + path, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, ...await response.json() };
   }

@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { startServer, type ServerRuntime } from '../src/runtime';
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 
 let directory: string, runtime: ServerRuntime;
 beforeEach(async () => { directory = mkdtempSync(join(tmpdir(), 'h3-canvas-entry-')); runtime = await startServer({ dataDirectory: directory }); });
@@ -12,6 +13,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 async function api(path: string, body?: unknown, method = 'POST') {
+  body = await fixtureCanvasCommand(runtime.url, path, body, method);
   const response = await fetch(runtime.url + path, body === undefined ? undefined : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: response.status, ...await response.json() };
 }
