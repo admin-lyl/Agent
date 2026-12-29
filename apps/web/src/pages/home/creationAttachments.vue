@@ -35,7 +35,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { IconFileText, IconX } from '@tabler/icons-vue';
-import { attachmentAccept, type CreationAttachment } from '../../../../../shared/creationAttachments';
+import { attachmentAccept, type CreationAttachment } from '@h3-video/shared/creationAttachments';
 import { collectAttachmentFiles, collectDroppedAttachments, type AttachmentFile, type AttachmentFiles } from './attachmentFiles';
 
 const props = defineProps<{ disabled?: boolean; readonly?: boolean; compact?: boolean }>();

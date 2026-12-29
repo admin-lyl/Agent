@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { startServer, type ServerRuntime } from "../src/runtime";
-import { createModelStore, type ModelStore } from "../src/modelStore";
-import { connectionPresets } from "../src/modelPresets";
+import { createModelStore, type ModelStore } from "../src/modules/models/modelStore";
+import { connectionPresets } from "../src/modules/models/modelPresets";
 
 let directory: string, runtime: ServerRuntime, store: ModelStore, remote: ReturnType<typeof Bun.serve>;
 let generated: number, qwenAttempts: number;

@@ -257,7 +257,7 @@ import {
   uploadAssetFile,
   type AssetEntry,
   type AssetKind,
-} from "../../../lib/assetApi";
+} from "../../../api/assets";
 
 export type AssetSaveItem = { name: string; url: string };
 

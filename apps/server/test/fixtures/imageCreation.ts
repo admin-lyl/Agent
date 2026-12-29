@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { startServer } from '../../src/runtime';
-import { createModelStore } from '../../src/modelStore';
+import { createModelStore } from '../../src/modules/models/modelStore';
 
 // A small valid PNG generated locally; never calls an external image service.
 export function fixturePng(index: number, width = 240, height = 160) {

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDatabase } from "../src/database";
+import { createDatabase } from "../src/infrastructure/database";
 
 const directories: string[] = [];
 const databases: Database[] = [];

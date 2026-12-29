@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { defaultAgentSettings, agentNodeId, type AgentState } from '../../../shared/agentProject';
-import { agentCanvas } from '../src/agentCanvas';
-import { absoluteLayoutPosition, agentNodeSize, planAgentLayout, agentVisibility, type LayoutNode } from '../../../shared/agentLayout';
+import { defaultAgentSettings, agentNodeId, type AgentState } from '@h3-video/shared/agentProject';
+import { agentCanvas } from '../src/modules/agent/agentCanvas';
+import { absoluteLayoutPosition, agentNodeSize, planAgentLayout, agentVisibility, type LayoutNode } from '@h3-video/shared/agentLayout';
 
 const overlaps = (a: any, b: any) => {
   const x = absoluteLayoutPosition(a, [a,b]), y = absoluteLayoutPosition(b, [a,b]);

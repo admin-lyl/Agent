@@ -1,4 +1,4 @@
-import type { ProductionState } from "../workspace/workspaceApi";
+import type { ProductionState } from "../../api/workspace";
 import type { H3NodeData } from "./nodeSpecs";
 
 export const productionIsWorking = (state: Pick<ProductionState, "status"> | null) =>

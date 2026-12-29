@@ -9,7 +9,7 @@ const directory = mkdtempSync(join(tmpdir(), 'h3-canvas-entry-ui-'));
 const saveDirectory = join(directory, '创作目录'); mkdirSync(saveDirectory);
 const artifacts = resolve('.cache/canvas-entry-validation'); mkdirSync(artifacts, { recursive: true });
 let selection: string | null = null, pickerCalls = 0, generationCalls = 0;
-const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve('apps/web/dist'), configure(app) {
+const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve('build/web'), configure(app) {
   app.post('/api/workspace/directory-picker', (_req, res) => { pickerCalls++; res.json({ path: selection }); });
   app.use((req, _res, next) => { if (req.method === 'POST' && /\/api\/(model\/(jobs|image-jobs)|image-projects|storyboard\/plan|(?:image|video)-prompt\/optimize)/.test(req.path)) generationCalls++; next(); });
 } });
@@ -78,7 +78,7 @@ try {
   await until("!!document.querySelector('.canvasEmpty')", 'direct empty canvas');
   assert.equal((await projects()).length, 1);
   assert.equal(await evaluate("document.querySelectorAll('.vue-flow__node').length"), 0);
-  assert(await evaluate("new URLSearchParams(location.search).has('project')&&new URLSearchParams(location.search).has('canvas')"));
+  assert(await evaluate("location.pathname.startsWith('/app/project/')&&location.pathname.includes('/canvas/')"));
   await click('.emptyActions .emptyAction');
   await until(`!!(${visible('.nodeComposer .nodeTextArea')})`, 'new text composer');
   await fill('.nodeComposer .nodeTextArea', '空白画布的第一段内容');

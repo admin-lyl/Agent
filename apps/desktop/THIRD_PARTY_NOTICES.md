@@ -45,5 +45,5 @@ Optional local model installation (downloaded only after the user selects it):
   https://modelscope.cn/models/l1ngzi/MiniMax-H3-16G-HiFi
 
 Exact optional download URLs, revisions, sizes and SHA256 digests are in
-apps/server/src/localModels/catalog.ts. Optional packages are separate processes
+apps/server/src/modules/localModels/catalog.ts. Optional packages are separate processes
 and resources; they are not part of the desktop EXE.

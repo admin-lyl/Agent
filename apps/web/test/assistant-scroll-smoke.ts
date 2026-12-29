@@ -8,7 +8,7 @@ import { attachmentFixture } from '../../server/test/fixtures/creationAttachment
 
 const root=resolve(import.meta.dir,'../../..'),directory=mkdtempSync(join(tmpdir(),'h3-assistant-scroll-'));
 const artifacts=join(root,'.cache/assistant-scroll/validation');mkdirSync(artifacts,{recursive:true});
-const fixture=await attachmentFixture(directory,join(root,'apps/web/dist'));
+const fixture=await attachmentFixture(directory,join(root,'build/web'));
 fixture.runtime.database.query('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('modelSetupV1','1');
 async function api(path:string,body?:unknown,method=body?'POST':'GET'){const response=await fetch(fixture.runtime.url+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const result=await response.json();assert(response.ok,result.message);return result.data;}
 const project=await api('/api/canvas-projects',{requestId:crypto.randomUUID(),name:'助手滚动回归',directory}),canvasId=project.firstCanvas.id;

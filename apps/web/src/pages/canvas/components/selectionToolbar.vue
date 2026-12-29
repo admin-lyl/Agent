@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { canvasNodeActionsKey } from '../canvasContext';
-import { reusableInputKind } from '../../../../../../shared/canvasInputs';
+import { reusableInputKind } from '@h3-video/shared/canvasInputs';
 import { canArrangeNodes, canGroupNodes, type ArrangeNode } from '../arrange';
 import { getRectOfNodes, useVueFlow } from "@vue-flow/core";
 import {

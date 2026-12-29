@@ -7,16 +7,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { preview, type PreviewServer, type ProxyOptions } from "vite";
 import { startServer, type ServerRuntime } from "../../server/src/runtime";
-import { connectionPresets } from "../../server/src/modelPresets";
+import { connectionPresets } from "../../server/src/modules/models/modelPresets";
 import { installDesktopGuard } from "../../desktop/src/security";
-import config from "../vite.config";
+import config from "../vite.config.ts";
 
 const root = resolve(import.meta.dir, "../../..");
 const artifactDirectory = resolve(root, ".cache/model-settings-validation");
 const directory = mkdtempSync(join(tmpdir(), "xiaof-settings-ui-"));
 const edge = process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 assert(existsSync(edge), "Set EDGE_EXECUTABLE to a Chromium-compatible browser");
-assert(existsSync(resolve(root, "apps/web/dist/index.html")), "Build the web app first");
+assert(existsSync(resolve(root, "build/web/index.html")), "Build the web app first");
 mkdirSync(artifactDirectory, { recursive: true });
 let generated = 0, downloads = 0, inspections = 0, nativeSelections = 0, denied = false, offlineOllama = false;
 let runtime: ServerRuntime | undefined, desktopRuntime: ServerRuntime | undefined, web: PreviewServer | undefined;
@@ -46,7 +46,7 @@ for (const preset of connectionPresets) preset.baseUrl = `${mock.url}${preset.id
 async function createRuntime(desktop = false) {
   const dataDirectory = join(directory, desktop ? "desktop" : "web");
   let origin = "", token = "";
-  const result = await startServer({ dataDirectory, webDirectory: resolve(root, "apps/web/dist"),
+  const result = await startServer({ dataDirectory, webDirectory: resolve(root, "build/web"),
     configure(app) {
       // Exercise the browser fallback without opening a real Windows folder dialog in a headless test.
       app.post('/api/workspace/directory-picker', (_req, res) => res.json({ available: false }));

@@ -108,7 +108,7 @@ import { specOf, type H3NodeData, type NodeType } from "./nodeSpecs";
 import { legacyMediaTemplateWidth } from "./canvasModel";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { canvasComposerKey } from './composerContext';
-import { generationDurationLabel, type GenerationTiming } from "../../../../../shared/generationTiming";
+import { generationDurationLabel, type GenerationTiming } from "@h3-video/shared/generationTiming";
 
 const props = withDefaults(defineProps<{
   id: string;

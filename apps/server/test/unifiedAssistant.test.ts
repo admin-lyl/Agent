@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { attachmentFixture } from './fixtures/creationAttachments';
 import { fixturePng } from './fixtures/imageCreation';
-import { defaultAgentSettings, type AgentState } from '../../../shared/agentProject';
+import { defaultAgentSettings, type AgentState } from '@h3-video/shared/agentProject';
 import { startServer } from '../src/runtime';
 
 let directory:string,fixture:Awaited<ReturnType<typeof attachmentFixture>>;

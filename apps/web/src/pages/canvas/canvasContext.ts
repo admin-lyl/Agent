@@ -1,5 +1,5 @@
 import type { InjectionKey } from "vue";
-import type { ImageBatch } from '../workspace/workspaceApi';
+import type { ImageBatch } from '../../api/workspace';
 
 export type CanvasNodeActions = {
   editImage: (id: string) => void;

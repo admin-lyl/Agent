@@ -20,10 +20,10 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { uploadMedia } from '../canvasApi';
-import { listModels, type ModelRecord } from '../../workspace/workspaceApi';
-import { referenceLimit } from '../../../../../../shared/canvasInputs';
-import { defaultImageParams, imageCapability } from '../../../../../../shared/imageGeneration';
+import { uploadMedia } from '../../../api/canvas';
+import { listModels, type ModelRecord } from '../../../api/workspace';
+import { referenceLimit } from '@h3-video/shared/canvasInputs';
+import { defaultImageParams, imageCapability } from '@h3-video/shared/imageGeneration';
 import { openModelSetup } from '../../../lib/modelSetup';
 export type ImageEditResult = { sourceId: string; sourceUrl: string; label: string; url?: string; prompt?: string; modelId?: string; params?: Record<string, string | number>; maskUrl?: string; mode?: 'inpaint' | 'expand' };
 const props = defineProps<{ sourceId: string; sourceUrl: string }>();

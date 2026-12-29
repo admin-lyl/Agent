@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fixturePng, imageCreationFixture } from '../../server/test/fixtures/imageCreation';
-import { inspectFrame } from '../../server/src/mediaMetadata';
+import { inspectFrame } from '../../server/src/modules/media/mediaMetadata';
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-canvas-input-ui-'));
 const artifacts = resolve(root, '.cache/canvas-input-validation'); mkdirSync(artifacts, { recursive: true });
-const fixture = await imageCreationFixture(directory, resolve(root, 'apps/web/dist'));
+const fixture = await imageCreationFixture(directory, resolve(root, 'build/web'));
 await fetch(fixture.runtime.url + '/api/workspace', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: directory }) });
 const edge = process.env.EDGE_EXECUTABLE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const profile = join(directory, 'browser');
@@ -48,7 +48,7 @@ async function chooseMode(label: string) {
   await screenshot('creation-mode-menu');
   await evaluate(`[...document.querySelectorAll('.creationModeOption')].find(e=>e.textContent.trim()===${JSON.stringify(label)}).click()`);
 }
-async function storedCanvas() { return evaluate("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data)"); }
+async function storedCanvas() { return evaluate("fetch('/api/canvases/'+decodeURIComponent(location.pathname.split('/canvas/')[1] || '')).then(r=>r.json()).then(r=>r.data)"); }
 
 
 async function api(path: string, body?: unknown, method='POST') {

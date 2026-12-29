@@ -55,12 +55,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, w
 import { IconChevronDown, IconChevronRight, IconEye, IconFile, IconFilePlus, IconFileText, IconFocusCentered, IconFolder, IconFolderPlus, IconListTree, IconMarkdown, IconMusic, IconPhoto, IconRefresh, IconSearch, IconTrash, IconVector, IconVideo, IconX } from '@tabler/icons-vue';
 import canvasDocument from './canvasDocument.vue';
 import projectFilePreview from './projectFilePreview.vue';
-import { listProjectFiles, readFileView, saveFileView, projectFileKey, isProjectSystemPath, type ProjectFileEntry, type ProjectFileLocation, type ProjectFileView } from '../projectFilesApi';
+import { listProjectFiles, readFileView, saveFileView, projectFileKey, isProjectSystemPath, type ProjectFileEntry, type ProjectFileLocation, type ProjectFileView } from '../../../api/projectFiles';
 import type { CanvasNode } from '../canvasModel';
 import { ElMessageBox } from 'element-plus';
 import projectFileManager from './projectFileManager.vue';
 import { projectFileDrafts } from '../projectFileDrafts';
-import { projectFileKind } from '../projectFilesApi';
+import { projectFileKind } from '../../../api/projectFiles';
 const props = defineProps<{ projectId: string; projectName: string; canvasId: string; canvasName: string; nodes: CanvasNode[]; agentOpen: boolean }>();
 const emit=defineEmits<{ locate: [location: ProjectFileLocation]; reference: [entry: ProjectFileEntry]; changed: [change: {action:string;path:string;oldPath?:string}] }>();
 const manager = ref<InstanceType<typeof projectFileManager>>();

@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generationTasksFixture } from './fixtures/generationTasks';
-import { syncControlledVideos } from '../../../shared/generationTaskControls';
-import { isCurrentGenerationTask } from '../../../shared/generationTasks';
+import { syncControlledVideos } from '@h3-video/shared/generationTaskControls';
+import { isCurrentGenerationTask } from '@h3-video/shared/generationTasks';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await action(); });

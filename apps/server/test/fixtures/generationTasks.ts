@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../../src/runtime";
-import { createModelStore } from "../../src/modelStore";
+import { createModelStore } from "../../src/modules/models/modelStore";
 
 export async function generationTasksFixture(directory: string, webDirectory?: string, videoBytes?: Buffer) {
   const controls = { step: 18, total: 20, phase: "sampling", queued: false, offline: false, done: false, fail: false, submissions: 0, cancellations: [] as string[], cancelDelay: 0,

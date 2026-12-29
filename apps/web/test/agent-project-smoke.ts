@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, basename } from 'node:path';
 import { attachmentFixture } from '../../server/test/fixtures/creationAttachments';
-import { agentNodeId, defaultAgentSettings, type AgentArtifacts, type AgentState } from '../../../shared/agentProject';
+import { agentNodeId, defaultAgentSettings, type AgentArtifacts, type AgentState } from '@h3-video/shared/agentProject';
 
 const example = resolve(process.argv[2] || process.env.AGENT_EXAMPLE || '');
 assert(existsSync(join(example,'任务说明.json')), 'Pass the backpack example directory');
@@ -14,7 +14,7 @@ const task = JSON.parse(readFileSync(join(example,'任务说明.json'),'utf8'));
 const prompt = readFileSync(join(example,'给Agent的任务.txt'),'utf8');
 const root=resolve(import.meta.dir,'../../..'),directory=mkdtempSync(join(tmpdir(),'h3-agent-ui-'));
 const artifacts=resolve(root,'.cache/agent-validation');mkdirSync(artifacts,{recursive:true});
-const fixture=await attachmentFixture(directory,resolve(root,'apps/web/dist'));
+const fixture=await attachmentFixture(directory,resolve(root,'build/web'));
 fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});
 const wsl=process.platform==='win32'&&!process.env.FFMPEG_PATH;
 const mediaPath=(path:string)=>wsl?'/mnt/'+path[0]!.toLowerCase()+path.slice(2).replaceAll('\\','/'):path;
@@ -74,7 +74,7 @@ try{
  socket=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);await new Promise((ok,no)=>{socket!.addEventListener('open',ok,{once:true});socket!.addEventListener('error',no,{once:true});});
  socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data)),request=pending.get(m.id);if(request){clearTimeout(request.timer);pending.delete(m.id);m.error?request.reject(Error(JSON.stringify(m.error))):request.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
  await send('Runtime.enable');await send('Page.enable');await send('Emulation.setDeviceMetricsOverride',{width:1600,height:1000,deviceScaleFactor:1,mobile:false});
- await send('Page.navigate',{url:fixture.runtime.url+'/?desktop=1'});
+ await send('Page.navigate',{url:fixture.runtime.url+'/app/home?desktop=1'});
  await until("!document.querySelector('.appShell')?.inert&&!!document.querySelector('.promptSubmit')",'home ready');
  assert.equal(await evaluate("!!document.querySelector('.navItem[aria-label=\"AI 短剧\"]')"),false);
  assert((await evaluate("document.querySelector('.promptSubmit').textContent")).includes('选择工作目录'));
@@ -92,7 +92,7 @@ try{
  await click('.creationModeButton');await clickText('.creationModeOption','Agent 模式');
  await screenshot('01-studio-agent');const started=Date.now();await click('.promptSubmit');
  await until("!!document.querySelector('.creationAssistant .user')&&!!document.querySelector('.canvasPage')",'immediate canvas and first message');
- projectId=await evaluate("new URLSearchParams(location.search).get('project')");assert(projectId);
+ projectId=await evaluate("decodeURIComponent(location.pathname.split('/project/')[1]?.split('/')[0] || '')");assert(projectId);
  assert.equal((await evaluate("[...document.querySelectorAll('.creationAssistant .user .assistantText p')].map(p=>p.textContent).join(' ')")).replace(/\s+/g,' ').trim(),prompt.replace(/\s+/g,' ').trim());
  assert.equal(await evaluate("document.querySelectorAll('.creationAssistant .user .chips button').length"),7);
  await screenshot('02-sources-and-agent');await reload();

@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createProductionManager } from '../src/production';
-import { writeProjectAsset } from '../src/projectAssets';
-import { resolveDurationShortfall } from '../../../shared/videoDuration';
+import { createProductionManager } from '../src/modules/production/production';
+import { writeProjectAsset } from '../src/modules/project/projectAssets';
+import { resolveDurationShortfall } from '@h3-video/shared/videoDuration';
 
 const useWsl = process.platform === 'win32' && !process.env.FFMPEG_PATH;
 function mediaPath(path: string) {

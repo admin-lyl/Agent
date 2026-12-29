@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { readProjectText, saveProjectText, type ProjectTextContent } from './projectFilesApi';
+import { readProjectText, saveProjectText, type ProjectTextContent } from '../../api/projectFiles';
 
 export type FileDraft = { path: string; text: string; baseText: string; revision: string; dirty: boolean; saving: boolean; error: string; latest?: string };
 // One store per project keeps edits alive when the active file or canvas changes.

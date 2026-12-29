@@ -275,7 +275,7 @@ import {
   uploadAssetFile,
   type AssetEntry,
   type AssetKind,
-} from "../../lib/assetApi";
+} from "../../api/assets";
 
 const emit = defineEmits<{ changed: [count: number] }>();
 

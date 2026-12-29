@@ -7,7 +7,8 @@ import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/minimap/dist/style.css";
 import app from "./app.vue";
-import "./style.css";
+import "./styles/global.css";
+import router from "./router/index";
 
 document.documentElement.classList.add("dark");
-createApp(app).use(createPinia()).use(ElementPlus).mount("#app");
+createApp(app).use(createPinia()).use(ElementPlus).use(router).mount("#app");

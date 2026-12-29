@@ -1,4 +1,4 @@
-import type { VideoRework } from '../../../../../shared/videoRework';
+import type { VideoRework } from '@h3-video/shared/videoRework';
 import type { H3NodeData } from './nodeSpecs';
 
 function sameSource(a: string | undefined, b: string) {

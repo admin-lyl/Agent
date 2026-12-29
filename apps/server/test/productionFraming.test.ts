@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createProductionManager } from '../src/production';
-import { writeProjectAsset } from '../src/projectAssets';
+import { createProductionManager } from '../src/modules/production/production';
+import { writeProjectAsset } from '../src/modules/project/projectAssets';
 
 const useWsl = process.platform === 'win32' && !process.env.FFMPEG_PATH;
 function mediaTool(tool: 'ffmpeg' | 'ffprobe', args: string[]) {

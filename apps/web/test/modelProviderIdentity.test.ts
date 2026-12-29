@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { suspectedProviderDuplicates } from '../../../shared/modelProviderIdentity';
+import { suspectedProviderDuplicates } from '@h3-video/shared/modelProviderIdentity';
 
 test('duplicate notices compare service URLs and preserve path case regardless of display names', () => {
   const provider = { id: 'one', name: 'Qwen', baseUrl: 'https://API.Example.test:443/Qwen/v1/' };

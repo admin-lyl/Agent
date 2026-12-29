@@ -14,7 +14,7 @@
 </template>
 <script setup lang="ts">
 import { onBeforeUnmount,ref } from 'vue';
-import { previewCanvasMedia,type CanvasMediaPreview } from '../../workspace/workspaceApi';
+import { previewCanvasMedia,type CanvasMediaPreview } from '../../../api/workspace';
 const visible=ref(false),plan=ref<CanvasMediaPreview>();
 let resolve:((signature:string|undefined)=>void)|undefined;
 function finish(accepted:boolean){const pending=resolve;resolve=undefined;visible.value=false;pending?.(accepted?plan.value?.signature:undefined);}

@@ -213,9 +213,9 @@ import {
 } from "@tabler/icons-vue";
 import canvasControls from "./components/canvasControls.vue";
 import projectFiles from "./components/projectFiles.vue";
-import type { ProjectFileEntry, ProjectFileLocation } from "./projectFilesApi";
+import type { ProjectFileEntry, ProjectFileLocation } from "../../api/projectFiles";
 import { projectFileDrafts } from "./projectFileDrafts";
-import generationTaskButton from "../../components/generationTaskButton.vue";
+import generationTaskButton from "../../components/generation/generationTaskButton.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeComposer from './components/nodeComposer.vue';
@@ -230,9 +230,9 @@ import creationAssistant from './agent/creationAssistant.vue';
 import { readAssistantUi, updateAssistantUi } from './agent/assistantUi';
 import toonflowAgentButton from './agent/toonflowAgentButton.vue';
 import { agentContextKey } from './agent/agentContext';
-import { agentRequest } from './agent/agentApi';
-import { agentNodeId, agentRunning, type AgentState } from '../../../../../shared/agentProject';
-import { agentVisibility, agentLayoutVersion, planAgentLayout, type LayoutNode } from '../../../../../shared/agentLayout';
+import { agentRequest } from '../../api/agent';
+import { agentNodeId, agentRunning, type AgentState } from '@h3-video/shared/agentProject';
+import { agentVisibility, agentLayoutVersion, planAgentLayout, type LayoutNode } from '@h3-video/shared/agentLayout';
 import { agentLayoutContextKey } from './agent/layoutContext';
 import assetLibrary from "./components/assetLibrary.vue";
 import {
@@ -243,7 +243,7 @@ import {
   copyAssetToProject,
   type AssetEntry,
   type AssetKind,
-} from "../../lib/assetApi";
+} from "../../api/assets";
 import { nodeTypes } from "./nodeTypes";
 import {
   filterTargets,
@@ -258,16 +258,16 @@ import { compactNodeWidth, createNode, isStoryboardAssociationEdge, normalizeCan
 import { arrangeSelection, canArrangeNodes, canGroupNodes, layoutCanvas, planCanvasLayout, planSelectionGroup, type ArrangeNode } from "./arrange";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { createHistoryDocument } from './historyDocument';
-import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "./canvasApi";
+import { loadCanvas, renameCanvas, saveCanvas, uploadMedia } from "../../api/canvas";
 import { migrateLegacyFrameReference } from "./frameReferences";
 import { canvasNodeActionsKey } from "./canvasContext";
 import { productionContextKey } from "./productionContext";
-import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, listModels, type ModelRecord, type ProductionState, type ProjectCanvas } from "../workspace/workspaceApi";
-import { syncControlledVideos } from '../../../../../shared/generationTaskControls';
-import { reusableInputKind } from '../../../../../shared/canvasInputs';
+import { createProjectCanvas, deleteCanvas, getProduction, getVideoReworks, getControlledVideos, getProject, updateProduction, listModels, type ModelRecord, type ProductionState, type ProjectCanvas } from "../../api/workspace";
+import { syncControlledVideos } from '@h3-video/shared/generationTaskControls';
+import { reusableInputKind } from '@h3-video/shared/canvasInputs';
 import { syncVideoReworks } from "./videoReworkSync";
 import { openModelSetup } from "../../lib/modelSetup";
-import type { StoryboardPlan } from "../storyboard/storyboardApi";
+import type { StoryboardPlan } from "../../api/storyboard";
 import type { AssistantShot } from "./shotEditing";
 import { productionIsWorking, syncProductionNodes } from "./productionSync";
 import { createSaveQueue } from "./saveQueue";
@@ -375,6 +375,7 @@ const loading = ref(true);
 const loadError = ref("");
 const saving = ref(false);
 const leaving = ref(false);
+let canvasDeleted = false;
 const dirty = ref(false);
 const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
 const nameDraft = ref(props.canvasName);
@@ -637,10 +638,10 @@ async function addProjectReference(entry:ProjectFileEntry){
     if(entry.type==='node'){
       const sourceCanvasId=entry.locations?.[0]?.canvasId;
       if(!sourceCanvasId)throw Error('节点所属画布已不存在');
-      const ref=await agentRequest<import('../../../../../shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/nodes`,{canvasId:sourceCanvasId,nodeId:entry.name});
+      const ref=await agentRequest<import('@h3-video/shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/nodes`,{canvasId:sourceCanvasId,nodeId:entry.name});
       await refreshAgent(true);agentVisible.value=true;await nextTick();assistantPanel.value?.addReference(ref.id,sourceCanvasId);return;
     }
-    const ref=await agentRequest<import('../../../../../shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/files`,{path:entry.path,name:entry.label});
+    const ref=await agentRequest<import('@h3-video/shared/agentProject').AgentReference>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/references/files`,{path:entry.path,name:entry.label});
     await refreshAgent(true);agentVisible.value=true;await nextTick();assistantPanel.value?.addReference(ref.id);
   }catch(error){ElMessage.error((error as Error).message);}
 }
@@ -665,7 +666,7 @@ provide(agentContextKey, {
     await refreshAgent(true);
   },
   async createConversation(title){
-    const conversation=await agentRequest<import('../../../../../shared/agentProject').AgentConversation>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/conversations`,{requestId:crypto.randomUUID(),...(title?{title}:{})});
+    const conversation=await agentRequest<import('@h3-video/shared/agentProject').AgentConversation>(`/api/projects/${encodeURIComponent(props.projectId)}/agent/conversations`,{requestId:crypto.randomUUID(),...(title?{title}:{})});
     assistantConversationId.value=conversation.id;
     await updateAssistantUi(props.projectId,{conversationId:conversation.id});
     await refreshAgent(true);
@@ -890,6 +891,7 @@ async function onCanvasCommand(command: string) {
       ).then(() => true).catch(() => false);
       if (!accepted || !await flushSave()) return;
       await deleteCanvas(props.canvasId);
+      canvasDeleted = true;
       const target = projectCanvases.value
         .filter((item) => item.id !== props.canvasId)
         .sort((left, right) => right.updatedAt - left.updatedAt)[0];
@@ -914,7 +916,7 @@ async function onCanvasCommand(command: string) {
     ElMessage.error(error instanceof Error ? error.message : "切换画布失败");
   } finally {
     loadingCanvases.value = false;
-    if (!navigated) leaving.value = false;
+    leaving.value = false;
   }
 }
 
@@ -922,8 +924,9 @@ async function leaveCanvas() {
   if (leaving.value) return;
   leaving.value = true;
   // A failed load must never write an empty document back to the server.
-  if (loadError.value || await flushSave()) emit("back");
-  else leaving.value = false;
+  const saved = await flushSave();
+  leaving.value = false;
+  if (saved) emit("back");
 }
 
 async function startProductionAction(action: "start" | "resume" | "merge" | "remix" | "retry" | "regenerate", shotId?: string) {
@@ -1234,10 +1237,12 @@ function scheduleSave() {
 
 async function save(force = false): Promise<boolean> {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined; }
+  if (canvasDeleted) return true;
   return saveQueue.save(force);
 }
 
 async function flushSave() {
+  if (loadError.value || canvasDeleted) return true;
   if (!await projectFileDrafts(props.projectId).saveAll()) {
     ElMessage.error('项目文件还有未保存的修改，请先处理保存错误或文件冲突。');
     return false;

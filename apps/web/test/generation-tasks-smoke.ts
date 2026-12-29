@@ -10,7 +10,7 @@ import { generationTasksFixture } from "../../server/test/fixtures/generationTas
 const root = resolve(import.meta.dir, "../../..");
 const directory = mkdtempSync(join(tmpdir(), "h3-tasks-ui-"));
 const artifacts = join(root, ".cache/generation-tasks-validation"); mkdirSync(artifacts, { recursive: true });
-const fixture = await generationTasksFixture(directory, join(root, "apps/web/dist"));
+const fixture = await generationTasksFixture(directory, join(root, "build/web"));
 const profile = join(directory, "browser");
 const browser = spawn(process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
 let socket: WebSocket | undefined, nextId = 0;

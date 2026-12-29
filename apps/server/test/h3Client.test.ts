@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createH3Client } from "../src/h3Client";
+import { createH3Client } from "../src/modules/models/h3Client";
 
 const originalUrl = process.env.H3_BASE_URL;
 let server: ReturnType<typeof Bun.serve> | undefined;

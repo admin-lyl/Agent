@@ -1,7 +1,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, provide, ref, type InjectionKey } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { userFacingApiError } from './apiErrors';
-import { activeGenerationStatuses, isCurrentGenerationTask, type GenerationOverview, type GenerationTask } from "../../../../shared/generationTasks";
+import { activeGenerationStatuses, isCurrentGenerationTask, type GenerationOverview, type GenerationTask } from "@h3-video/shared/generationTasks";
 
 function createTaskState() {
   const overview = ref<GenerationOverview>({ tasks: [], services: [], checkedAt: 0 });

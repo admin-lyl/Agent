@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assistantRequestSchema, modelShotProposal, ruleShotProposal, shotPlanningPrompt } from "../src/agentProposal";
+import { assistantRequestSchema, modelShotProposal, ruleShotProposal, shotPlanningPrompt } from "../src/modules/agent/agentProposal";
 
 const shot = {
   shotId: "shot-2", title: "回头", script: "女孩在海边回头", videoPrompt: "黄昏海边，女孩缓慢回头",

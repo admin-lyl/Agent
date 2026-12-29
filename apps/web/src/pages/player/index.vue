@@ -28,9 +28,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { IconArrowLeft, IconDownload, IconGitBranch, IconMaximize, IconPlayerPause, IconPlayerPlay, IconVolume } from '@tabler/icons-vue';
-import { listProjects, type Project } from '../workspace/workspaceApi';
+import { listProjects, type Project } from '../../api/workspace';
 
 const props = defineProps<{ project: Project; initialTime?: number }>();
 const emit = defineEmits<{ back: []; 'open-canvas': [project: Project, canvasId: string, time: number]; change: [project: Project] }>();
@@ -47,7 +47,7 @@ const films = computed(() => projects.value.filter(item => item.media?.isFinal))
 const downloadUrl = computed(() => { const url = new URL(current.value.media?.url || '', window.location.origin); url.searchParams.set('download', 'true'); return url.pathname + url.search; });
 function format(value: number) { const seconds = Math.max(0, Math.floor(value || 0)); return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0'); }
 let restoreTime = props.initialTime || 0;
-async function select(item: Project) { if (item.id === current.value.id) return; video.value?.pause(); current.value = item; position.value = 0; restoreTime = 0; playbackError.value = ''; total.value = item.media?.duration || 0; playing.value = false; emit('change', item); await nextTick(); }
+function select(item: Project) { if (item.id === current.value.id) return; emit('change', item); }
 function loaded() { if (!video.value) return; total.value = Number.isFinite(video.value.duration) ? video.value.duration : current.value.media?.duration || 0; video.value.volume = volume.value; video.value.currentTime = Math.min(restoreTime, total.value); restoreTime = 0; void video.value.play().catch(() => undefined); }
 function sync() { if (video.value) position.value = video.value.currentTime; }
 function toggle() { if (!video.value) return; if (video.value.paused) void video.value.play().then(() => playing.value = true).catch(() => undefined); else { video.value.pause(); playing.value = false; } }

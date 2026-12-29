@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
-import { createModelStore } from "../src/modelStore";
-import { generationDurationLabel, generationElapsedMs } from "../../../shared/generationTiming";
+import { createModelStore } from "../src/modules/models/modelStore";
+import { generationDurationLabel, generationElapsedMs } from "@h3-video/shared/generationTiming";
 
 test("job timing accumulates active segments and survives repeated terminal updates", () => {
   const db = new Database(":memory:");

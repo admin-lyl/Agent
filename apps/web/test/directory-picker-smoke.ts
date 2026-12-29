@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { startServer } from "../../server/src/runtime";
-import { installDirectoryPicker } from "../../server/src/directoryPicker";
+import { installDirectoryPicker } from "../../server/src/infrastructure/directoryPicker";
 
 const directory = mkdtempSync(join(tmpdir(), "h3-picker-ui-"));
 const selectedDirectory = join(directory, "中文 保存位置"); mkdirSync(selectedDirectory);
@@ -23,7 +23,7 @@ async function choose(path: string, title: string, desktop = false) {
   if (fail) throw Error("模拟系统选择器失败");
   return selection;
 }
-const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve("apps/web/dist"), configure(app) {
+const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve("build/web"), configure(app) {
   app.use((req, _res, next) => {
     if (req.method === 'POST' && (['/api/projects', '/api/image-projects'].includes(req.path) || req.path.startsWith('/api/storyboard/'))) creationRequests++;
     next();
@@ -60,7 +60,7 @@ async function click(label: string) {
   await evaluate(`[...document.querySelectorAll('button')].find(e=>e.getClientRects().length && (e.getAttribute('aria-label')===${JSON.stringify(label)} || e.textContent.trim()===${JSON.stringify(label)} || e.querySelector('strong')?.textContent===${JSON.stringify(label)})).click()`);
 }
 async function navigate(desktop: boolean) {
-  await send("Page.navigate", { url: runtime.url + (desktop ? "/?desktop=1" : "/") });
+  await send("Page.navigate", { url: runtime.url + (desktop ? "/app/home?desktop=1" : "/") });
   await until(() => evaluate(`!!${visible('.workspaceChip')} && !document.querySelector('.appShell')?.inert && !document.querySelector('.projectLoading')`));
 }
 async function pick(label: string, desktop: boolean, path: string | null, selector?: string) {

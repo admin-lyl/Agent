@@ -30,10 +30,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { IconCpu, IconChevronDown } from '@tabler/icons-vue';
 import { ElMessage } from 'element-plus';
-import { listModels, type ModelRecord, type ModelTaskType } from '../../workspace/workspaceApi';
-import type { AgentSettings } from '../../../../../../shared/agentProject';
-import { imageCapability } from '../../../../../../shared/imageGeneration';
-import { resolutionTargets, supportedVideoResolution, videoResolutionChoices } from '../../../../../../shared/resolutionProfiles';
+import { listModels, type ModelRecord, type ModelTaskType } from '../../../api/workspace';
+import type { AgentSettings } from '@h3-video/shared/agentProject';
+import { imageCapability } from '@h3-video/shared/imageGeneration';
+import { resolutionTargets, supportedVideoResolution, videoResolutionChoices } from '@h3-video/shared/resolutionProfiles';
 const props=defineProps<{disabled?:boolean;hideMode?:boolean;resolvedName?:string}>(); defineEmits<{manage:[]}>();
 const settings=defineModel<AgentSettings>({required:true});
 const models=ref<ModelRecord[]>([]),tasks=[{id:'text' as const,label:'规划与识图'},{id:'image' as const,label:'图片'},{id:'video' as const,label:'视频'}];

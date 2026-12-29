@@ -12,7 +12,7 @@
 
 ### 创作附件
 
-创作台输入框左下角的回形针可多选添加图片和文本，也支持拖入文件、粘贴图片。附件可预览、移除、失败重试，已添加的文件随草稿保存；进入项目后复制为独立画布素材，可单独或多选后一键用于图片/视频生成，自动带入引用。文本参与优化和分镜，图片会传给支持识图或参考图生成的模型；规划视频时不会自动设为首帧，在画布点击「转视频」才使用该图作为首帧。格式、容量、模型限制与测试方式见 [创作附件说明](docs/creation-attachments.md)。
+创作台输入框左下角的回形针可多选添加图片和文本，也支持拖入文件、粘贴图片。附件可预览、移除、失败重试，已添加的文件随草稿保存；进入项目后复制为独立画布素材，可单独或多选后一键用于图片/视频生成，自动带入引用。文本参与优化和分镜，图片会传给支持识图或参考图生成的模型；规划视频时不会自动设为首帧，在画布点击「转视频」才使用该图作为首帧。格式、容量、模型限制与测试方式见 [创作附件说明](docs/features/creation-attachments.md)。
 
 ### 项目目录与项目
 
@@ -79,13 +79,13 @@
 
 ### 其它
 
-- **创作方式**：创作台上方可切换「对话创作 / 画布创作」。画布创作显示点阵背景的新建卡片，点击后按当前工作目录自动创建项目并直接打开空白画布，不要求配置模型。切换保留对话草稿，记住上次模式；创建响应丢失或首次打开失败后可重试同一画布。详见[方案二与验收记录](docs/studio-canvas-entry-plan.md)。
+- **创作方式**：创作台上方可切换「对话创作 / 画布创作」。画布创作显示点阵背景的新建卡片，点击后按当前工作目录自动创建项目并直接打开空白画布，不要求配置模型。切换保留对话草稿，记住上次模式；创建响应丢失或首次打开失败后可重试同一画布。详见[方案二与验收记录](docs/plans/studio-canvas-entry-plan.md)。
 - **创作台**：支持视频／图片生成切换，两种模式都可用下方选中的文本大模型「优化描述」，先查看建议，再采用编辑或保留原文，也可还原优化前描述。视频优化侧重动作、运镜和时序连贯性，之后仍需确认分镜；图片优化侧重构图、光线和材质，在参数面板选择图片模型、比例、尺寸、背景与数量后，点击「生成图片」进入画布。
 - **图片参数**：按具体模型展示可用比例、分辨率、背景与数量。只有一个尺寸档位或仅支持单张时显示文字说明，不提供灰色选项；仅支持自动背景时隐藏背景设置。硅基流动 Qwen-Image 使用官方推荐尺寸（例如 16:9 对应 1664×928），支持一次生成 1、2、4 张；本地模型保留现有分辨率档位。切换模型时恢复已有设置，并调整不再支持的参数。
-- **多图生成**：Qwen-Image 按所选数量逐张请求并汇总到同一批次，选 4 张会逐步显示 4 张。每张保存后记录进度，刷新不会重新生成已完成的图片；失败或旧批次缺图时，可点击「补齐剩余 N 张」。详见[图片数量问题检查与修复](docs/image-generation-count-fix.md)。
+- **多图生成**：Qwen-Image 按所选数量逐张请求并汇总到同一批次，选 4 张会逐步显示 4 张。每张保存后记录进度，刷新不会重新生成已完成的图片；失败或旧批次缺图时，可点击「补齐剩余 N 张」。详见[图片数量问题检查与修复](docs/reports/image-generation-count-fix.md)。
 - **图片候选与批次**：生成节点支持多图预览、下载、历史批次和「采用」为独立图片节点；「转视频」建立首帧引用，设置视频模型后再生成。刷新、应用重启和创建响应丢失后可恢复已有记录，不自动重复生成。参数按模型支持情况开放。
-- **深链接**：`/?project=<id>&canvas=<id>` 可直接打开项目或画布，刷新不丢状态。
-- **创作助手**：普通画布、空白项目和 Agent 工程使用同一助手，支持连续对话、附件引用、单镜提案、模型选择和制作进度。默认先出方案，确认应用后修改画布；草稿与面板状态可以恢复。用法见[创作助手说明](docs/agent-project.md)，A 轮实现及 B／C 轮范围见[统一创作助手改造方案](docs/unified-creation-assistant-plan.md)。
+- **页面地址**：创作台 `/app/home`、项目 `/app/project`、素材库 `/app/assets`；画布 `/app/project/<项目ID>/canvas/<画布ID>`、成片 `/app/project/<项目ID>/player`、分镜 `/app/storyboard`。支持刷新、前进后退及离开前保存，旧查询参数链接自动转换。详见[路由与目录规范](docs/architecture/app-routes-and-directories.md)。
+- **创作助手**：普通画布、空白项目和 Agent 工程使用同一助手，支持连续对话、附件引用、单镜提案、模型选择和制作进度。默认先出方案，确认应用后修改画布；草稿与面板状态可以恢复。用法见[创作助手说明](docs/features/agent-project.md)，A 轮实现及 B／C 轮范围见[统一创作助手改造方案](docs/plans/unified-creation-assistant-plan.md)。
 
 ## 截图
 
@@ -153,7 +153,7 @@ Windows 构建会检查并修复生成目录和 EXE 的低完整性标签，避�
 
 首次打开无需登录，可以选择以下方式：
 
-- **配置 API**：选择文本、图片或视频用途，选择已支持的供应商/协议，填写自己的地址、API Key 和模型 ID。可读取模型目录或手动填写，单独检测连接，再保存为默认模型。目录和连接检查不会提交生成任务；视频支持 SiliconFlow 视频协议及 [H3 公网视频 API](docs/h3-public-api.md)。H3 公网接口保留服务地址中的 `/h3` 前缀，无需手填模型 ID，支持文字生成、异步查询和带认证的视频下载；其它视频协议需对应适配器。
+- **配置 API**：选择文本、图片或视频用途，选择已支持的供应商/协议，填写自己的地址、API Key 和模型 ID。可读取模型目录或手动填写，单独检测连接，再保存为默认模型。目录和连接检查不会提交生成任务；视频支持 SiliconFlow 视频协议及 [H3 公网视频 API](docs/features/h3-public-api.md)。H3 公网接口保留服务地址中的 `/h3` 前缀，无需手填模型 ID，支持文字生成、异步查询和带认证的视频下载；其它视频协议需对应适配器。
 - **连接本地模型**：检测常用的 H3 / ComfyUI、ComfyUI checkpoint 和 Qwen 分镜服务，也可填写其他端口。H3 检查工作流节点、权重和资源；图片检查所选 checkpoint；Qwen 服务受访问密钥保护时需要填写用户自己的密钥。通用 Ollama / Qwen 可使用“配置 API → OpenAI 兼容服务”，填写 `/v1` 地址并按实际情况选择无需密钥。
 - **安装本地模型**：进入第二版模型管理页，检测系统、NVIDIA 显卡、驱动、内存和磁盘空间，再确认存储位置、下载体积和模型条款。也可从“设置 → 本地模型管理”进入。
 - **稍后配置**：直接进入项目，创建、编辑、保存画布和素材；文本分镜可用本地规则模式。需要生成时可从节点或设置打开对应的模型设置。首次选择页只在初次启动时显示。
@@ -162,7 +162,7 @@ Windows 构建会检查并修复生成目录和 EXE 的低完整性标签，避�
 
 第二版首先提供一套固定方案：**Windows NVIDIA + ComfyUI 0.49.0 + H3 HiFi FL2VA**。安装检查要求约 32 GB 系统内存、单张约 16 GB 显存的 NVIDIA RTX 30/40/50 系列或兼容 GPU、580.88 或更新驱动；多张显卡的显存不会相加。完整下载约 **62.3 GiB**，另预留约 15 GiB 用于解压、缓存与临时文件。选择较充裕的本机磁盘；模型资源与 EXE 分开发行，安装页面只检测环境，不会自动下载或生成。
 
-下载按固定 URL、版本、长度及 SHA256 校验，支持暂停、断点续传和失败重试。Python、PyTorch、Triton、ComfyUI 和 H3 节点安装到选择位置下的独立目录，包含 Triton 所需的 Python 开发文件和私有编译器，无需另装 Visual Studio 或 CUDA Toolkit。安装结束前会实际编译并运行小型 GPU 内核；准备失败会显示原因和日志，不会标记为安装完成。支持中文和空格目录，并采用较保守的内存设置。“校验并修复”重新核对文件后修复本应用的环境。源码清单位于 `apps/server/src/localModels/catalog.ts`。
+下载按固定 URL、版本、长度及 SHA256 校验，支持暂停、断点续传和失败重试。Python、PyTorch、Triton、ComfyUI 和 H3 节点安装到选择位置下的独立目录，包含 Triton 所需的 Python 开发文件和私有编译器，无需另装 Visual Studio 或 CUDA Toolkit。安装结束前会实际编译并运行小型 GPU 内核；准备失败会显示原因和日志，不会标记为安装完成。支持中文和空格目录，并采用较保守的内存设置。“校验并修复”重新核对文件后修复本应用的环境。源码清单位于 `apps/server/src/modules/localModels/catalog.ts`。
 
 完成安装后点击“启动并接入”，软件会分配回环端口并检查进程身份、H3 节点和权重，再登记视频模型。已有默认视频模型会保留；用户可另行点击“设为默认视频模型”。停止服务保留模型文件，同时停用对应连接；再次启动会更新连接地址。退出应用会暂停安装、停止应用启动的空闲服务；存在生成任务时需先结束或取消。已有外部 H3 / ComfyUI / Qwen 服务继续通过连接入口接入，其进程不由软件启停。
 
@@ -202,14 +202,14 @@ bun apps/desktop/test/local-model-smoke.ts <安装归档目录> <H3权重目录>
 
 ```bash
 bun install
-bun run dev          # 前端 http://localhost:5174，API http://localhost:3100
+bun run dev          # 前端 http://localhost:5174/app/home，API http://localhost:3100/api
 ```
 
 生产模式（构建后由 API 直接托管前端）：
 
 ```bash
 bun run build
-bun run start        # http://localhost:3100
+bun run start        # http://localhost:3100/app/home
 bun run typecheck    # tsc + vue-tsc
 ```
 
@@ -217,44 +217,44 @@ bun run typecheck    # tsc + vue-tsc
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `3100` | API 端口 |
+| `H3_WEB_PORT` | `5174` | 开发前端端口；一键启动使用同一配置 |
+| `PORT` | `3100` | API 端口；开发代理自动跟随 |
 | `H3_DATA_DIR` | `data` | 数据库、上传文件与初始保存位置的父目录 |
 | `H3_BASE_URL` | `http://127.0.0.1:8188` | 本地 ComfyUI 地址；项目通过 `/prompt`、`/history` 与 `/view` 调用 MiniMax H3 |
 | `H3_TIMEOUT_MS` | `1800000` | 服务端等待辅助方法的超时（毫秒）；画布每轮状态查询最长持续 30 分钟，可手动继续查询 |
 
 本地 MiniMax H3：先启动带有 MiniMax H3 FL2VA、Qwen3VL 文本编码器、音频/视频 VAE 及配套 H3 节点的 ComfyUI（默认 `http://127.0.0.1:8188`），再在设置的「连接本地模型」中检测、保存并选择为视频模型。打开画布添加「视频生成」节点，可提交 5/10/15 秒、24 fps 文生音视频任务；结果会自动回到节点中。连接检测会检查 ComfyUI、工作流节点、模型清单和系统内存。此 HiFi 工作流建议 32 GB 系统内存；默认低于 27 GB 时生成接口会拒绝派发任务，以免因内存耗尽退出。服务在线不代表生成资源已就绪。
 
-32 GB Windows 主机可参考 [`docs/wslconfig.h3.ini`](docs/wslconfig.h3.ini)，为 WSL 分配 28 GB 内存上限和 32 GB 的 D 盘交换空间。复制到 `%UserProfile%\.wslconfig` 后需要运行 `wsl --shutdown` 才会生效；这是偏向推理性能的配置，生成期间应关闭其他高内存应用。默认生成前检查需要约 27 GB WSL RAM；较大的 swap 可以缓解内存提交失败，但速度会慢很多，也不保证这套 HiFi 工作流一定能完成。`H3_MIN_RAM_BYTES` 可用于调整检查下限。
+32 GB Windows 主机可参考 [`docs/wslconfig.h3.ini`](docs/features/wslconfig.h3.ini)，为 WSL 分配 28 GB 内存上限和 32 GB 的 D 盘交换空间。复制到 `%UserProfile%\.wslconfig` 后需要运行 `wsl --shutdown` 才会生效；这是偏向推理性能的配置，生成期间应关闭其他高内存应用。默认生成前检查需要约 27 GB WSL RAM；较大的 swap 可以缓解内存提交失败，但速度会慢很多，也不保证这套 HiFi 工作流一定能完成。`H3_MIN_RAM_BYTES` 可用于调整检查下限。
 
 ## 目录结构
 
 ```
 H3-Video/
-├─ apps/server/
-│  └─ src/
-│     ├─ index.ts          # 建表、旧画布迁移、启动
-│     ├─ serverApp.ts      # 项目目录 / 项目 / 画布 / 上传 / 素材库 / 静态托管
-│     ├─ workspace.ts      # 目录浏览、项目元数据、画布文件读写
-│     ├─ assets.ts         # 素材库：路径校验、目录树、读写/新建/改名/删除
-│     └─ h3Client.ts       # ComfyUI H3 工作流、健康检查与视频输出
-├─ apps/web/
-│  └─ src/
-│     ├─ pages/home/       # 创作台与项目列表（含左侧导航）
-│     ├─ pages/assets/     # 素材库整页：目录栏 + 类型筛选 + 素材网格
-│     ├─ pages/project/    # 项目内的画布列表
-│     ├─ pages/workspace/  # 目录选择器、新建项目对话框、API
-│     ├─ pages/canvas/
-│     │  ├─ index.vue      # 画布：Vue Flow、菜单、保存、历史
-│     │  ├─ nodeSpecs.ts   # 节点类型、端口、类型兼容
-│     │  ├─ nodeSkeleton.vue
-│     │  ├─ nodes/         # 文本/图片/视频/生成/分组节点
-│     │  ├─ components/    # 工具栏、节点菜单、右键菜单、搜索、助手、素材面板
-│     │  ├─ canvasModel.ts # 序列化
-│     │  ├─ arrange.ts     # dagre 整理与选区排列
-│     │  └─ useCanvasHistory.ts
-│     ├─ lib/assetApi.ts   # 素材库客户端 API 与媒体类型判断（素材库页与画布共用）
-│     └─ app.vue           # 首页 / 项目 / 画布切换与深链接
-└─ docs/screenshots/
+├─ apps/
+│  ├─ web/src/
+│  │  ├─ router/             # HTML5 history 路由与旧链接转换
+│  │  ├─ layouts/            # 常驻侧栏布局
+│  │  ├─ pages/              # 创作台、项目、素材、分镜、画布、成片
+│  │  ├─ components/         # 设置、工作目录、任务、媒体等公共组件
+│  │  ├─ api/                # 按业务分类的接口
+│  │  ├─ stores/             # 跨页面创作状态
+│  │  └─ styles/             # 全局与布局样式
+│  ├─ server/src/
+│  │  ├─ modules/            # 按业务分类的模块
+│  │  ├─ routes/             # HTTP 路由装配
+│  │  ├─ infrastructure/     # 数据库、活动追踪、路径、UI 状态
+│  │  ├─ runtime.ts          # 网页及桌面共用服务
+│  │  └─ index.ts            # 网页 CLI 启动入口
+│  └─ desktop/               # 桌面宿主、构建脚本及验证
+├─ packages/shared/src/      # 共享类型与纯逻辑
+├─ scripts/
+│  ├─ dev/                   # 开发启动与 WSL 桥接
+│  └─ deploy/                # 部署及网络脚本
+├─ docs/                     # architecture、features、plans、reports、screenshots
+├─ build/                    # web、server、desktop 构建产物
+├─ data/                     # 本地运行数据
+└─ .cache/                   # 工具缓存与验证截图
 ```
 
 ## 数据存储

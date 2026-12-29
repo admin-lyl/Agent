@@ -1,9 +1,9 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { z } from 'zod';
-import type { ResolvedModel } from '../src/modelStore';
-import { defaultAgentSettings, type AgentState } from '../../../shared/agentProject';
-import { appendAgentRuntimeEvent, createProjectAgentRuntime } from '../src/agent/runtime';
-import { runAgentPlanningLoop } from '../src/agent/loop';
+import type { ResolvedModel } from '../src/modules/models/modelStore';
+import { defaultAgentSettings, type AgentState } from '@h3-video/shared/agentProject';
+import { appendAgentRuntimeEvent, createProjectAgentRuntime } from '../src/modules/agent/runtime/runtime';
+import { runAgentPlanningLoop } from '../src/modules/agent/runtime/loop';
 
 type Protocol = 'openai-chat' | 'anthropic-messages';
 type Call = { id: string; name: string; input: unknown; arguments?: string };

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { createAgentActions, confirmAgentStage, agentStageSignature } from '../src/agent/actions';
-import { createProjectAgentRuntime } from '../src/agent/runtime';
-import { agentArtifactsSchema } from '../src/agent/schema';
-import { defaultAgentSettings, type AgentState } from '../../../shared/agentProject';
+import { createAgentActions, confirmAgentStage, agentStageSignature } from '../src/modules/agent/runtime/actions';
+import { createProjectAgentRuntime } from '../src/modules/agent/runtime/runtime';
+import { agentArtifactsSchema } from '../src/modules/agent/runtime/schema';
+import { defaultAgentSettings, type AgentState } from '@h3-video/shared/agentProject';
 
 function setup(staged=false){
   let state:AgentState={version:1,projectId:'project',canvasId:'canvas',revision:0,settings:{...defaultAgentSettings(),mode:staged?'staged':'auto'},

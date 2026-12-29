@@ -35,7 +35,7 @@ test("desktop session protects local APIs and the bundled UI, including cross-or
   expect((await fetch(origin + "/desktop-session?token=wrong")).status).toBe(403);
   const session = await fetch(origin + "/desktop-session?token=" + token, { redirect: "manual" });
   expect(session.status).toBe(302);
-  expect(session.headers.get("location")).toBe("/?desktop=1");
+  expect(session.headers.get("location")).toBe("/app/home?desktop=1");
   const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
   const workspace = await fetch(origin + "/api/workspace", { headers: { cookie } });
   expect(workspace.status).toBe(200);

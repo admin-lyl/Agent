@@ -15,7 +15,7 @@ export function installDesktopGuard(app: DesktopApp, getOrigin: () => string) {
       if (req.query.token !== token) { res.sendStatus(403); return; }
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Set-Cookie", `h3-desktop=${token}; HttpOnly; SameSite=Strict; Path=/`);
-      res.redirect("/?desktop=1"); return;
+      res.redirect("/app/home?desktop=1"); return;
     }
     if (`http://${req.get("host")}` !== origin || source && source !== origin
       || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress || "")) {

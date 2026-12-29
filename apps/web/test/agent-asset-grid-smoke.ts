@@ -5,13 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { imageCreationFixture, fixturePng } from '../../server/test/fixtures/imageCreation';
-import { agentNodeId, defaultAgentSettings, type AgentState } from '../../../shared/agentProject';
+import { agentNodeId, defaultAgentSettings, type AgentState } from '@h3-video/shared/agentProject';
 
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-agent-grid-ui-'));
 const output = join(root, '.cache/agent-asset-grid-validation');
 mkdirSync(output, { recursive: true });
-const fixture = await imageCreationFixture(directory, join(root, 'apps/web/dist'));
+const fixture = await imageCreationFixture(directory, join(root, 'build/web'));
 fixture.store.saveDefaults({ text: 'text-a', image: 'gpt-image', video: 'cloud-video' });
 async function api(path: string, body?: unknown, method = body ? 'POST' : 'GET') {
   const response = await fetch(fixture.runtime.url + path, {

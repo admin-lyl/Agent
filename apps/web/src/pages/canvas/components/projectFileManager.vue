@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElDialog } from 'element-plus';
-import { inspectProjectFile, listProjectTrash, projectFileAction, type ProjectFileEntry, type ProjectTrashEntry } from '../projectFilesApi';
+import { inspectProjectFile, listProjectTrash, projectFileAction, type ProjectFileEntry, type ProjectTrashEntry } from '../../../api/projectFiles';
 import { projectFileDrafts } from '../projectFileDrafts';
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ changed: [change: { action: string; path: string; oldPath?: string; type?: 'file' | 'directory' }] }>();

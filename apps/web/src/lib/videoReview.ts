@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { videoIssueTypes, type VideoReview, type VideoReviewInput } from "../../../../shared/videoReview";
+import { videoIssueTypes, type VideoReview, type VideoReviewInput } from "@h3-video/shared/videoReview";
 import { userFacingApiError } from "./apiErrors";
 
 const pendingReviews = new Set<() => Promise<boolean>>();

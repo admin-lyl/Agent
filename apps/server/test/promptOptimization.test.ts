@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { imageCreationFixture } from './fixtures/imageCreation';
-import { defaultOptimizationOptions } from '../../../shared/promptOptimization';
-import { missingPromptConstraints } from '../src/promptOptimizationConstraints';
+import { defaultOptimizationOptions } from '@h3-video/shared/promptOptimization';
+import { missingPromptConstraints } from '../src/modules/storyboard/promptOptimizationConstraints';
 
 let directory: string;
 let fixture: Awaited<ReturnType<typeof imageCreationFixture>>;

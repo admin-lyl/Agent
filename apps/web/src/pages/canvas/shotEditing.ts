@@ -1,5 +1,5 @@
-import { effectiveShotPrompt } from "../../../../../shared/shotPrompt";
-export { effectiveShotPrompt } from "../../../../../shared/shotPrompt";
+import { effectiveShotPrompt } from "@h3-video/shared/shotPrompt";
+export { effectiveShotPrompt } from "@h3-video/shared/shotPrompt";
 import type { H3NodeData } from "./nodeSpecs";
 
 export type AssistantShot = {

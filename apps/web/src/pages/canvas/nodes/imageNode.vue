@@ -39,10 +39,10 @@
 
 <script setup lang="ts">
 import { computed, inject, ref } from "vue";
-import { generationPreciseDurationLabel } from '../../../../../../shared/generationTiming';
+import { generationPreciseDurationLabel } from '@h3-video/shared/generationTiming';
 import { ElMessage } from "element-plus";
 import { IconFolders, IconPhotoPlus } from "@tabler/icons-vue";
-import { uploadMedia } from "../canvasApi";
+import { uploadMedia } from "../../../api/canvas";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { canvasNodeActionsKey } from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";

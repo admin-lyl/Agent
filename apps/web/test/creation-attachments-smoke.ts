@@ -12,7 +12,7 @@ import { startServer } from '../../server/src/runtime';
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-attachment-ui-'));
 const artifacts = resolve(root, '.cache/creation-attachments-validation'); mkdirSync(artifacts, { recursive: true });
-const fixture = await attachmentFixture(directory, resolve(root, 'apps/web/dist'));
+const fixture = await attachmentFixture(directory, resolve(root, 'build/web'));
 let runtime = fixture.runtime;
 const profile = join(directory, 'browser');
 const browser = spawn(process.env.EDGE_EXECUTABLE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
@@ -55,7 +55,7 @@ async function pickFiles(files: string[], selector = '.promptComposer .attachmen
   const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
   await send('DOM.setFileInputFiles', { nodeId, files });
 }
-async function canvas() { return evaluate("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data)"); }
+async function canvas() { return evaluate("fetch('/api/canvases/'+decodeURIComponent(location.pathname.split('/canvas/')[1] || '')).then(r=>r.json()).then(r=>r.data)"); }
 const nodeSelector = (id: string) => `.vue-flow__node[data-id="${id}"]`;
 async function selectNode(id: string) {
   await until(`!!document.querySelector(${JSON.stringify(nodeSelector(id) + ' .titleBar')})`, 'node ready to select: ' + id);
@@ -361,7 +361,7 @@ try {
   assert.equal(state['h3-studio-draft-v1'].attachments.length, 2);
   assert.equal(state['h3-studio-draft-v1'].prompt, '桌面附件恢复');
   await send('Page.navigate', { url: 'about:blank' });
-  await runtime.close(); runtime = await startServer({ dataDirectory: directory, webDirectory: resolve(root, 'apps/web/dist') });
+  await runtime.close(); runtime = await startServer({ dataDirectory: directory, webDirectory: resolve(root, 'build/web') });
   await send('Page.navigate', { url: runtime.url + '?desktop=1' }); await ready(); await count(2);
   assert.equal(await evaluate("document.querySelector('.promptComposer textarea').value"), '桌面附件恢复');
   assert(await evaluate("document.querySelector('.attachmentPreview img').naturalWidth===240"));

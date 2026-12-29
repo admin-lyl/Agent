@@ -52,19 +52,19 @@
 
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { GenerationTiming } from '../../../../../../shared/generationTiming';
-import { generationPreciseDurationLabel } from '../../../../../../shared/generationTiming';
+import type { GenerationTiming } from '@h3-video/shared/generationTiming';
+import { generationPreciseDurationLabel } from '@h3-video/shared/generationTiming';
 import { useVueFlow } from '@vue-flow/core';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { IconDownload, IconMaximize, IconWand } from '@tabler/icons-vue';
-import { imageCapability, imageParamsError, normalizeImageParams, type ImageParams } from '../../../../../../shared/imageGeneration';
-import { imageResultInfo } from '../../../../../../shared/imageResults';
+import { imageCapability, imageParamsError, normalizeImageParams, type ImageParams } from '@h3-video/shared/imageGeneration';
+import { imageResultInfo } from '@h3-video/shared/imageResults';
 import { statusText, type H3NodeData } from '../nodeSpecs';
 import nodeSkeleton from '../nodeSkeleton.vue';
 import imageSettings from '../../home/imageSettings.vue';
-import { getModelDefaults, listModels, submitImageJob, readMediaJob, cancelMediaJob, completeImageBatch, readImageHistory, type ImageBatch, type MediaJob, type ModelRecord } from '../../workspace/workspaceApi';
+import { getModelDefaults, listModels, submitImageJob, readMediaJob, cancelMediaJob, completeImageBatch, readImageHistory, type ImageBatch, type MediaJob, type ModelRecord } from '../../../api/workspace';
 import { resolveConnectedPrompt } from '../connectedInputs';
-import { canvasInputs, generationInputs, referenceError } from '../../../../../../shared/canvasInputs';
+import { canvasInputs, generationInputs, referenceError } from '@h3-video/shared/canvasInputs';
 import inputReferences from '../components/inputReferences.vue';
 import { canvasNodeActionsKey } from '../canvasContext';
 import { openModelSetup } from '../../../lib/modelSetup';

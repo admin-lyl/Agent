@@ -1,8 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { generateStructuredText, modelRequest } from "../src/modelText";
-import type { ResolvedModel } from "../src/modelStore";
+import { generateStructuredText, modelRequest } from "../src/modules/models/modelText";
+import type { ResolvedModel } from "../src/modules/models/modelStore";
 
 const servers: Server[] = [];
 async function modelServer(handler: RequestListener) {

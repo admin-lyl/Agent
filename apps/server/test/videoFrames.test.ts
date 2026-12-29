@@ -3,12 +3,12 @@ import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createVideoFrames } from "../src/videoFrames";
-import { extractVideoFrames, mediaToolPath, runFrameTool, sampleFrameIndices } from "../src/ffmpegFrames";
-import { readProjectAsset, writeProjectAsset } from "../src/projectAssets";
+import { createVideoFrames } from "../src/modules/media/videoFrames";
+import { extractVideoFrames, mediaToolPath, runFrameTool, sampleFrameIndices } from "../src/modules/media/ffmpegFrames";
+import { readProjectAsset, writeProjectAsset } from "../src/modules/project/projectAssets";
 import { generationTasksFixture } from "./fixtures/generationTasks";
-import type { VideoFrames } from "../../../shared/videoFrames";
-import { createProductionManager } from "../src/production";
+import type { VideoFrames } from "@h3-video/shared/videoFrames";
+import { createProductionManager } from "../src/modules/production/production";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });

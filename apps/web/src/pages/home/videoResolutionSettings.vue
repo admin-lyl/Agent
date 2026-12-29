@@ -10,7 +10,7 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-import { resolutionTargets } from '../../../../../shared/resolutionProfiles';
+import { resolutionTargets } from '@h3-video/shared/resolutionProfiles';
 const props = defineProps<{ modelValue: string; disabled?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 const choices = resolutionTargets;

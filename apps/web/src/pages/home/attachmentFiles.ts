@@ -1,4 +1,4 @@
-import { attachmentFileError } from '../../../../../shared/creationAttachments';
+import { attachmentFileError } from '@h3-video/shared/creationAttachments';
 
 export type AttachmentFile = { file: File; path: string };
 export type AttachmentFiles = { files: AttachmentFile[]; skipped: Array<{ path: string; reason: string }>; failed: string[]; hasDirectory: boolean };

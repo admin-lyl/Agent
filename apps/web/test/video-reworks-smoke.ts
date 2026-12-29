@@ -5,15 +5,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { generationTasksFixture } from '../../server/test/fixtures/generationTasks';
-import { mediaToolPath, runFrameTool } from '../../server/src/ffmpegFrames';
-import { writeProjectAsset } from '../../server/src/projectAssets';
+import { mediaToolPath, runFrameTool } from '../../server/src/modules/media/ffmpegFrames';
+import { writeProjectAsset } from '../../server/src/modules/project/projectAssets';
 
 const root = resolve(import.meta.dir, '../../..'), directory = mkdtempSync(join(tmpdir(), 'h3-rework-ui-'));
 const artifacts = join(root, '.cache/video-reworks-validation'); mkdirSync(artifacts, { recursive: true });
 const sample = join(directory, 'sample.mp4'), reference = join(directory, 'reference.png');
 await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=10:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', mediaToolPath(sample)]);
 await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', mediaToolPath(sample), '-frames:v', '1', mediaToolPath(reference)]);
-const fixture = await generationTasksFixture(directory, join(root, 'apps/web/dist'), readFileSync(sample));
+const fixture = await generationTasksFixture(directory, join(root, 'build/web'), readFileSync(sample));
 fixture.controls.done = true; fixture.controls.allowRework = true;
 for (let i = 0; i < 200 && fixture.store.findJob(fixture.job.id)?.status !== 'succeeded'; i++) await Bun.sleep(50);
 const source = fixture.store.findJob(fixture.job.id)!.assets[0].url;

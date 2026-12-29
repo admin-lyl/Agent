@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startServer } from '../../server/src/runtime';
-import { createModelStore } from '../../server/src/modelStore';
-import { mediaToolPath, runFrameTool } from '../../server/src/ffmpegFrames';
+import { createModelStore } from '../../server/src/modules/models/modelStore';
+import { mediaToolPath, runFrameTool } from '../../server/src/modules/media/ffmpegFrames';
 
 const directory = mkdtempSync(join(tmpdir(), 'h3-cover-ui-'));
 const artifacts = resolve('.cache/project-covers-validation'); mkdirSync(artifacts, { recursive: true });
-const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve('apps/web/dist') });
+const runtime = await startServer({ dataDirectory: directory, webDirectory: resolve('build/web') });
 const db = runtime.database, store = createModelStore(db, directory);
 db.query("INSERT OR REPLACE INTO settings VALUES('modelSetupV1','1')").run();
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6X8AAAAASUVORK5CYII=', 'base64');
@@ -77,10 +77,10 @@ try {
   await until(`${card('已生成视频')}.querySelector('img')?.naturalWidth>1`);
   const poster = await evaluate(`${card('已生成视频')}.querySelector('img').getAttribute('src')`);
   assert(poster.includes('frame-review'));
-  const cardsBefore = await evaluate("[...document.querySelectorAll('.mediaCard')].map(e=>e.innerText)");
+  const cardsBefore = await evaluate("[...document.querySelectorAll('.mediaCard')].filter(e=>e.getClientRects().length).map(e=>e.innerText)");
   await evaluate("document.querySelectorAll('.navItem')[1].click()");
   await until("!!document.querySelector('.projectsPage')");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.mediaCard')].map(e=>e.innerText)"), cardsBefore);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.mediaCard')].filter(e=>e.getClientRects().length).map(e=>e.innerText)"), cardsBefore);
   assert(await evaluate(`${card('本次生成失败')}.querySelector('img').naturalWidth>0`));
   assert((await evaluate(`${card('使用参考图')}.innerText`)).includes('参考图'));
   assert((await evaluate(`${card('尚无成功结果')}.querySelector('.textCover').innerText`)).includes('生成失败'));
@@ -117,7 +117,7 @@ try {
   await evaluate("document.querySelectorAll('.navItem')[1].click()");
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   await Bun.sleep(300);
-  assert(await evaluate("[...document.querySelectorAll('.mediaCard')].every(e=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().right<=innerWidth+1)"));
+  assert(await evaluate("[...document.querySelectorAll('.mediaCard')].filter(e=>e.getClientRects().length).every(e=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().right<=innerWidth+1)"));
   await screenshot('project-covers-mobile');
   assert.deepEqual(errors, []);
   passed.push('Narrow cards have no horizontal overflow; repeated listing reuses the extraction cache; no browser exceptions');

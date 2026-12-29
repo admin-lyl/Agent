@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { durationAssessment } from '../../../shared/durationPlanning';
-import { reviewDurations, resolveDurationShortfall } from '../../../shared/videoDuration';
+import { durationAssessment } from '@h3-video/shared/durationPlanning';
+import { reviewDurations, resolveDurationShortfall } from '@h3-video/shared/videoDuration';
 
 test('planning accepts a range without forcing an exact 0.1 second sum', () => {
   expect(durationAssessment(59.8, { targetDuration: 60 })?.relation).toBe('within');

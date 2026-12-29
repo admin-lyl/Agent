@@ -7,7 +7,7 @@ export default {
     mainProcess: "bun",
     bun: { entrypoint: "apps/desktop/src/bootstrap.ts", minify: true },
     copy: {
-      "apps/web/dist": "views/mainview",
+      "build/web": "views/mainview",
       ...(process.platform === "win32" ? { ".cache/desktop/runtime": "runtime", ".cache/desktop/branding": "branding" } : {}),
     },
     buildFolder: "build/desktop/app",

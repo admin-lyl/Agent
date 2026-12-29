@@ -15,9 +15,9 @@
   </section>
 </template>
 <script setup lang="ts">
-import type { AgentProposal } from '../../../../../../shared/agentProject';
+import type { AgentProposal } from '@h3-video/shared/agentProject';
 import { computed } from 'vue';
-import { durationAssessment } from '../../../../../../shared/durationPlanning';
+import { durationAssessment } from '@h3-video/shared/durationPlanning';
 const props=defineProps<{proposal:AgentProposal;disabled?:boolean}>();
 const durationInfo=computed(()=>props.proposal.artifacts?.shots.length ? durationAssessment(props.proposal.artifacts.shots.reduce((sum,shot)=>sum+shot.duration,0),props.proposal.settings) : undefined);
 defineEmits<{action:[proposal:AgentProposal,action:'apply'|'discard'|'staged']}>();

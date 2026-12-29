@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useVueFlow } from '@vue-flow/core';
-import { canvasInputs, referenceError, type CanvasInput } from '../../../../../../shared/canvasInputs';
+import { canvasInputs, referenceError, type CanvasInput } from '@h3-video/shared/canvasInputs';
 import type { H3NodeData } from '../nodeSpecs';
 const props = defineProps<{ id: string; data: H3NodeData; adapter?: string; modelKey?: string; routeParams?: Record<string, unknown>; video?: boolean; disabled?: boolean }>();
 const flow = useVueFlow();

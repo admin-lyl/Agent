@@ -1,6 +1,6 @@
 import type { H3NodeData } from "./nodeSpecs";
 import { effectiveShotPrompt, selectedClipDuration } from "./shotEditing";
-import { maxDurationPadding } from '../../../../../shared/videoDuration';
+import { maxDurationPadding } from '@h3-video/shared/videoDuration';
 type ShotNode = { type?: string; data: H3NodeData };
 
 export function timelineShots(nodes: ShotNode[], order?: string[], fps = 24) {

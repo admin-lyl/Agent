@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { compactNodeWidth, normalizeCanvasNode, storedNodeWidth, toStoredNode, type CanvasNode } from '../src/pages/canvas/canvasModel';
-import { generationPreciseDurationLabel } from '../../../shared/generationTiming';
+import { generationPreciseDurationLabel } from '@h3-video/shared/generationTiming';
 
 test('old canvas dimensions survive reload until an ordinary node is explicitly compacted', () => {
   const saved = { id: 'old-image', type: 'image', position: { x: 24, y: 48 }, style: { width: '460px' }, data: { label: '旧图片', width: 460, url: '/image.png' } } as CanvasNode;

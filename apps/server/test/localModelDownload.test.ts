@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { downloadFile, ownedPath } from "../src/localModels/download";
-import type { LocalModelFile } from "../src/localModels/types";
+import { downloadFile, ownedPath } from "../src/modules/localModels/download";
+import type { LocalModelFile } from "../src/modules/localModels/types";
 
 let root: string;
 let remote: ReturnType<typeof Bun.serve>;

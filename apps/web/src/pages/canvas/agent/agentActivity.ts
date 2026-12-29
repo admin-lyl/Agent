@@ -1,4 +1,4 @@
-import { agentRunning, type AgentState } from '../../../../../../shared/agentProject';
+import { agentRunning, type AgentState } from '@h3-video/shared/agentProject';
 
 export const agentStageNames = { planning:'规划', assets:'资产', images:'分镜图', video:'视频', film:'成片' };
 const toolNames:Record<string,string> = { 'skills.list':'查看制作流程', 'skills.read':'读取制作规则', 'project.read':'查看当前工程',

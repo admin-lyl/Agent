@@ -129,11 +129,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { ElMessage } from 'element-plus';
+import { uiStorage, type StoryboardDraft } from '../../lib/uiStorage';
 import { IconArrowLeft, IconArrowRight, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-vue";
-import { analyzeStoryboard, normalizeStoryboardContinuity, planStoryboard, type StoryBible, type StoryboardAnalysis, type StoryboardPlan } from "./storyboardApi";
+import { analyzeStoryboard, normalizeStoryboardContinuity, planStoryboard, type StoryBible, type StoryboardAnalysis, type StoryboardPlan } from "../../api/storyboard";
 import creationAttachments from '../home/creationAttachments.vue';
-import type { CreationAttachment } from '../../../../../shared/creationAttachments';
+import type { CreationAttachment } from '@h3-video/shared/creationAttachments';
 
 const props = withDefaults(defineProps<{ prompt: string; submitting?: boolean; textMode?: "model" | "rules"; textModelId?: string; attachments?: CreationAttachment[]; useAttachmentImages?: boolean; videoResolution?: string }>(), { textMode: "rules", textModelId: "", attachments: () => [], useAttachmentImages: true, videoResolution: '720p' });
 const attachmentSelection = () => ({ attachmentIds: props.attachments.map(file => file.id), useAttachmentImages: props.useAttachmentImages });
@@ -314,7 +316,40 @@ function confirm(autoGenerate: boolean) {
   const normalized = normalizeStoryboardContinuity({ ...plan.value, id: plan.value.id || crypto.randomUUID(), duration: duration.value, ratio: ratio.value, style: style.value }, props.prompt);
   emit("confirm", { ...normalized, videoResolution: props.videoResolution }, { autoGenerate });
 }
-onMounted(analyze);
+let draftId = '';
+let disposed = false;
+let draftReady = false;
+async function flushDraft() {
+  if (!draftReady) return;
+  const draft = await uiStorage.get('h3-creation-draft-v1');
+  // A completed creation clears this draft before navigating to its new canvas.
+  if (!draft || draft.draftId !== draftId) return;
+  const storyboard: StoryboardDraft = { duration: duration.value, shotCount: shotCount.value, ratio: ratio.value, style: style.value, pace: pace.value, analysis: analysis.value, plan: plan.value, audioPlan: audioPlan.value, storyBible: storyBible.value, editedFields: [...storyBibleEditedFields], automaticVisualRuleTokens };
+  await uiStorage.set('h3-creation-draft-v1', { ...draft, storyboard });
+}
+watch([duration, shotCount, ratio, style, pace, analysis, plan, audioPlan, storyBible], () => {
+  if (!draftReady || disposed) return;
+  void flushDraft().catch(() => ElMessage.error('分镜草稿保存失败，请重试'));
+}, { deep: true, flush: 'sync' });
+onMounted(async () => {
+  const draft = await uiStorage.get('h3-creation-draft-v1');
+  if (disposed) return;
+  draftId = draft?.draftId || '';
+  const saved = draft?.storyboard;
+  if (saved && Number.isFinite(saved.duration) && saved.shotCount >= 1 && (!saved.plan || Array.isArray(saved.plan.shots))) {
+    duration.value = saved.duration; shotCount.value = saved.shotCount; ratio.value = saved.ratio; style.value = saved.style; pace.value = saved.pace;
+    analysis.value = saved.analysis; plan.value = saved.plan; audioPlan.value = saved.audioPlan; storyBible.value = saved.storyBible;
+    for (const field of saved.editedFields || []) storyBibleEditedFields.add(field);
+    automaticVisualRuleTokens = saved.automaticVisualRuleTokens || [];
+  }
+  if (!analysis.value && !plan.value) await analyze();
+  if (disposed) return;
+  await nextTick();
+  draftReady = true;
+  await flushDraft().catch(() => ElMessage.error('分镜草稿保存失败，请重试'));
+});
+onBeforeUnmount(() => { disposed = true; });
+defineExpose({ flushDraft });
 </script>
 
 <style scoped>

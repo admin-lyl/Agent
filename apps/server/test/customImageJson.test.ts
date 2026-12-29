@@ -3,10 +3,10 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createModelMedia } from "../src/modelMedia";
-import { probeConnection } from "../src/modelConnections";
-import { customImageJsonAdapter, customImageJsonDefaults, createModelStore } from "../src/modelStore";
-import { writeProjectAsset } from "../src/projectAssets";
+import { createModelMedia } from "../src/modules/models/modelMedia";
+import { probeConnection } from "../src/modules/models/modelConnections";
+import { customImageJsonAdapter, customImageJsonDefaults, createModelStore } from "../src/modules/models/modelStore";
+import { writeProjectAsset } from "../src/modules/project/projectAssets";
 
 let db: Database;
 let directory: string;

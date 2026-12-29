@@ -3,8 +3,8 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createVideoReviews } from "../src/videoReviews";
-import type { VideoFrames } from "../../../shared/videoFrames";
+import { createVideoReviews } from "../src/modules/media/videoReviews";
+import type { VideoFrames } from "@h3-video/shared/videoFrames";
 import { generationTasksFixture } from "./fixtures/generationTasks";
 
 const cleanup: Array<() => void | Promise<void>> = [];

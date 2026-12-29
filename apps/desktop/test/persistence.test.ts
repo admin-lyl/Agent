@@ -62,7 +62,8 @@ test("drafts and recent directories survive a desktop restart on a different por
   const entryKey = "h3-studio-entry-v1";
   const entry = { version: 1, mode: "canvas", creation: { requestId: crypto.randomUUID(), name: "待打开画布", directory: path } };
   const collapsedLayout = { version: 1, sidebarCollapsed: true };
-  const draft = { version: 1, draftId: "restart-test", prompt: "重启后继续创作", textMode: "rules", textModelId: "", saveDirectory: join(path, "workspace") };
+  const draft = { version: 1, draftId: "restart-test", prompt: "重启后继续创作", textMode: "rules", textModelId: "", saveDirectory: join(path, "workspace"),
+    storyboard: { duration: 15, shotCount: 3, ratio: '16:9', style: '电影感', pace: '标准', audioPlan: { bgm: '编辑后的声音方案', ambience: '', voice: '', subtitleStyle: '' }, editedFields: [], automaticVisualRuleTokens: [] } };
   const recent = [join(path, "workspace"), join(path, "another-workspace")];
   await first.api("/api/ui-state/" + draftKey, "PUT", { value: draft });
   await first.api("/api/ui-state/" + directoriesKey, "PUT", { value: recent });

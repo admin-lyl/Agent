@@ -1,8 +1,8 @@
-import type { ImageParams } from '../../../../shared/imageGeneration';
-import type { CreationAttachment } from '../../../../shared/creationAttachments';
-import type { OptimizationOptions, OptimizationMetadata } from '../../../../shared/promptOptimization';
-import type { ImageCreationInput, CanvasCreationInput } from '../pages/workspace/workspaceApi';
-import type { AgentSettings, AgentCreationInput } from "../../../../shared/agentProject";
+import type { ImageParams } from '@h3-video/shared/imageGeneration';
+import type { CreationAttachment } from '@h3-video/shared/creationAttachments';
+import type { OptimizationOptions, OptimizationMetadata } from '@h3-video/shared/promptOptimization';
+import type { ImageCreationInput, CanvasCreationInput } from '../api/workspace';
+import type { AgentSettings, AgentCreationInput } from "@h3-video/shared/agentProject";
 export type AgentDraft = { version: 1; draftId: string; projectId: string; prompt: string; attachments: CreationAttachment[]; referenceIds: string[];
   referenceVersions?: Record<string,string>; canvasId?: string; scopeShotId?: string; settings?: AgentSettings; pendingContent?: string };
 export type AssistantUi = { visible?: boolean; width?: number; height?: number; draft?: AgentDraft; drafts?: Record<string, AgentDraft>; conversationId?: string };
@@ -18,6 +18,15 @@ export type StudioDraft = {
   creation: ImageCreationInput | null;
   agentSettings?: AgentSettings; agentCreation?: AgentCreationInput | null;
 };
+export type StoryboardDraft = {
+  duration: number; shotCount: number; ratio: string; style: string; pace: string;
+  analysis?: import('../api/storyboard').StoryboardAnalysis;
+  plan?: import('../api/storyboard').StoryboardPlan;
+  audioPlan?: import('../api/storyboard').StoryboardPlan['audioPlan'];
+  storyBible?: import('../api/storyboard').StoryBible;
+  editedFields: Array<keyof import('../api/storyboard').StoryBible>;
+  automaticVisualRuleTokens: string[];
+};
 export type CreationDraft = {
   attachments?: CreationAttachment[]; useAttachmentImages?: boolean;
   version: 1;
@@ -27,6 +36,7 @@ export type CreationDraft = {
   textModelId: string;
   saveDirectory: string;
   videoResolution?: string;
+  storyboard?: StoryboardDraft;
 };
 export type UiState = {
   "h3-agent-draft-v1": AgentDraft | null;

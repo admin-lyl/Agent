@@ -11,7 +11,7 @@ import { fixturePng } from '../../server/test/fixtures/imageCreation';
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-files-ui-'));
 const artifacts = join(root, '.cache/project-files-validation'); mkdirSync(artifacts, { recursive: true });
-const runtime = await startServer({ dataDirectory: join(directory, 'data'), webDirectory: join(root, 'apps/web/dist') });
+const runtime = await startServer({ dataDirectory: join(directory, 'data'), webDirectory: join(root, 'build/web') });
 runtime.database.query('INSERT INTO settings(key,value) VALUES(?,?)').run('modelSetupV1', '1');
 async function api(path: string, body?: unknown, method = body ? 'POST' : 'GET') {
   const response = await fetch(runtime.url + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -143,7 +143,7 @@ try {
   rmSync(join(projectDir, 'docs/新生成.txt')); await until("document.querySelector('.previewHint')?.textContent.includes('文件已不存在')", 'deleted file message');
   await open('第二画布'); await until("document.querySelector('.canvasNodeLink')?.textContent.includes('第二画布节点')", 'other canvas preview');
   await click('.canvasNodeLink'); await until("document.querySelector('.nodeDocument')?.textContent.includes('跨画布的正文')", 'node preview');
-  await click('.previewToolbar button'); await until(`new URLSearchParams(location.search).get('canvas')===${JSON.stringify(second.id)}&&!document.querySelector('.canvasLoading')`, 'cross canvas navigation');
+  await click('.previewToolbar button'); await until(`decodeURIComponent(location.pathname.split('/canvas/')[1] || '')===${JSON.stringify(second.id)}&&!document.querySelector('.canvasLoading')`, 'cross canvas navigation');
   await until("!!document.querySelector('.vue-flow__node.selected[data-id=\"second-node\"]')", 'target node focused');
   passed.push('New, changed and removed files refresh automatically; preview and focus node in another canvas');
   await files(); await open('使用说明.md');

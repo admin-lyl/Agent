@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, linkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { installProjectFiles } from '../src/projectFiles';
+import { installProjectFiles } from '../src/modules/project/projectFiles';
 
 let db: Database, server: Server, directory: string, project: string, url: string;
 function write(path: string, body: string | Buffer) { const file = join(project, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, body); }
@@ -172,7 +172,7 @@ test('trashes and restores complete folders, survives storage recreation and res
   const bin = (await (await request('/trash')).json()).data;
   expect(bin).toHaveLength(1); expect(bin[0].path).toBe('notes');
   // Manifest and bytes live in the project, independent of a server's in-memory state.
-  const { createProjectFileStorage } = await import('../src/projectFileStorage');
+  const { createProjectFileStorage } = await import('../src/modules/project/projectFileStorage');
   expect(await createProjectFileStorage(() => []).listTrash({ id: 'a', directory: project })).toHaveLength(1);
   expect((await action({ action: 'restore', id: record.id }, 'b')).status).toBe(404);
   write('notes/new.txt', '新内容');

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/production";
-import { writeProjectAsset } from "../src/projectAssets";
+import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/modules/production/production";
+import { writeProjectAsset } from "../src/modules/project/projectAssets";
 
 const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;

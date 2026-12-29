@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectPresentation } from "../src/projectPresentation";
-import type { VideoFrames } from "../../../shared/videoFrames";
+import { projectPresentation } from "../src/modules/project/projectPresentation";
+import type { VideoFrames } from "@h3-video/shared/videoFrames";
 
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });

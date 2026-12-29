@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startServer, type ServerRuntime } from "../src/runtime";
-import { createModelStore } from "../src/modelStore";
+import { createModelStore } from "../src/modules/models/modelStore";
 
 let directory: string;
 let runtime: ServerRuntime;

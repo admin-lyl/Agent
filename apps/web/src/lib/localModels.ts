@@ -1,6 +1,6 @@
 import { backendUnavailableMessage } from "./apiErrors";
-import type { LocalModelCatalog, LocalModelInstallation, LocalHardware, LocalCompatibility } from "../../../server/src/localModels/types";
-export type { LocalModelCatalog, LocalModelInstallation, LocalHardware, LocalCompatibility, LocalModelPackage } from "../../../server/src/localModels/types";
+import type { LocalModelCatalog, LocalModelInstallation, LocalHardware, LocalCompatibility } from "../../../server/src/modules/localModels/types";
+export type { LocalModelCatalog, LocalModelInstallation, LocalHardware, LocalCompatibility, LocalModelPackage } from "../../../server/src/modules/localModels/types";
 
 export class LocalModelAccessError extends Error {}
 

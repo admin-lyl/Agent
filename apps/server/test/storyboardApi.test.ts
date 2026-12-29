@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/serverApp";
-import { generatedAnalysisSchema, generatedPlanSchema } from "../src/modelText";
+import { generatedAnalysisSchema, generatedPlanSchema } from "../src/modules/models/modelText";
 
 const originalStoryboardUrl = process.env.H3_STORYBOARD_URL;
 let apiServer: Server | undefined;

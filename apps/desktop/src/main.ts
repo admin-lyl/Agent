@@ -5,10 +5,10 @@ import Electrobun, { ApplicationMenu, BrowserWindow, PATHS, Screen, Utils } from
 import { startServer } from "../../server/src/runtime";
 import { claimInstance } from "./instance";
 import { installDesktopGuard } from "./security";
-import { localModelPackages } from "../../server/src/localModels/catalog";
+import { localModelPackages } from "../../server/src/modules/localModels/catalog";
 import { desktopAppName, desktopDataDirectoryName } from "./branding";
 import { setWindowsWindowIcons } from "./windowsIcon";
-import { directoryExists } from "../../server/src/workspace";
+import { directoryExists } from "../../server/src/modules/project/workspace";
 
 const dataDirectory = process.env.H3_DATA_DIR || resolve(Utils.paths.appData, desktopDataDirectoryName);
 const webDirectory = resolve(PATHS.RESOURCES_FOLDER, "app/views/mainview");

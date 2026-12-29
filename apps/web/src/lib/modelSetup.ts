@@ -1,4 +1,4 @@
-import type { ModelTaskType } from "../pages/workspace/workspaceApi";
+import type { ModelTaskType } from "../api/workspace";
 
 export type SettingsCategory = "text" | "image" | "media" | "local";
 

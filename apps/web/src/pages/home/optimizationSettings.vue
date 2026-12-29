@@ -37,7 +37,7 @@
 
 <script setup lang="ts">
 import { IconX } from '@tabler/icons-vue';
-import { defaultOptimizationOptions, purposeLabels, subjectLabels, styleLabels, intensityLabels, intensityDescriptions, type OptimizationOptions, type OptimizationSubject } from '../../../../../shared/promptOptimization';
+import { defaultOptimizationOptions, purposeLabels, subjectLabels, styleLabels, intensityLabels, intensityDescriptions, type OptimizationOptions, type OptimizationSubject } from '@h3-video/shared/promptOptimization';
 defineProps<{ disabled?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const options = defineModel<OptimizationOptions>({ required: true });

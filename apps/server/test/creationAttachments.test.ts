@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { attachmentFixture } from './fixtures/creationAttachments';
 import { fixturePng } from './fixtures/imageCreation';
 import { startServer } from '../src/runtime';
-import { textModelSupportsImages } from '../../../shared/creationAttachments';
+import { textModelSupportsImages } from '@h3-video/shared/creationAttachments';
 
 let directory: string;
 let fixture: Awaited<ReturnType<typeof attachmentFixture>>;

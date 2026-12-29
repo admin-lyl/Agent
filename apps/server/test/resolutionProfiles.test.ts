@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { imageCapability, imageParamsError, imageSize, supportedImageResolution } from '../../../shared/imageGeneration';
-import { defaultVideoResolution, h3ResolutionDimensions, supportedVideoResolution, targetDimensions, videoResolutionChoices, videoResolutionError } from '../../../shared/resolutionProfiles';
+import { imageCapability, imageParamsError, imageSize, supportedImageResolution } from '@h3-video/shared/imageGeneration';
+import { defaultVideoResolution, h3ResolutionDimensions, supportedVideoResolution, targetDimensions, videoResolutionChoices, videoResolutionError } from '@h3-video/shared/resolutionProfiles';
 
 test('shared targets keep standard dimensions for landscape and portrait ratios', () => {
   expect(targetDimensions('720p', '16:9')).toEqual({ width: 1280, height: 720 });

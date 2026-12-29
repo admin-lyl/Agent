@@ -21,9 +21,9 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useVueFlow } from '@vue-flow/core';
-import { agentNodeId, agentRunning } from '../../../../../../shared/agentProject';
-import { assetAncestors, assetBelongsTo } from '../../../../../../shared/assetWorkflow';
-import { nodeAssetBinding, type CanvasAssetBinding } from '../../../../../../shared/canvasAssets';
+import { agentNodeId, agentRunning } from '@h3-video/shared/agentProject';
+import { assetAncestors, assetBelongsTo } from '@h3-video/shared/assetWorkflow';
+import { nodeAssetBinding, type CanvasAssetBinding } from '@h3-video/shared/canvasAssets';
 import { agentContextKey } from '../agent/agentContext';
 import { canvasNodeActionsKey } from '../canvasContext';
 import type { H3NodeData } from '../nodeSpecs';

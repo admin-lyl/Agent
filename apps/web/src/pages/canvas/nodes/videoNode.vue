@@ -36,11 +36,11 @@
 import { inject, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { IconFolders, IconVideoPlus } from "@tabler/icons-vue";
-import { uploadMedia } from "../canvasApi";
+import { uploadMedia } from "../../../api/canvas";
 import { statusText, type H3NodeData } from "../nodeSpecs";
 import { canvasNodeActionsKey } from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
-import videoMedia from '../../../components/videoMedia.vue';
+import videoMedia from '../../../components/media/videoMedia.vue';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const actions = inject(canvasNodeActionsKey, undefined);

@@ -9,7 +9,7 @@ import { imageCreationFixture } from '../../server/test/fixtures/imageCreation';
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'xiaof-image-ui-'));
 const artifacts = resolve(root, '.cache/image-creation-validation'); mkdirSync(artifacts, { recursive: true });
-const fixture = await imageCreationFixture(directory, resolve(root, 'apps/web/dist'));
+const fixture = await imageCreationFixture(directory, resolve(root, 'build/web'));
 await fetch(fixture.runtime.url + '/api/workspace', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: directory }) });
 const edge = process.env.EDGE_EXECUTABLE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const profile = join(directory, 'browser');
@@ -86,7 +86,7 @@ async function chooseMode(label: string) {
   await screenshot('creation-mode-menu');
   await evaluate(`[...document.querySelectorAll('.creationModeOption')].find(e=>e.textContent.trim()===${JSON.stringify(label)}).click()`);
 }
-async function storedCanvas() { return evaluate("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data)"); }
+async function storedCanvas() { return evaluate("fetch('/api/canvases/'+decodeURIComponent(location.pathname.split('/canvas/')[1] || '')).then(r=>r.json()).then(r=>r.data)"); }
 
 try {
   const portFile = join(profile, 'DevToolsActivePort');

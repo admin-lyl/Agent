@@ -11,7 +11,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { VideoFrames } from '../../../../../../shared/videoFrames';
+import type { VideoFrames } from '@h3-video/shared/videoFrames';
 
 const posterCache = new Map<string, string>();
 const props = withDefaults(defineProps<{ projectId?: string; sourceUrl: string; poster?: string; label?: string; active?: boolean }>(), { active: false });

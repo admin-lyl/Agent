@@ -37,8 +37,8 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { IconChevronDown, IconPhoto } from '@tabler/icons-vue';
-import { imageCapability, normalizeImageParams, imageParamsError, imageSize, type ImageParams } from '../../../../../shared/imageGeneration';
-import type { ModelRecord } from '../workspace/workspaceApi';
+import { imageCapability, normalizeImageParams, imageParamsError, imageSize, type ImageParams } from '@h3-video/shared/imageGeneration';
+import type { ModelRecord } from '../../api/workspace';
 import { openModelSetup } from '../../lib/modelSetup';
 const props = defineProps<{ models: ModelRecord[]; modelId: string; params: ImageParams; savedParams?: Record<string, ImageParams>; disabled?: boolean }>();
 const emit = defineEmits<{ 'update:modelId': [value: string]; 'update:params': [value: ImageParams] }>();

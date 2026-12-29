@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import { defaultAgentSettings, type AgentRuntimeEvent, type AgentState } from '../../../shared/agentProject';
-import { createAgentSkillCatalog, resolveSkillPath } from '../src/agent/skills';
-import { builtinAgentSkills } from '../src/agent/builtinSkills';
-import { createAgentToolRegistry, defineAgentReadTool } from '../src/agent/tools';
-import { appendAgentRuntimeEvent, createProjectAgentRuntime, maxAgentRuntimeEvents } from '../src/agent/runtime';
+import { defaultAgentSettings, type AgentRuntimeEvent, type AgentState } from '@h3-video/shared/agentProject';
+import { createAgentSkillCatalog, resolveSkillPath } from '../src/modules/agent/runtime/skills';
+import { builtinAgentSkills } from '../src/modules/agent/runtime/builtinSkills';
+import { createAgentToolRegistry, defineAgentReadTool } from '../src/modules/agent/runtime/tools';
+import { appendAgentRuntimeEvent, createProjectAgentRuntime, maxAgentRuntimeEvents } from '../src/modules/agent/runtime/runtime';
 
 function project(): AgentState {
   return { version: 1, projectId: 'project-a', canvasId: 'canvas-a', revision: 0, settings: defaultAgentSettings(),
@@ -54,7 +54,7 @@ test('skills reject traversal, absolute or encoded paths, unknown files and inva
 test('bundled skills work from a different directory without external Markdown assets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'h3-agent-skills-bundle-'));
   try {
-    const build = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../src/agent/builtinSkills.ts')],
+    const build = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../src/modules/agent/runtime/builtinSkills.ts')],
       outdir: directory, target: 'bun', minify: true });
     expect(build.success, String(build.logs)).toBe(true);
     const bundle = build.outputs.find(output => output.kind === 'entry-point')!;

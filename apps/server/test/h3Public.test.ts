@@ -3,10 +3,10 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createModelStore } from '../src/modelStore';
-import { createModelMedia, prepareMediaInput } from '../src/modelMedia';
-import { probeConnection } from '../src/modelConnections';
-import { h3PublicVideoUrl, h3PollTimeoutMs } from '../src/h3Public';
+import { createModelStore } from '../src/modules/models/modelStore';
+import { createModelMedia, prepareMediaInput } from '../src/modules/models/modelMedia';
+import { probeConnection } from '../src/modules/models/modelConnections';
+import { h3PublicVideoUrl, h3PollTimeoutMs } from '../src/modules/models/h3Public';
 
 let db: Database, directory: string, store: ReturnType<typeof createModelStore>;
 let remote: ReturnType<typeof Bun.serve>, media: ReturnType<typeof createModelMedia>;

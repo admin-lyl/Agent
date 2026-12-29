@@ -3,7 +3,7 @@ import type { H3NodeData, VideoVersion } from "../src/pages/canvas/nodeSpecs";
 import { syncProductionNodes } from "../src/pages/canvas/productionSync";
 import { applyShotProposal, selectShotVideoVersion } from "../src/pages/canvas/shotEditing";
 import { timelineShots, updateTimelineShot } from "../src/pages/canvas/timeline";
-import type { ProductionState } from "../src/pages/workspace/workspaceApi";
+import type { ProductionState } from "../src/api/workspace";
 
 type Node = { id?: string; type?: string; data: H3NodeData };
 const version = (id: string, duration = 5): VideoVersion => ({

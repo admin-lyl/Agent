@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { startServer } from "../../server/src/runtime";
-import { downloadFile, ownedPath } from "../../server/src/localModels/download";
-import { capture } from "../../server/src/localModels/hardware";
-import type { LocalModelInstallation } from "../../server/src/localModels/types";
+import { downloadFile, ownedPath } from "../../server/src/modules/localModels/download";
+import { capture } from "../../server/src/modules/localModels/hardware";
+import type { LocalModelInstallation } from "../../server/src/modules/localModels/types";
 
 // Explicit opt-in real-runtime verification. Uses a new isolated database, never
 // the developer's projects or API keys. Weights stay in place; same-volume test

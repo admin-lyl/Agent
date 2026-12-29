@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { generationTasksFixture } from '../../server/test/fixtures/generationTasks';
 const root = resolve(import.meta.dir, '../../..'), directory = mkdtempSync(join(tmpdir(), 'h3-task-control-ui-'));
 const artifacts = join(root, '.cache/generation-task-controls-validation'); mkdirSync(artifacts, { recursive: true });
-const f = await generationTasksFixture(directory, join(root, 'apps/web/dist')); f.controls.allowRework = true;
+const f = await generationTasksFixture(directory, join(root, 'build/web')); f.controls.allowRework = true;
 const canvasFile = join(f.project.directory, 'canvases/fixture-canvas.json');
 const canvas = JSON.parse(readFileSync(canvasFile, 'utf8')); canvas.nodes[0].data.prompt = '后续编辑不用于继续生成'; writeFileSync(canvasFile, JSON.stringify(canvas));
 const profile = join(directory, 'browser');

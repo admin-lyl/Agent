@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { generationDurationLabel } from "../../../shared/generationTiming";
+import { generationDurationLabel } from "@h3-video/shared/generationTiming";
 import { syncProductionNodes } from "../src/pages/canvas/productionSync";
 import { syncVideoReworks } from "../src/pages/canvas/videoReworkSync";
 import type { H3NodeData } from "../src/pages/canvas/nodeSpecs";
-import type { ProductionState } from "../src/pages/workspace/workspaceApi";
+import type { ProductionState } from "../src/api/workspace";
 
 test("production sync carries active timing into the node and completed timing into its version", () => {
   const nodes = [{ id: "video-node", type: "videoGeneration", data: { label: "镜头", shotId: "shot-1", status: "idle" } as H3NodeData }];

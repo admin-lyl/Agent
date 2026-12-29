@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Express } from "express";
-import { createDatabase } from "./database";
+import { createDatabase } from "./infrastructure/database";
 import { createApp } from "./serverApp";
-import type { LocalModelDependencies } from "./localModels/manager";
+import type { LocalModelDependencies } from "./modules/localModels/manager";
 
 export interface ServerOptions {
   dataDirectory: string;

@@ -6,13 +6,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { imageCreationFixture, fixturePng } from '../../server/test/fixtures/imageCreation';
-import { mediaToolPath, runFrameTool } from '../../server/src/ffmpegFrames';
+import { mediaToolPath, runFrameTool } from '../../server/src/modules/media/ffmpegFrames';
 
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-image-gallery-ui-'));
 const output = join(root, '.cache/image-batch-gallery-validation');
 mkdirSync(output, { recursive: true });
-const fixture = await imageCreationFixture(directory, join(root, 'apps/web/dist'));
+const fixture = await imageCreationFixture(directory, join(root, 'build/web'));
 const landscapeVideoFile = join(directory, 'landscape.mp4');
 const portraitVideoFile = join(directory, 'portrait.mp4');
 await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=10:duration=1', '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', mediaToolPath(landscapeVideoFile)]);
@@ -121,7 +121,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${fixture.runtime.url}/?project=${project.id}&canvas=${canvasId}` });
   await until("document.querySelector('.imageBatchTrigger')?.textContent.trim()==='4张' && !document.querySelector('.canvasLoading')", 'batch entry');
-  await until("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>{const nodes=r.data.nodes;return !nodes.find(n=>n.id==='legacy-landscape').style?.width && !nodes.find(n=>n.id==='legacy-portrait').style?.width && nodes.find(n=>n.id==='user-sized-image').style?.width==='460px' && !nodes.find(n=>n.id==='legacy-video-landscape').style?.width && !nodes.find(n=>n.id==='legacy-video-portrait').style?.width && nodes.find(n=>n.id==='user-sized-video').style?.width==='460px' && !nodes.find(n=>n.id==='generated-video-landscape').style?.width && !nodes.find(n=>n.id==='generated-video-portrait').style?.width && nodes.find(n=>n.id==='generated-video-custom').style?.width==='460px'})", 'legacy media width migration saved');
+  await until("fetch('/api/canvases/'+decodeURIComponent(location.pathname.split('/canvas/')[1] || '')).then(r=>r.json()).then(r=>{const nodes=r.data.nodes;return !nodes.find(n=>n.id==='legacy-landscape').style?.width && !nodes.find(n=>n.id==='legacy-portrait').style?.width && nodes.find(n=>n.id==='user-sized-image').style?.width==='460px' && !nodes.find(n=>n.id==='legacy-video-landscape').style?.width && !nodes.find(n=>n.id==='legacy-video-portrait').style?.width && nodes.find(n=>n.id==='user-sized-video').style?.width==='460px' && !nodes.find(n=>n.id==='generated-video-landscape').style?.width && !nodes.find(n=>n.id==='generated-video-portrait').style?.width && nodes.find(n=>n.id==='generated-video-custom').style?.width==='460px'})", 'legacy media width migration saved');
   await until("(()=>{const ids=['legacy-video-landscape','legacy-video-portrait','user-sized-video','generated-video-landscape','generated-video-portrait','generated-video-custom'];return ids.every(id=>{const video=document.querySelector('[data-id=\"'+id+'\"] .assetMedia video,[data-id=\"'+id+'\"] .videoResultPreview video');return video?.readyState>=1&&video.videoWidth>0})})()", 'video metadata loaded');
   assert.equal(await evaluate("document.querySelectorAll('.imageStackSheet').length"), 3);
   assert(await evaluate("(()=>{const image=document.querySelector('.imageStackSheet.front img').getBoundingClientRect();return image.width<=160&&image.height<=130&&Math.abs(image.width/image.height-16/9)<0.03})()"), 'new generated image fits the reference size and keeps its natural aspect ratio');
@@ -191,7 +191,7 @@ try {
   assert(await evaluate("document.querySelectorAll('.imageBatchGalleryItem button[aria-pressed=\"true\"]')[0].closest('.imageBatchGalleryItem').querySelector('img').src===document.querySelector('.imageStackSheet.front img').src"), 'main image follows selection');
   await evaluate("document.querySelector('.imageBatchGallery .el-dialog__headerbtn').click()");
   await until("(()=>{const dialog=document.querySelector('.imageBatchGallery');return !dialog || !dialog.getClientRects().length})()", 'close button closes gallery');
-  await until("fetch('/api/canvases/'+new URLSearchParams(location.search).get('canvas')).then(r=>r.json()).then(r=>r.data.nodes.find(n=>n.id==='gallery').data.selectedImageAssetId==='gallery-1')", 'main image saved');
+  await until("fetch('/api/canvases/'+decodeURIComponent(location.pathname.split('/canvas/')[1] || '')).then(r=>r.json()).then(r=>r.data.nodes.find(n=>n.id==='gallery').data.selectedImageAssetId==='gallery-1')", 'main image saved');
   await send('Page.reload');
   await until("document.querySelector('.imageStackSheet.front img')?.src.includes('gallery-1') || document.querySelector('.candidateStrip button.active')?.getAttribute('aria-label')==='设为输出：gallery-1'", 'main image restored');
   await until("(()=>{const old=document.querySelector('[data-id=\"legacy-landscape\"] .assetMedia img'),custom=document.querySelector('[data-id=\"user-sized-image\"]');if(!old?.naturalWidth||!custom||Math.abs(old.getBoundingClientRect().width/old.getBoundingClientRect().height-old.naturalWidth/old.naturalHeight)>=0.03||custom.getBoundingClientRect().width<=450)return false;return [['legacy-video-landscape','.assetMedia video',false],['legacy-video-portrait','.assetMedia video',true],['generated-video-landscape','.videoResultPreview video',false],['generated-video-portrait','.videoResultPreview video',true]].every(([id,selector,portrait])=>{const video=document.querySelector('[data-id=\"'+id+'\"] '+selector);if(!video?.videoWidth)return false;const box=video.getBoundingClientRect();return (portrait?box.height>box.width:box.width>box.height)&&Math.abs(box.width/box.height-video.videoWidth/video.videoHeight)<0.03})&&['user-sized-video','generated-video-custom'].every(id=>document.querySelector('[data-id=\"'+id+'\"]')?.getBoundingClientRect().width>450)})()", 'migrated image and video sizes survive reload');

@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generationTasksFixture } from './fixtures/generationTasks';
-import { createVideoReworks } from '../src/videoReworks';
-import { createVideoReviews } from '../src/videoReviews';
-import { createModelMedia } from '../src/modelMedia';
+import { createVideoReworks } from '../src/modules/media/videoReworks';
+import { createVideoReviews } from '../src/modules/media/videoReviews';
+import { createModelMedia } from '../src/modules/models/modelMedia';
 import { syncVideoReworks } from '../../web/src/pages/canvas/videoReworkSync';
-import type { VideoFrames } from '../../../shared/videoFrames';
+import type { VideoFrames } from '@h3-video/shared/videoFrames';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await action(); });

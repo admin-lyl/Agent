@@ -4,8 +4,8 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createServer, type ProxyOptions, type ViteDevServer } from "vite";
 import { startServer, type ServerRuntime } from "../../server/src/runtime";
-import config from "../vite.config";
-import { installDirectoryPicker } from "../../server/src/directoryPicker";
+import configFactory from "../vite.config.ts";
+import { installDirectoryPicker } from "../../server/src/infrastructure/directoryPicker";
 
 let directory: string, runtime: ServerRuntime, vite: ViteDevServer, origin: string;
 let inspected = 0;
@@ -13,6 +13,7 @@ let selections = 0;
 const remoteAddress = Object.values(networkInterfaces()).flat().find(item => item?.family === "IPv4" && !item.internal)?.address;
 
 beforeAll(async () => {
+  const config = configFactory({ command: 'serve', mode: 'test' });
   directory = mkdtempSync(join(tmpdir(), "xiaof-web-proxy-"));
   runtime = await startServer({ dataDirectory: directory,
     configure(app) { installDirectoryPicker(app, { defaultPath: () => directory, supported: true, choose: async () => { selections++; return directory; } }); },

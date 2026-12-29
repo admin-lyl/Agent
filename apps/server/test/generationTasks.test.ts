@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reduceComfyProgress } from "../src/comfyProgress";
+import { reduceComfyProgress } from "../src/modules/models/comfyProgress";
 import { generationTasksFixture } from "./fixtures/generationTasks";
-import type { GenerationOverview, GenerationProgress } from "../../../shared/generationTasks";
+import type { GenerationOverview, GenerationProgress } from "@h3-video/shared/generationTasks";
 
 const graph = { "14": { class_type: "SamplerCustomAdvanced" }, "15": { class_type: "VAEDecode" }, "18": { class_type: "SaveVideo" } };
 describe("provider progress", () => {

@@ -6,11 +6,11 @@ import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { attachmentFixture } from '../../server/test/fixtures/creationAttachments';
 import { fixturePng } from '../../server/test/fixtures/imageCreation';
-import { agentNodeId, defaultAgentSettings, type AgentArtifacts, type AgentState } from '../../../shared/agentProject';
+import { agentNodeId, defaultAgentSettings, type AgentArtifacts, type AgentState } from '@h3-video/shared/agentProject';
 
 const root=resolve(import.meta.dir,'../../..'),directory=mkdtempSync(join(tmpdir(),'h3-asset-ui-'));
 const output=join(root,'.cache/asset-workflow-validation');mkdirSync(output,{recursive:true});
-const fixture=await attachmentFixture(directory,join(root,'apps/web/dist'));
+const fixture=await attachmentFixture(directory,join(root,'build/web'));
 fixture.store.saveDefaults({text:'vision',image:'gpt-image',video:'cloud-video'});
 fixture.runtime.database.query('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('modelSetupV1','1');
 async function api(path:string,body?:unknown,method=body?'POST':'GET'){

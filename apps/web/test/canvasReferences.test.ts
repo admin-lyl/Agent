@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { canvasInputs, generationInputs, referenceError } from '../../../shared/canvasInputs';
+import { canvasInputs, generationInputs, referenceError } from '@h3-video/shared/canvasInputs';
 import { normalizeStoryboardEdges, type CanvasNode } from '../src/pages/canvas/canvasModel';
 
 describe('Toonflow canvas references', () => {

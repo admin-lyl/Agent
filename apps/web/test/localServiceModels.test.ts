@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { connectionPresets } from "../../server/src/modelPresets";
+import { connectionPresets } from "../../server/src/modules/models/modelPresets";
 import { catalogModelInput, configuredServiceModelCount, enabledServiceModelCount, groupLocalServices, localServiceFailure, localServiceSources, type LocalServiceSource } from "../src/lib/localServiceModels";
-import type { ModelAdapterInfo, ModelProvider } from "../src/pages/workspace/workspaceApi";
+import type { ModelAdapterInfo, ModelProvider } from "../src/api/workspace";
 
 const adapters: ModelAdapterInfo[] = [
   { id: "openai-chat", label: "Chat", taskType: "text", implemented: true },

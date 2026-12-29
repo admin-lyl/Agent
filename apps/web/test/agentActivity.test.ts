@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { AgentState, AgentRuntimeEvent } from '../../../shared/agentProject';
+import type { AgentState, AgentRuntimeEvent } from '@h3-video/shared/agentProject';
 import { agentActivities } from '../src/pages/canvas/agent/agentActivity';
 const event=(callId:string,type:AgentRuntimeEvent['type'],createdAt:number):AgentRuntimeEvent=>({id:callId+type,runId:'run',callId,tool:'media.generate',type,createdAt,attemptId:'attempt',title:'制作分镜图 · 2 项'});
 const state=(events:AgentRuntimeEvent[])=>({run:{id:'run',status:'running',loop:{attemptId:'attempt'}},runtime:{events}} as AgentState);

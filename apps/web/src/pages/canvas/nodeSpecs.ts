@@ -20,9 +20,9 @@ export type VideoVersion = {
   runStartedAt?: number;
   elapsedMs?: number;
   finishedAt?: number;
-  metadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
-  firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
-  reviewRework?: import("../../../../../shared/videoRework").ReviewReworkOrigin;
+  metadata?: import('@h3-video/shared/videoPresentation').MediaMetadata;
+  firstFrameInfo?: import('@h3-video/shared/videoPresentation').FirstFrameInfo;
+  reviewRework?: import("@h3-video/shared/videoRework").ReviewReworkOrigin;
   id: string;
   url: string;
   promptId?: string;
@@ -50,22 +50,22 @@ export type PendingVideoVersion = {
 };
 
 export type H3NodeData = {
-  jobTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
-  reworkTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
+  jobTiming?: import('@h3-video/shared/generationTiming').GenerationTiming;
+  reworkTiming?: import('@h3-video/shared/generationTiming').GenerationTiming;
   reworkStatus?: string;
-  agentSection?: import('../../../../../shared/agentLayout').LayoutSection; scene?: string;
+  agentSection?: import('@h3-video/shared/agentLayout').LayoutSection; scene?: string;
   layoutMode?: 'auto' | 'manual'; layoutVersion?: number; layoutSize?: { width: number; height: number }; layoutCollapsed?: boolean;
-  videoFit?: import('../../../../../shared/videoPresentation').VideoFit;
+  videoFit?: import('@h3-video/shared/videoPresentation').VideoFit;
   cropX?: number; cropY?: number; outputRatio?: string; outputResolution?: string;
-  mediaMetadata?: import('../../../../../shared/videoPresentation').MediaMetadata;
-  firstFrameInfo?: import('../../../../../shared/videoPresentation').FirstFrameInfo;
-  deliveryOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
-  agentOutput?: import('../../../../../shared/videoPresentation').VideoOutput;
+  mediaMetadata?: import('@h3-video/shared/videoPresentation').MediaMetadata;
+  firstFrameInfo?: import('@h3-video/shared/videoPresentation').FirstFrameInfo;
+  deliveryOutput?: import('@h3-video/shared/videoPresentation').VideoOutput;
+  agentOutput?: import('@h3-video/shared/videoPresentation').VideoOutput;
   needsUpdate?: boolean;
   locked?: boolean;
   /** Shared assistant assets used by this ordinary shot or image generator. */
   assetIds?: string[];
-  characterLooks?: import('../../../../../shared/agentProject').AgentCharacterLook[];
+  characterLooks?: import('@h3-video/shared/agentProject').AgentCharacterLook[];
   /** Image/video versions retain the asset selection used at submission. */
   assetBindingSignature?: string;
   assetBindingSourceNodeId?: string;
@@ -81,12 +81,12 @@ export type H3NodeData = {
   selectedImageAssetId?: string;
   taskControlRunning?: boolean;
   reviewReworkRunning?: boolean;
-  imageBatches?: import('../workspace/workspaceApi').ImageBatch[];
+  imageBatches?: import('../../api/workspace').ImageBatch[];
   imagePendingInput?: Record<string, unknown>;
   videoPendingInput?: Record<string, unknown>;
   sourceImageAssetId?: string;
   sourceImageJobId?: string;
-  sourceImageTiming?: import('../../../../../shared/generationTiming').GenerationTiming;
+  sourceImageTiming?: import('@h3-video/shared/generationTiming').GenerationTiming;
   label: string;
   modelId?: string;
   jobId?: string;

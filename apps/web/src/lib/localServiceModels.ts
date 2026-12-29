@@ -1,4 +1,4 @@
-import type { ConnectionPreset, ModelAdapterInfo, ModelConnectionCheck, ModelProvider, ModelRoute, ModelTaskType } from "../pages/workspace/workspaceApi";
+import type { ConnectionPreset, ModelAdapterInfo, ModelConnectionCheck, ModelProvider, ModelRoute, ModelTaskType } from "../api/workspace";
 
 export type LocalServiceGroup = { baseUrl: string; name: string; providers: ModelProvider[] };
 export type LocalServiceConnectionCheck = ModelConnectionCheck & { partial?: boolean };

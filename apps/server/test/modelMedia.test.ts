@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createModelMedia, prepareMediaInput } from "../src/modelMedia";
-import { createModelStore } from "../src/modelStore";
-import { writeProjectAsset } from "../src/projectAssets";
+import { createModelMedia, prepareMediaInput } from "../src/modules/models/modelMedia";
+import { createModelStore } from "../src/modules/models/modelStore";
+import { writeProjectAsset } from "../src/modules/project/projectAssets";
 
 let db: Database;
 let directory = "";

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { configureBundledRuntime } from "../src/bundledRuntime";
-import { createProductionManager } from "../../server/src/production";
-import type { createH3Client } from "../../server/src/h3Client";
+import { createProductionManager } from "../../server/src/modules/production/production";
+import type { createH3Client } from "../../server/src/modules/models/h3Client";
 
 const [bundle, output] = process.argv.slice(2);
 if (!bundle || !output) throw new Error("Usage: media-smoke.ts <bundle> <output directory>");
