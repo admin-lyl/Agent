@@ -395,6 +395,10 @@ export function createCanvasProject(input: CanvasCreationInput) {
     });
 }
 
+export function supplementNodePrompt(input: {prompt:string; textModelId:string}) {
+    return request<{prompt:string; modelId:string; modelName:string}>('/api/text-prompt/supplement', json(input));
+}
+
 export function optimizeImageDescription(input: {
     attachmentIds?: string[];
     useAttachmentImages?: boolean;

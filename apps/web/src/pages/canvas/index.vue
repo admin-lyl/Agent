@@ -42,8 +42,8 @@
         @dragover.prevent
         @drop="onDrop">
       <nodeComposer ref="composerRef" :visible="composerVisible && composerPositionReady" :title="composerTitle"
-                    :status="composerStatus" :target-id="composerTarget" :extras-target="composerExtrasTarget"
-                    :position="composerPosition" :extras-available="composerHasExtras" @close="closeComposer"/>
+                    :target-id="composerTarget" :toolbar-target="composerExtrasTarget"
+                    :position="composerPosition" :toolbar-position="composerToolbarPosition" :prompt-visible="composerHasPrompt"/>
       <VueFlow
           v-show="activeView === 'canvas'"
           :id="flowId"
@@ -229,7 +229,7 @@
 
       <input ref="uploadInput" class="hiddenInput" type="file" multiple accept="image/*,video/*"
              @change="onUploadChange"/>
-      <imageTools v-if="editingImage" :source-id="editingImage.id" :source-url="editingImage.url"
+      <imageTools v-if="editingImage" :source-id="editingImage.id" :source-url="editingImage.url" :initial-mode="editingImage.mode"
                   @close="editingImage = undefined" @apply="applyImageEdit"/>
     </div>
   </div>
@@ -360,7 +360,7 @@ import {
 import {reusableInputKind} from '@h3-video/shared/canvasInputs';
 import {openModelSetup} from "../../lib/modelSetup";
 import type {StoryboardPlan} from "../../api/storyboard";
-import type {AssistantShot} from "./shotEditing";
+import {invalidateShotTailFrame, type AssistantShot} from "./shotEditing";
 
 const props = withDefaults(defineProps<{
   canvasId: string;
@@ -385,16 +385,17 @@ const composerExtrasTarget = `h3-composer-extras-${props.canvasId}`;
 const composerRef = ref<InstanceType<typeof nodeComposer>>();
 const composerPositionReady = ref(false);
 const composerPosition = ref<Record<string, string>>({left: '12px', top: '60px', width: '680px'});
+const composerToolbarPosition = ref<Record<string, string>>({});
 let composerFrame = 0;
 let composerResizeObserver: ResizeObserver | undefined;
 let observedComposerElement: HTMLElement | undefined;
+let observedToolbarElement: HTMLElement | undefined;
 let observedNodeElement: HTMLElement | undefined;
 const observedBoundsElements = new Set<HTMLElement>();
 const composerSelection = computed(() => flow.getSelectedNodes.value.length === 1 ? flow.getSelectedNodes.value[0] : undefined);
 const composerVisible = computed(() => activeView.value === 'canvas' && !!composerSelection.value && !['unknown', 'canvasGroup'].includes(composerSelection.value.type || ''));
-const composerHasExtras = computed(() => ['imageGeneration', 'videoGeneration', 'storyboardShot', 'videoMerge'].includes(composerSelection.value?.type || '') || !!composerSelection.value?.data.agentKind);
+const composerHasPrompt = computed(() => !['image', 'video'].includes(composerSelection.value?.type || ''));
 const composerTitle = computed(() => String(composerSelection.value?.data.label || '节点'));
-const composerStatus = computed(() => String(composerSelection.value?.data.message || composerSelection.value?.data.taskStatus || ''));
 
 function closeComposer() {
   deselectAll();
@@ -403,7 +404,7 @@ function closeComposer() {
 provide(canvasComposerKey, {
   projectId: props.projectId,
   composerTarget,
-  extrasTarget: composerExtrasTarget,
+  toolbarTarget: composerExtrasTarget,
   close: closeComposer
 });
 
@@ -418,6 +419,12 @@ function observeComposerElements(surface: HTMLElement | undefined, nodeElement: 
     if (observedComposerElement) composerResizeObserver.unobserve(observedComposerElement);
     observedComposerElement = surface;
     if (surface) composerResizeObserver.observe(surface);
+  }
+  const toolbar = surface ? composerRef.value?.toolbarElement : undefined;
+  if (observedToolbarElement !== toolbar) {
+    if (observedToolbarElement) composerResizeObserver.unobserve(observedToolbarElement);
+    observedToolbarElement = toolbar;
+    if (toolbar) composerResizeObserver.observe(toolbar);
   }
   if (observedNodeElement !== nodeElement) {
     if (observedNodeElement) composerResizeObserver.unobserve(observedNodeElement);
@@ -475,7 +482,15 @@ function scheduleComposerPosition() {
       composerPositionReady.value = false;
       return;
     }
-    const left = Math.max(safeLeft, Math.min(rect.left, safeRight - width));
+    const left = Math.max(safeLeft, Math.min(rect.left + rect.width / 2 - width / 2, safeRight - width));
+    const toolbar = composerRef.value?.toolbarElement;
+    const toolbarHeight = toolbar?.offsetHeight || 44;
+    const toolbarWidth = Math.min(toolbar?.scrollWidth || 400, safeRight - safeLeft);
+    composerToolbarPosition.value = {
+      left: `${Math.round(Math.max(safeLeft, Math.min(rect.left + rect.width / 2 - toolbarWidth / 2, safeRight - toolbarWidth)))}px`,
+      top: `${Math.round(Math.max(safeTop, rect.top - toolbarHeight - 18))}px`,
+      maxWidth: `${Math.round(safeRight - safeLeft)}px`,
+    };
     const height = Math.min(surface.scrollHeight || 280, Math.max(0, safeBottom - safeTop));
     const below = rect.bottom + 12;
     const above = rect.top - height - 12;
@@ -523,7 +538,7 @@ const documentMeta = ref<Record<string, unknown>>({});
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
-const editingImage = ref<{ id: string; url: string }>();
+const editingImage = ref<{ id: string; url: string; mode?: 'inpaint' | 'lighting' | 'angle' }>();
 let commitTimer: ReturnType<typeof setTimeout> | undefined;
 const persistence = useCanvasPersistence({
   projectId: props.projectId, canvasId: props.canvasId, name: nameDraft, loaded,
@@ -891,9 +906,9 @@ const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument(
 });
 
 provide(canvasNodeActionsKey, {
-  editImage(id) {
+  editImage(id, mode) {
     const source = flow.findNode(id);
-    if (source?.data.url) editingImage.value = {id, url: source.data.url};
+    if (source?.data.url) editingImage.value = {id, url: source.data.url, mode};
   },
   branchInputs,
   flushSave,
@@ -1043,6 +1058,7 @@ provide(canvasNodeActionsKey, {
     const element = Array.from(workspace.value?.querySelectorAll<HTMLElement>('.vue-flow__node') || []).find(item => item.dataset.id === id);
     element?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
   },
+  setNodeMedia: applyNodeMedia,
 });
 
 function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration') {
@@ -2418,18 +2434,35 @@ async function insertAssets(entries: AssetEntry[], position?: { x: number; y: nu
   }
 }
 
+function canReplaceNodeMedia(node: CanvasNode) {
+  return node.data.status !== 'running' && !node.data.taskControlRunning && !node.data.reviewReworkRunning
+      && !node.data.productionManaged && node.data.jobStatus !== 'submission_unknown';
+}
+
+function applyNodeMedia(id: string, url: string, name?: string) {
+  const node = nodes.value.find(item => item.id === id);
+  if (!node || !canReplaceNodeMedia(node)) return;
+  flow.updateNodeData(id, {
+    url, mediaName: name || node.data.mediaName || node.data.label, status: 'done',
+    message: '已替换当前结果',
+    selectedImageAssetId: node.type === 'imageGeneration' ? 'manual-' + crypto.randomUUID() : undefined,
+    selectedVideoVersionId: undefined,
+    mediaMetadata: undefined, firstFrameInfo: undefined, deliveryOutput: undefined,
+    sourceImageTiming: undefined, sourceImageJobId: undefined, sourceImageAssetId: undefined
+  });
+  if (node.type === 'videoGeneration' && node.data.shotId) invalidateShotTailFrame(nodes.value, node.data.shotId, '视频结果已替换，请重新提取尾帧');
+  history.commit();
+  void flushSave();
+}
+
 async function applyAssetToNode(id: string, entry: AssetEntry) {
-  if (!assetNodeType(entry)) return void ElMessage.warning("该节点只接受图片或视频素材");
+  const node = nodes.value.find(item => item.id === id);
+  if (!node || !canReplaceNodeMedia(node)) return;
+  const expected = ['video', 'videoGeneration'].includes(node.type || '') ? 'video' : 'image';
+  if (assetNodeType(entry) !== expected) return void ElMessage.warning('请选择' + (expected === 'video' ? '视频' : '图片') + '素材');
   try {
     const url = await materializeAsset(entry, id);
-    flow.updateNodeData(id, {
-      url,
-      mediaName: entry.name,
-      status: "done",
-      sourceImageTiming: undefined,
-      sourceImageJobId: undefined,
-      sourceImageAssetId: undefined
-    });
+    applyNodeMedia(id, url, entry.name);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "素材复制失败");
   }
@@ -2437,8 +2470,8 @@ async function applyAssetToNode(id: string, entry: AssetEntry) {
 
 async function pickAssetForNode(id: string) {
   const node = nodes.value.find((item) => item.id === id);
-  if (!node) return;
-  const kind: AssetKind = node.type === "video" ? "video" : "image";
+  if (!node || !canReplaceNodeMedia(node)) return;
+  const kind: AssetKind = ['video', 'videoGeneration'].includes(node.type || '') ? "video" : "image";
   const entry = await chooseAsset([kind]);
   if (entry) await applyAssetToNode(id, entry);
 }

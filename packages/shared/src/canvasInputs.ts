@@ -1,3 +1,4 @@
+import {validatePromptImages} from './promptImageReferences';
 import {siliconFlowImageProfile} from './siliconflowImages';
 
 /** Canvas connections describe live inputs. Jobs store an immutable copy at submission. */
@@ -73,6 +74,7 @@ export function generationInputs(nodes: InputNode[], edges: InputEdge[], targetI
         sourceNodeId: input.sourceId
     }));
     if (edit && (images.length !== 1 || images[0]?.url !== edit.sourceUrl || !edit.maskUrl)) throw new Error('局部编辑的原图已变化，请重新选择编辑区域后生成');
+    validatePromptImages(prompt, images.length);
     const combinedPrompt = [prompt.trim(), ...inputs.filter(input => input.kind === 'text').map(input => `参考文本「${input.name}」：\n${input.text}`)].filter(Boolean).join('\n\n');
     if (combinedPrompt.length > 12_000) throw new Error('合并后的提示词超过 12000 字符，请精简文本输入');
     return {

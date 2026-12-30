@@ -3,7 +3,7 @@ import type {InjectionKey} from 'vue';
 export type CanvasComposerContext = {
     projectId: string;
     composerTarget: string;
-    extrasTarget: string;
+    toolbarTarget: string;
     close: () => void;
 };
 

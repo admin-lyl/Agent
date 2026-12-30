@@ -16,6 +16,7 @@ import {
     writeProjectMeta
 } from "../modules/project/workspace";
 import {optimizeImagePrompt, optimizeVideoPrompt} from "../modules/storyboard/promptOptimization";
+import {supplementTextPrompt} from '../modules/storyboard/textPrompt';
 import {modelDurationFor} from "../modules/storyboard/storyboardBrief";
 
 export function installProjectCreationRoutes(app: express.Express, database: Database, context: ApplicationContext) {
@@ -53,6 +54,10 @@ export function installProjectCreationRoutes(app: express.Express, database: Dat
             message: "成功",
         });
     });
+    app.post('/api/text-prompt/supplement', tracked(async (req, res, next) => {
+        try { res.json({code:200, data:await supplementTextPrompt(modelStore,req.body), message:'提示词已补充'}); }
+        catch(error) { next(error); }
+    }));
     app.post("/api/image-prompt/optimize", tracked(async (req, res, next) => {
         try {
             res.json({

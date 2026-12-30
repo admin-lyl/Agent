@@ -1,38 +1,27 @@
 <template>
-  <div v-if="items.length || data.referenceImageUrl" class="inputReferences nodrag nopan nowheel" @pointerdown.stop
-       @wheel.stop>
-    <div class="referenceHeader"><strong>输入引用 · {{ items.length }}</strong>
-      <button v-if="data.referenceImageUrl" type="button" @click="toggleMode">{{
-          fixed ? '改为跟随连线' : '使用固定参考'
-        }}
-      </button>
-    </div>
-    <div class="referenceList">
-      <article v-for="(item, index) in items" :key="item.key" draggable="true" :class="{ missing: !valueOf(item) }"
-               @dragstart.stop="dragKey = item.key" @dragover.prevent @drop.stop.prevent="move(dragKey, index)"
-               @dragend="dragKey = ''">
-        <el-image v-if="item.kind === 'image' && item.url" :src="item.url" fit="cover" :preview-src-list="[item.url]"
-                  preview-teleported/>
-        <span v-else class="textPreview">{{ item.kind === 'text' ? item.text || '文本为空' : '等待图片' }}</span>
-        <div class="referenceName"><span>{{ index + 1 }} · {{ item.fixed ? '固定' : '' }}{{ item.name }}</span><small
-            v-if="item.kind === 'image' && video">{{ imageRole(item) }}</small></div>
-        <div class="referenceButtons">
-          <button type="button" :disabled="index === 0 || disabled" title="向前移动引用"
-                  @click="move(item.key, index - 1)">←
-          </button>
-          <button type="button" :disabled="index === items.length - 1 || disabled" title="向后移动引用"
-                  @click="move(item.key, index + 1)">→
-          </button>
-          <button type="button" :disabled="!item.sourceId" title="定位来源" @click="locate(item)">定位</button>
-          <button type="button" :disabled="disabled" title="移除引用" @click="remove(item)">×</button>
-        </div>
+  <div v-if="images.length || error" class="inputReferences nodrag nopan nowheel" @pointerdown.stop @wheel.stop>
+    <div v-if="images.length" class="referenceList">
+      <article v-for="(item, index) in images" :key="item.key" draggable="true" :class="{ missing: !item.url }"
+               :title="item.name + (video ? ' · ' + imageRole(item) : '')"
+               tabindex="0" @keydown.alt.left.prevent="move(item.key, items.indexOf(item) - 1)"
+               @keydown.alt.right.prevent="move(item.key, items.indexOf(item) + 1)"
+               @dragstart.stop="dragKey = item.key" @dragover.prevent @drop.stop.prevent="move(dragKey, items.indexOf(item))" @dragend="dragKey = ''">
+        <el-image v-if="item.url" :src="item.url" fit="cover" :preview-src-list="[item.url]" preview-teleported/>
+        <span v-else class="missingImage">?</span>
+        <span class="referenceIndex">{{ index + 1 }}</span>
+        <button type="button" class="removeReference" :disabled="disabled" :aria-label="'移除引用 ' + (index + 1)" title="移除引用" @click="remove(item)">×</button>
       </article>
     </div>
+    <el-dropdown v-if="data.referenceImageUrl" trigger="click" class="referenceOptions">
+      <button type="button" :disabled="disabled" class="referenceOptionButton">参考设置</button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item :disabled="disabled" @click="toggleMode">{{ fixed ? '改为跟随连线' : '使用固定参考' }}</el-dropdown-item>
+          <el-dropdown-item v-if="images[0]?.sourceId" @click="locate(images[0])">定位来源</el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
     <p v-if="error" class="referenceError" role="alert">{{ error }}</p>
-    <small v-else>{{
-        fixed ? '固定使用此图；已提交任务保留当时的输入。' : '跟随上游当前采用的素材；拖动卡片可调整顺序。'
-      }}</small>
-    <small v-if="video && items.filter(item => item.kind === 'image').length > 1">两张图分别作为视频开头和结尾。主体与场景组合请先连接到图片生成节点，再将合成结果转视频。</small>
   </div>
 </template>
 <script setup lang="ts">
@@ -53,6 +42,7 @@ const props = defineProps<{
 const flow = useVueFlow();
 const dragKey = ref('');
 const items = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id));
+const images = computed(() => items.value.filter(item => item.kind === 'image'));
 const fixed = computed(() => props.data.referenceMode === 'fixed' || (props.data.referenceMode !== 'live' && !!props.data.referenceImageUrl));
 const valueOf = (item: CanvasInput) => item.kind === 'image' ? item.url : item.text;
 const error = computed(() => items.value.some(item => !valueOf(item)) ? '引用素材尚未就绪，补充后才能生成。' : props.adapter ? referenceError(props.adapter, props.modelKey || '', props.video ? 'video' : 'image', items.value.filter(item => item.kind === 'image').length, props.routeParams) : '');
@@ -80,6 +70,7 @@ function locate(item: CanvasInput) {
 }
 
 function remove(item: CanvasInput) {
+  if (props.disabled) return;
   if (item.fixed) {
     props.data.referenceImageUrl = undefined;
     props.data.referenceMode = 'live';
@@ -87,99 +78,15 @@ function remove(item: CanvasInput) {
 }
 </script>
 <style scoped>
-.inputReferences {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  margin: 8px 0
-}
-
-.referenceHeader {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px
-}
-
-.referenceList {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 4px
-}
-
-.referenceList article {
-  flex: 0 0 112px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--el-fill-color-light)
-}
-
-.referenceList .el-image, .textPreview {
-  display: block;
-  width: 112px;
-  height: 70px
-}
-
-.textPreview {
-  box-sizing: border-box;
-  padding: 6px;
-  font-size: 10px;
-  overflow: hidden;
-  white-space: pre-wrap
-}
-
-.referenceName {
-  padding: 4px 6px;
-  font-size: 10px
-}
-
-.referenceName span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap
-}
-
-.referenceName small {
-  color: var(--el-color-primary)
-}
-
-.referenceButtons {
-  display: flex;
-  justify-content: space-around;
-  padding: 2px 3px 6px
-}
-
-.inputReferences button {
-  border: 0;
-  background: none;
-  color: var(--el-color-primary);
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer
-}
-
-.inputReferences button:disabled {
-  opacity: .4;
-  cursor: default
-}
-
-.inputReferences > small {
-  font-size: 10px;
-  color: var(--el-text-color-secondary)
-}
-
-.referenceList .missing {
-  border-color: var(--el-color-warning)
-}
-
-.referenceError {
-  margin: 0;
-  color: var(--el-color-warning);
-  font-size: 11px;
-  line-height: 1.5
-}
+.inputReferences { margin:0 0 8px; min-width:0; }
+.referenceList { display:flex; gap:8px; flex-wrap:wrap; }
+.referenceList article { position:relative; flex:0 0 48px; width:48px; height:48px; overflow:hidden; border:1px solid var(--el-border-color); border-radius:8px; background:var(--el-fill-color-light); cursor:grab; }
+.referenceList .el-image { display:block; width:100%; height:100%; }
+.referenceIndex { position:absolute; top:2px; left:3px; padding:0 3px; border-radius:3px; background:#181818c9; color:#fff; font-size:10px; pointer-events:none; }
+.removeReference { position:absolute; top:0; right:0; display:grid; place-items:center; width:19px; height:19px; padding:0; border:0; border-radius:0 0 0 6px; background:#181818c9; color:#fff; cursor:pointer; }
+.referenceOptions { margin-top:4px; }
+.referenceOptionButton { padding:0; border:0; background:transparent; color:var(--el-text-color-secondary); font:inherit; font-size:11px; cursor:pointer; }
+.referenceError { margin:7px 0; color:var(--el-color-warning); font-size:12px; }
+.missingImage { display:grid; place-items:center; height:100%; color:var(--el-color-warning); }
+.referenceList article.missing { border-color:var(--el-color-warning); }
 </style>

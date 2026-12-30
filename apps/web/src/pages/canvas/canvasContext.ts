@@ -2,7 +2,7 @@ import type {InjectionKey} from "vue";
 import type {ImageBatch} from '../../api/workspace';
 
 export type CanvasNodeActions = {
-    editImage: (id: string) => void;
+    editImage: (id: string, mode?: 'inpaint' | 'lighting' | 'angle') => void;
     branchInputs: (ids: string[], type: 'imageGeneration' | 'videoGeneration') => void;
     flushSave: () => Promise<boolean>;
     prepareShotImage?: (nodeId: string) => void;
@@ -16,6 +16,7 @@ export type CanvasNodeActions = {
     saveNodeToAssets: (id: string) => void;
     /** 触发普通媒体节点现有的本地上传入口。 */
     replaceNodeMedia: (id: string) => void;
+    setNodeMedia?: (id: string, url: string, name?: string) => void;
 };
 
 /** 节点组件通过注入调用画布级操作，避免在 Vue Flow 插槽里逐级转发事件。 */

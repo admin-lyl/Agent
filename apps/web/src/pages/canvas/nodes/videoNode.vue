@@ -6,31 +6,15 @@
       node-type="video" media-bleed media-adaptive
       :detail="data.mediaName ? '已选择' : ''">
     <div class="assetMedia" :class="{ empty: !data.url }" @dragover.prevent.stop @drop.prevent.stop="dropFile">
-      <video v-if="data.url" :src="data.url" controls muted playsinline preload="metadata" aria-label="视频素材预览"/>
+      <videoMedia v-if="data.url" :src="data.url"/>
       <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">＋ 上传视频 / 从素材库选择</button>
+      <el-button v-if="!data.url" text :icon="IconFolders" class="nodrag nopan" @click.stop="pickFromLibrary">从素材库选择</el-button>
     </div>
-    <template #bottom>
-      <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent.stop @drop.prevent.stop="dropFile">
-        <videoMedia v-if="data.url" :src="data.url"/>
-        <div v-if="data.url" class="assetComposer">
-          <el-input v-model="data.mediaName" class="fileName nodrag nopan" size="small" placeholder="视频名称"
-                    aria-label="视频名称" @pointerdown.stop/>
-        </div>
-        <div v-else class="emptyAssetActions">
-          <el-button type="primary" size="small" :icon="IconVideoPlus" @click.stop="pick">上传视频</el-button>
-          <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
-          <small>也可以拖入 MP4 / WEBM / MOV</small>
-        </div>
-      </div>
-      <div class="nodeFooter">
-        <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
-        <div class="footerActions">
-          <el-button v-if="data.url" text size="small" @click.stop="actions?.saveNodeToAssets(id)">添加到素材库
-          </el-button>
-          <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">素材库</el-button>
-          <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
-        </div>
-      </div>
+    <template #top>
+      <videoFramePreview v-if="data.url && data.projectId" :project-id="data.projectId" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :label="data.label"/>
+
+      <el-button text :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
+      <el-button text :loading="uploading" @click.stop="pick">替换视频</el-button>
     </template>
     <input ref="fileInput" class="hiddenInput" type="file" accept="video/*" @change="onFileChange"/>
   </nodeSkeleton>
@@ -45,6 +29,7 @@ import {statusText, type H3NodeData} from "../nodeSpecs";
 import {canvasNodeActionsKey} from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
 import videoMedia from '../../../components/media/videoMedia.vue';
+import videoFramePreview from '../../../components/media/videoFramePreview.vue';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const actions = inject(canvasNodeActionsKey, undefined);

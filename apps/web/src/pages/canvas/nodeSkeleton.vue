@@ -38,6 +38,13 @@
         <el-button text :icon="IconDots" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event)"/>
       </div>
     </div>
+    <Teleport v-if="composerEligible && composer && composerSelected" :to="'#' + composer.toolbarTarget">
+      <div class="nodeTopToolbar nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
+        <deferredNodeTools :id="id" :data="data" :node-type="nodeType"/>
+        <slot name="top"/>
+        <el-button v-if="$slots.detail" text :icon="IconHistory" @click="detailsOpen = true">历史与详情</el-button>
+      </div>
+    </Teleport>
     <div class="cardContainer">
       <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never"
                :body-style="{ padding: '8px', ...(size.height ? { minHeight: `${Math.max(0, size.height - 28)}px` } : {}) }">
@@ -85,12 +92,12 @@
         <slot name="bottom"/>
       </section>
     </Teleport>
-    <Teleport v-if="$slots.detail && composerEligible && composer && composerSelected"
-              :to="'#' + composer.extrasTarget">
+    <el-dialog v-if="$slots.detail" v-model="detailsOpen" :title="data.label + ' · 详情'"
+               width="min(860px, calc(100vw - 32px))" append-to-body>
       <section class="nodeDrawerContents nodrag nopan nowheel" @pointerdown.stop @dblclick.stop @wheel.stop>
         <slot name="detail"/>
       </section>
-    </Teleport>
+    </el-dialog>
     <div
         v-if="$slots.bottom && (!composerEligible || !composer) && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
         :id="`node-panel-${id}`"
@@ -112,10 +119,11 @@
 <script setup lang="ts">
 import {computed, inject, onBeforeUnmount, ref, shallowRef, watch} from "vue";
 import {Handle, Position, useVueFlow, type Connection} from "@vue-flow/core";
-import {IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash} from "@tabler/icons-vue";
+import {IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash, IconHistory} from "@tabler/icons-vue";
 import {specOf, type H3NodeData, type NodeType} from "./nodeSpecs";
 import {legacyMediaTemplateWidth} from "./canvasModel";
 import {canvasNodeActionsKey} from "./canvasContext";
+import deferredNodeTools from './components/deferredNodeTools.vue';
 import {canvasComposerKey} from './composerContext';
 import {generationDurationLabel, type GenerationTiming} from "@h3-video/shared/generationTiming";
 
@@ -202,6 +210,7 @@ const panelStyle = computed(() => {
   };
 });
 const editing = ref(false);
+const detailsOpen = ref(false);
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();
 
@@ -612,4 +621,10 @@ function finishResize() {
     display: none;
   }
 }
+.nodeTopToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: min(100vw - 24px, 1120px); padding: 5px; border: 1px solid var(--el-border-color); border-radius: 16px; background: var(--el-bg-color-overlay); box-shadow: var(--el-box-shadow-light); }
+.nodeTopToolbar :deep(.el-button) { margin: 0; min-height: 32px; padding: 5px 8px; }
+.nodeSkeleton.mediaBleed .titleBar { position: relative; inset: auto; padding: 0 4px 8px; }
+.nodeSkeleton.mediaBleed .titleIcon, .nodeSkeleton.mediaBleed .labelText { position: static; width: auto; height: auto; clip-path: none; }
+.nodeSkeleton.mediaBleed .nodeActions { position: static; grid-area: 1 / 3; background: transparent; }
+@media (max-width: 768px) { .nodeTopToolbar :deep(.el-button) { min-height: 44px; } }
 </style>

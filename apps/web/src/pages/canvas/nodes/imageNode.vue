@@ -10,35 +10,11 @@
       <span v-if="sourceTimingLabel" class="sourceTiming" role="note">{{ sourceTimingLabel }}</span>
       <button v-if="!data.url" class="uploadPlaceholder" type="button" @click.stop="pick">＋ 上传图片 / 从素材库选择
       </button>
+      <el-button v-if="!data.url" text :icon="IconFolders" class="nodrag nopan" @click.stop="pickFromLibrary">从素材库选择</el-button>
     </div>
-    <template #bottom>
-      <div class="assetComposer" @dragover.prevent @drop.prevent="dropFile">
-        <el-input v-if="data.url" v-model="data.mediaName" class="fileName nodrag nopan" size="small"
-                  placeholder="图片名称" aria-label="图片名称" @pointerdown.stop/>
-        <div v-else class="emptyAssetActions">
-          <el-button type="primary" size="small" :icon="IconPhotoPlus" @click.stop="pick">上传图片</el-button>
-          <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
-          <small>也可以拖入 PNG / JPG / WEBP</small>
-        </div>
-      </div>
-      <div v-if="data.url" class="imageTools nodrag nopan" @pointerdown.stop>
-        <el-button text size="small" @click.stop="actions?.editImage(id)">编辑图片</el-button>
-        <el-button text size="small" title="创建图片生成节点，自动带入这张参考图"
-                   @click.stop="actions?.branchInputs([id], 'imageGeneration')">图生图
-        </el-button>
-        <el-button text size="small" title="创建视频生成节点，自动使用这张图作为首帧"
-                   @click.stop="actions?.branchInputs([id], 'videoGeneration')">转视频
-        </el-button>
-      </div>
-      <div class="nodeFooter">
-        <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
-        <div class="footerActions">
-          <el-button v-if="data.url" text size="small" @click.stop="actions?.saveNodeToAssets(id)">添加到素材库
-          </el-button>
-          <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">素材库</el-button>
-          <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
-        </div>
-      </div>
+    <template #top>
+      <el-button text :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
+      <el-button text :loading="uploading" @click.stop="pick">替换图片</el-button>
     </template>
     <input ref="fileInput" class="hiddenInput" type="file" accept="image/*" @change="onFileChange"/>
   </nodeSkeleton>

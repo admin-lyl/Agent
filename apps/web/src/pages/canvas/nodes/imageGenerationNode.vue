@@ -53,6 +53,23 @@
     </el-dialog>
     <template #detail>
       <section class="imageResultDetails">
+        <details v-if="data.imageEdit || adapter === 'comfyui-checkpoint-image' && hasImages" class="referenceSection">
+          <summary>图片编辑设置</summary>
+          <small v-if="data.imageEdit">{{ data.imageEdit.mode === 'expand' ? '扩图' : '局部重绘' }} · 已保存编辑区域，使用
+            GPT 图片模型
+            <button type="button" class="textAction" :disabled="running" @click="data.imageEdit = undefined">
+              移除编辑区域
+            </button>
+          </small>
+          <label v-if="adapter === 'comfyui-checkpoint-image' && hasImages" class="strengthControl">变化强度
+            {{ Number(data.params?.denoise ?? 0.65).toFixed(2) }}<input type="range" min="0.05" max="0.95" step="0.05"
+                                                                        :value="data.params?.denoise ?? 0.65"
+                                                                        :disabled="running" aria-label="图生图变化强度"
+                                                                        @input="data.params = { ...data.params, denoise: Number(($event.target as HTMLInputElement).value) }"/><small>数值越低，保留原图越多</small></label>
+        </details>
+
+        <button v-if="canStopTracking" type="button" class="textAction" @click="stopTracking">停止跟踪</button>
+        <el-button v-if="!imageModels.length" text @click="openModelSetup('image')">配置图片模型</el-button>
         <div v-if="batches.length" class="batchHeader"><select v-model="selectedBatchId" aria-label="图片历史批次">
           <option v-for="(batch, index) in batches" :key="batch.jobId" :value="batch.jobId">第 {{
               batches.length - index
@@ -75,7 +92,6 @@
                 {{ data.selectedImageAssetId === asset.assetId ? '当前输出' : '设为输出' }}
               </button>
               <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset)">采用</button>
-              <button type="button" @click="actions?.adoptImage(id, visibleBatch!, asset, true)">转视频</button>
               <a :href="downloadUrl(asset.url)" download>下载</a></div>
           </article>
         </div>
@@ -89,41 +105,18 @@
     </template>
     <template #bottom>
       <section class="imageEditPanel">
-        <div class="composerReferences"><strong>输入来源</strong>
-          <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey"
-                           :disabled="running"/>
+        <creativePresets/>
+        <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey" :disabled="running"/>
+        <promptEditor :id="id" v-model="prompt" label="图片生成提示词" :disabled="running"
+                      placeholder="描述画面主体、场景与风格，输入 @ 引用图片" @submit="generate"/>
+        <div class="promptFooter">
+          <el-select v-model="model" class="modelSelect" :disabled="running" placeholder="选择图片模型" aria-label="图片模型">
+            <el-option v-for="item in imageModels" :key="item.id" :value="item.id" :label="item.displayName"/>
+          </el-select>
+          <imageSettings v-model:model-id="model" v-model:params="params" :models="imageModels" :disabled="running"/>
+          <el-button type="primary" class="sendButton" :loading="running" :disabled="running || stopping || restoring" aria-label="生成图片" @click.stop="generate">↑</el-button>
         </div>
-        <label class="promptLabel">图片生成描述<textarea v-model="prompt" class="genPrompt"
-                                                         placeholder="描述画面主体、场景与风格…"
-                                                         aria-label="图片生成提示词" :disabled="running"
-                                                         @keydown="submitOnEnter"/></label>
-        <imageSettings v-model:model-id="model" v-model:params="params" :models="imageModels" :disabled="running"/>
-        <small v-if="connectedPrompt">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</small>
-        <details v-if="data.imageEdit || adapter === 'comfyui-checkpoint-image' && hasImages" class="referenceSection">
-          <summary>图片编辑设置</summary>
-          <small v-if="data.imageEdit">{{ data.imageEdit.mode === 'expand' ? '扩图' : '局部重绘' }} · 已保存编辑区域，使用
-            GPT 图片模型
-            <button type="button" class="textAction" :disabled="running" @click="data.imageEdit = undefined">
-              移除编辑区域
-            </button>
-          </small>
-          <label v-if="adapter === 'comfyui-checkpoint-image' && hasImages" class="strengthControl">变化强度
-            {{ Number(data.params?.denoise ?? 0.65).toFixed(2) }}<input type="range" min="0.05" max="0.95" step="0.05"
-                                                                        :value="data.params?.denoise ?? 0.65"
-                                                                        :disabled="running" aria-label="图生图变化强度"
-                                                                        @input="data.params = { ...data.params, denoise: Number(($event.target as HTMLInputElement).value) }"/><small>数值越低，保留原图越多</small></label>
-        </details>
-        <div class="composerSend"><span>{{ shortJobMessage }}</span>
-          <button v-if="data.url" type="button" class="textAction" :disabled="running"
-                  @click.stop="actions?.editImage(id)">编辑图片
-          </button>
-          <button v-if="canStopTracking" type="button" class="textAction" @click="stopTracking">停止跟踪</button>
-          <el-button v-if="!imageModels.length" size="small" text @click.stop="openModelSetup('image')">配置图片模型
-          </el-button>
-          <el-button type="primary" circle :disabled="running || stopping || restoring" aria-label="生成图片"
-                     @click.stop="generate">↑
-          </el-button>
-        </div>
+        <p v-if="data.status === 'failed' || data.jobStatus === 'submission_unknown'" class="promptError" role="alert">{{ shortJobMessage }}</p>
       </section>
     </template>
     <canvasGenerationPreview ref="generationPreview"/>
@@ -162,11 +155,13 @@ import {
 import {resolveConnectedPrompt} from '../connectedInputs';
 import {canvasInputs, generationInputs, referenceError} from '@h3-video/shared/canvasInputs';
 import inputReferences from '../components/inputReferences.vue';
+import promptEditor from '../components/promptEditor.vue';
+import {usePromptReferenceSync} from '../usePromptReferenceSync';
+import creativePresets from '../components/creativePresets.vue';
 import {canvasNodeActionsKey} from '../canvasContext';
 import {openModelSetup} from '../../../lib/modelSetup';
 import canvasGenerationPreview from '../components/canvasGenerationPreview.vue';
 import canvasAssetBinding from '../components/canvasAssetBinding.vue';
-import {hasVisibleCanvasOverlay} from '../canvasOverlay';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const badgeNow = ref(Date.now());
@@ -218,15 +213,6 @@ const currentTimingStatus = computed<'running' | 'succeeded' | 'stopped'>(() => 
 });
 const terminal = ['succeeded', 'failed', 'cancelled', 'detached', 'submission_unknown'];
 
-function submitOnEnter(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.repeat || (event as KeyboardEvent & {
-    keyCode?: number
-  }).keyCode === 229) return;
-  if (hasVisibleCanvasOverlay()) return;
-  event.preventDefault();
-  if (!running.value && !stopping.value && !restoring.value) void generate();
-}
-
 function downloadUrl(url: string) {
   const target = new URL(url, window.location.href);
   target.searchParams.set('download', 'true');
@@ -271,6 +257,8 @@ const prompt = computed({
     props.data.prompt = value;
   }
 });
+usePromptReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
+    .filter(item => item.kind === 'image').map(item => item.key), () => prompt.value, value => { prompt.value = value; });
 const selectedModel = computed(() => imageModels.value.find(item => item.id === model.value));
 const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'image' && route.enabled)?.adapterType || '');
 const model = computed({
@@ -431,7 +419,7 @@ async function completeBatch() {
 }
 
 async function generate() {
-  if (running.value || stopping.value) return;
+  if (running.value || stopping.value || restoring.value) return;
   if (props.data.jobStatus === 'submission_unknown') return void ElMessage.warning('提交结果尚未确认，请核对远端任务或明确停止跟踪后再生成');
   if (!props.data.projectId || !props.data.canvasId) return void ElMessage.warning('请先保存项目画布');
   running.value = true;
@@ -1122,4 +1110,5 @@ async function stopTracking() {
     background-position: -200% 0
   }
 }
+.promptError { margin:8px 0 0; color:var(--el-color-danger); font-size:12px; overflow-wrap:anywhere; }
 </style>

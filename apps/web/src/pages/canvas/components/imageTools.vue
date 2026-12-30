@@ -69,13 +69,13 @@ export type ImageEditResult = {
   maskUrl?: string;
   mode?: 'inpaint' | 'expand'
 };
-const props = defineProps<{ sourceId: string; sourceUrl: string }>();
+const props = defineProps<{ sourceId: string; sourceUrl: string; initialMode?: 'crop' | 'inpaint' | 'expand' | 'angle' | 'lighting' }>();
 const emit = defineEmits<{ close: []; apply: [result: ImageEditResult] }>();
 const modes = [{id: 'crop', label: '裁剪'}, {id: 'inpaint', label: '局部重绘'}, {
   id: 'expand',
   label: '扩图'
 }, {id: 'angle', label: '多角度'}, {id: 'lighting', label: '打光'}] as const;
-const mode = ref<(typeof modes)[number]['id']>('crop');
+const mode = ref<(typeof modes)[number]['id']>(props.initialMode || 'crop');
 const instructions = {
   crop: '拖动框选保留区域，另存为画布中的新图片。',
   inpaint: '涂抹需要修改的区域，然后描述修改要求。',

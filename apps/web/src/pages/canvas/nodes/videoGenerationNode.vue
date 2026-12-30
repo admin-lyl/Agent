@@ -20,45 +20,37 @@
           'V' + (versions.indexOf(reviewVersion) + 1) + ' · ' + (reviewVersion.params.duration || duration) + ' 秒'
         }}</span>
     </div>
+    <template #top>
+      <videoFramePreview v-if="data.url && data.projectId" :project-id="data.projectId" :source-url="data.url"
+                         :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework"
+                         :label="reviewLabel" :reference-url="reviewVersion?.referenceImageUrl"
+                         :reference-known="!!reviewVersion" @open="nodeVideo?.pause()"/>
+    </template>
     <template #bottom>
       <section class="generationPanel">
         <div v-if="data.promptSyncStatus === 'stale'" class="staleNotice" role="status">
-          脚本已更新，提示词待同步。请在下方“对应分镜脚本”中选择同步或保留当前提示词。
+          脚本已更新，提示词待同步。请在“历史与详情”中选择同步或保留当前提示词。
         </div>
         <div v-if="data.reviewReworkRunning" class="staleNotice" role="status">正在按审片意见重做，当前仍播放原选片。
         </div>
         <div v-if="frameReferenceWarning" class="referenceWarning" role="status">{{ frameReferenceWarning }}</div>
-        <div class="composerSources">
-          <strong>输入来源</strong>
-          <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey"
-                           :route-params="selectedRoute?.params" video :disabled="running"/>
-          <div v-if="firstFrame" class="frameReference compact"><img :src="firstFrame.url" alt="本次生成首帧"
-                                                                     @load="snapshotUnavailable = false"
-                                                                     @error="snapshotUnavailable = true"/><span><strong>{{
-              firstFrameStatusText
-            }}</strong><small>{{ firstFrame.name }}</small></span></div>
-          <small v-if="tailFrameCandidate">上一镜尾帧候选可在“引用与构图”中确认。</small>
-        </div>
+        <creativePresets/>
+        <inputReferences :id="id" :data="data" :adapter="adapter" :model-key="selectedModel?.modelKey"
+                         :route-params="selectedRoute?.params" video :disabled="running"/>
         <section class="editSection primaryEdit">
-          <details v-if="data.script" class="scriptReference">
-            <summary>对应分镜脚本{{ data.promptSyncStatus === 'stale' ? ' · 待同步' : '' }}</summary>
-            <p>{{ data.script }}</p>
-            <div v-if="data.promptSyncStatus === 'stale'" class="syncActions">
-              <el-button size="small" type="primary" plain @click.stop="syncScript">按脚本同步</el-button>
-              <el-button size="small" @click.stop="keepPrompt">保留当前提示词</el-button>
-            </div>
-          </details>
-          <label class="promptLabel">基础视频提示词
-            <textarea v-model="prompt" class="genPrompt nodrag nowheel" aria-label="视频生成提示词" :disabled="running"
-                      @keydown="submitOnEnter" @pointerdown.stop @dblclick.stop @wheel.stop/>
-          </label>
-          <div v-if="connectedPrompt" class="promptSourceHint">同时使用上游文本「{{ connectedPrompt.sourceLabel }}」</div>
-          <div class="composerControls">
-            <div class="paramRow" :class="{ cloudParams: isSiliconFlow }">
-              <el-select v-model="model" size="small" class="paramSelect modelSelect" aria-label="视频模型">
+          <promptEditor :id="id" v-model="prompt" label="视频生成提示词" :disabled="running"
+                        placeholder="描述画面动作、镜头和风格，输入 @ 引用图片" @submit="generate"/>
+          <div class="promptFooter">
+              <el-select v-model="model" size="small" class="paramSelect modelSelect" aria-label="视频模型" :disabled="running">
                 <el-option v-for="item in videoModels" :key="item.id"
                            :label="`${item.providerName || ''} · ${item.displayName}`" :value="item.id"/>
               </el-select>
+            <el-popover placement="top-start" trigger="click" width="320" :disabled="running">
+              <template #reference>
+                <el-button text class="videoSettingsSummary" :disabled="running" aria-label="视频生成设置">{{ ratio }} · {{ resolution }} · {{ duration }}秒⌃</el-button>
+              </template>
+              <div class="videoSettingsPanel" @pointerdown.stop @wheel.stop>
+
               <el-select v-model="ratio" size="small" class="paramSelect" aria-label="请求画面比例">
                 <el-option v-for="value in videoRatios" :key="value" :label="value" :value="value"/>
               </el-select>
@@ -75,17 +67,29 @@
               <el-select v-model="fps" size="small" class="paramSelect" aria-label="帧率">
                 <el-option :value="24" label="24 fps"/>
               </el-select>
-            </div>
+
+              </div>
+            </el-popover>
             <el-button type="primary" circle class="sendButton" :aria-label="sendLabel" :title="sendLabel"
                        :loading="running"
                        :disabled="data.taskControlRunning || data.reviewReworkRunning || data.productionManaged || data.promptSyncStatus === 'stale' || data.referenceLockPending || snapshotUnavailable"
                        @click.stop="generate">↑
             </el-button>
           </div>
-          <div v-if="adapter === 'comfyui-h3-video'" class="promptSourceHint">{{ selectedResolution?.detail }}。1080p
-            及以上超出当前工作流推荐像素预算。
-          </div>
         </section>
+        <p v-if="data.status === 'failed' || data.jobStatus === 'submission_unknown'" class="promptError" role="alert">{{ footerStatus }}</p>
+      </section>
+    </template>
+    <template #detail>
+      <section class="generationPanel">
+        <details v-if="data.script" class="scriptReference">
+            <summary>对应分镜脚本{{ data.promptSyncStatus === 'stale' ? ' · 待同步' : '' }}</summary>
+            <p>{{ data.script }}</p>
+            <div v-if="data.promptSyncStatus === 'stale'" class="syncActions">
+              <el-button size="small" type="primary" plain @click.stop="syncScript">按脚本同步</el-button>
+              <el-button size="small" @click.stop="keepPrompt">保留当前提示词</el-button>
+            </div>
+          </details>
         <details class="editSection referenceSection">
           <summary>引用与构图{{ firstFrame ? ` · ${firstFrame.name}` : '' }}</summary>
           <small v-if="adapter" class="promptSourceHint">{{ videoInputs.description }}</small>
@@ -160,10 +164,10 @@
           <el-button v-if="canStopTracking" size="small" :loading="stopping" @click.stop="stopTracking">停止跟踪
           </el-button>
         </footer>
-      </section>
-    </template>
-    <template #detail>
-      <section class="generationPanel">
+          <div v-if="adapter === 'comfyui-h3-video'" class="promptSourceHint">{{ selectedResolution?.detail }}。1080p
+            及以上超出当前工作流推荐像素预算。
+          </div>
+
         <div v-if="data.url" class="resultArea">
           <videoMedia ref="nodeVideo" :src="data.url" :metadata="reviewVersion?.metadata"
                       :generation-duration="Number(reviewVersion?.params.duration || duration)"
@@ -172,10 +176,6 @@
                       :first-frame-info="reviewVersion?.firstFrameInfo || data.firstFrameInfo" :fit-mode="data.videoFit"
                       compact @metadata="rememberMetadata"/>
         </div>
-        <videoFramePreview v-if="data.url && data.projectId" :project-id="String(data.projectId)" :source-url="data.url"
-                           :canvas-id="data.canvasId" :node-id="id" :before-rework="beforeRework" :label="reviewLabel"
-                           :reference-url="reviewVersion?.referenceImageUrl" :reference-known="!!reviewVersion"
-                           @open="nodeVideo?.pause()"/>
         <section v-if="versions.length" class="versionPicker nodrag nopan" aria-label="生成版本">
           <label :for="'drawer-version-' + id">采用版本</label>
           <el-select :id="'drawer-version-' + id" :model-value="data.selectedVideoVersionId || reviewVersion?.id"
@@ -232,11 +232,13 @@ import {invalidateShotTailFrame, selectShotVideoVersion} from "../shotEditing";
 import {resolveConnectedPrompt} from "../connectedInputs";
 import {canvasInputs, generationInputs, referenceError, videoInputCapability} from "@h3-video/shared/canvasInputs";
 import inputReferences from "../components/inputReferences.vue";
+import promptEditor from '../components/promptEditor.vue';
+import {usePromptReferenceSync} from '../usePromptReferenceSync';
+import creativePresets from '../components/creativePresets.vue';
 import {getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord} from "../../../api/workspace";
 import {openModelSetup} from "../../../lib/modelSetup";
 import canvasGenerationPreview from '../components/canvasGenerationPreview.vue';
 import canvasAssetBinding from '../components/canvasAssetBinding.vue';
-import {hasVisibleCanvasOverlay} from '../canvasOverlay';
 import {
   defaultVideoResolution,
   supportedVideoResolution,
@@ -298,15 +300,6 @@ async function beforeRework() {
 
 const running = ref(false);
 
-function submitOnEnter(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.repeat || (event as KeyboardEvent & {
-    keyCode?: number
-  }).keyCode === 229) return;
-  if (hasVisibleCanvasOverlay()) return;
-  event.preventDefault();
-  if (!running.value && !props.data.taskControlRunning && !props.data.reviewReworkRunning) void generate();
-}
-
 const lockingReference = ref(false);
 const snapshotUnavailable = ref(false);
 const lifetime = new AbortController();
@@ -365,6 +358,8 @@ const prompt = computed({
     props.data.effectiveVideoPrompt = buildEffectivePrompt(value.trim());
   },
 });
+usePromptReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
+    .filter(item => item.kind === 'image').map(item => item.key), () => prompt.value, value => { prompt.value = value; });
 const connectedImageSource = computed<FrameReferenceSource | undefined>(() => {
   // Read live edges in their saved order even while a fixed snapshot is active.
   const liveNodes = flow.getNodes.value.map(node => node.id === props.id ? {
@@ -791,6 +786,7 @@ async function resume() {
 }
 
 async function generate() {
+  if (props.data.promptSyncStatus === 'stale') return;
   if (props.data.reviewReworkRunning || props.data.taskControlRunning) return;
   if (stopping.value) return;
   if (props.data.jobStatus === "submission_unknown") return void ElMessage.warning("上次提交结果尚未确认，请先核对远端任务；需要放弃该任务时可停止跟踪");
@@ -1636,4 +1632,9 @@ async function stopTracking() {
     background-position: -200% 0
   }
 }
+.generationPanel .primaryEdit { padding:0; border:0; background:transparent; }
+.videoSettingsPanel { display:grid; gap:12px; }
+.videoSettingsPanel .paramSelect { width:100%; }
+.promptFooter .modelSelect { min-width:0; }
+.promptError { margin:8px 0 0; color:var(--el-color-danger); font-size:12px; overflow-wrap:anywhere; }
 </style>
