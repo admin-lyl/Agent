@@ -184,6 +184,14 @@ export function toStoredEdge(edge: EdgeLike): StoredEdge {
     };
 }
 
+/** Canonical save comparison includes browser defaults and excludes receipt metadata. */
+export function serializeCanvasSnapshot(document: {nodes: unknown[]; edges: unknown[]; meta?: Record<string, unknown>; [key: string]: unknown}) {
+    const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+        : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, stable(child)])) : value;
+    const {writeCommit: _receipt, ...meta} = document.meta || {};
+    return JSON.stringify(stable({...document, meta, edges: (document.edges as EdgeLike[]).map(toStoredEdge)}));
+}
+
 export function isStoryboardAssociationEdge(edge: { data?: CanvasEdgeData }) {
     return edge.data?.kind === "storyboardAssociation";
 }

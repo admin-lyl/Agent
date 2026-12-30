@@ -56,6 +56,7 @@ export type AgentAsset = {
     kind: 'character' | 'look' | 'view' | 'scene' | 'prop' | 'product';
     title: string;
     prompt: string;
+    modelId?: string;
     referenceIds: string[];
     parentId?: string;
     adoptedReferenceId?: string;
@@ -75,6 +76,8 @@ export type AgentAsset = {
 export type AgentCharacterLook = { characterId: string; lookId: string; viewIds?: string[] };
 export type AgentShot = {
     id: string; title: string; scene: string; script: string; prompt: string; duration: number;
+    imagePrompt?: string; videoPrompt?: string; imageModelId?: string; videoModelId?: string;
+    imageRatio?: AgentSettings['imageRatio']; videoRatio?: AgentSettings['ratio'];
     framing?: import('./videoPresentation').VideoFraming; imageResolution?: string; videoResolution?: string;
     camera: string; narration: string; subtitle: string; assetIds: string[]; referenceIds: string[]; locked: boolean;
     characterLooks?: AgentCharacterLook[];

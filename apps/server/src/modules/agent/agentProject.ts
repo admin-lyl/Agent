@@ -1222,7 +1222,7 @@ export function createAgentProjectManager(d: Dependencies) {
             if (state.run!.taskCount >= state.settings.maxTasks) throw modelError('TASK_LIMIT', '达到本次生成数量上限，可调整设置后继续');
             const selected = selectAgentModel(d.store, prepared.input.taskType, {
                 projectId,
-                override: state.settings[prepared.input.taskType],
+                override: prepared.modelId,
                 input: prepared.input
             });
             task = {
@@ -1506,8 +1506,12 @@ export function createAgentProjectManager(d: Dependencies) {
     function preflight(state: AgentState) {
         const projectId = state.projectId;
         const check = (kind: 'image' | 'video', count: number, duration = 5, target: {
+            modelId?: string;
+            imageModelId?: string;
+            videoModelId?: string;
             imageResolution?: string;
             imageRatio?: string;
+            videoRatio?: string;
             videoResolution?: string
         } = {}) => {
             const input: MediaJobInput = {
@@ -1522,14 +1526,14 @@ export function createAgentProjectManager(d: Dependencies) {
                     ratio: target.imageRatio || state.settings.imageRatio,
                     count: 1, ...((target.imageResolution || state.settings.imageResolution) !== 'model-default' ? {resolution: target.imageResolution || state.settings.imageResolution} : {})
                 } : {
-                    ratio: state.settings.ratio,
+                    ratio: target.videoRatio || state.settings.ratio,
                     duration,
                     fps: state.artifacts.output.fps,
                     resolution: target.videoResolution || state.settings.videoResolution
                 },
                 ...(kind === 'image' ? {images: Array.from({length: count}, (_, i) => ({url: 'preflight-reference-' + i}))} : count ? {firstFrame: {url: 'preflight-first-frame'}} : {})
             };
-            selectAgentModel(d.store, kind, {projectId, override: state.settings[kind], input});
+            selectAgentModel(d.store, kind, {projectId, override: (kind === 'video' ? target.videoModelId : target.modelId || target.imageModelId) || state.settings[kind], input});
         };
         for (const asset of state.artifacts.assets) if (!asset.adoptedReferenceId && !asset.locked) check('image', plannedImageReferenceCount(state, 'asset', asset.id, state.settings.useImages), 5, asset);
         for (const shot of state.artifacts.shots.filter(s => !state.run!.scopeShotId || s.id === state.run!.scopeShotId)) if (!shot.locked) {
@@ -1577,6 +1581,7 @@ export function createAgentProjectManager(d: Dependencies) {
             ...space.artifacts.assets.filter(asset => !asset.locked && !asset.adoptedReferenceId).map(asset => ({
                 id: asset.id,
                 title: asset.title,
+                modelId: asset.modelId,
                 resolution: asset.imageResolution || state.settings.imageResolution,
                 ratio: asset.imageRatio || state.settings.imageRatio,
                 count: plannedImageReferenceCount(space, 'asset', asset.id, useImages)
@@ -1584,12 +1589,17 @@ export function createAgentProjectManager(d: Dependencies) {
             ...space.artifacts.shots.filter(shot => !shot.locked).map(shot => ({
                 id: shot.id,
                 title: shot.title,
+                modelId: shot.imageModelId,
                 resolution: shot.imageResolution || state.settings.imageResolution,
+                ratio: shot.imageRatio || state.settings.imageRatio,
                 count: plannedImageReferenceCount(space, 'image', shot.id, useImages)
             }))
         ] : space.artifacts.shots.filter(shot => !shot.locked).map(shot => ({
             id: shot.id,
             title: shot.title,
+            modelId: shot.videoModelId,
+            ratio: shot.videoRatio || state.settings.ratio,
+            duration: shot.duration,
             resolution: shot.videoResolution || state.settings.videoResolution,
             count: useImages ? 1 : 0
         }));
@@ -1608,8 +1618,8 @@ export function createAgentProjectManager(d: Dependencies) {
                     ratio: 'ratio' in target ? target.ratio : state.settings.imageRatio,
                     count: 1, ...(target.resolution !== 'model-default' ? {resolution: target.resolution} : {})
                 } : {
-                    ratio: state.settings.ratio,
-                    duration: 5,
+                    ratio: target.ratio,
+                    duration: 'duration' in target ? target.duration : 5,
                     fps: space.artifacts.output.fps,
                     resolution: target.resolution
                 },
@@ -1618,7 +1628,7 @@ export function createAgentProjectManager(d: Dependencies) {
             try {
                 const selected = selectAgentModel(d.store, input.kind, {
                     projectId,
-                    override: input.modelId || state.settings[input.kind],
+                    override: input.modelId || target.modelId || state.settings[input.kind],
                     input: sample
                 });
                 const error = referenceError(selected.model.route.adapterType, selected.model.model.modelKey, input.kind, target.count, selected.model.route.params);
@@ -1682,7 +1692,7 @@ export function createAgentProjectManager(d: Dependencies) {
             id: ref.id, name: ref.name, url: ref.url, assetId: ref.assetId,
             role: [...(rolesByUrl.get(ref.url) || new Set([roleFor(ref)]))].join('、')
         }));
-        const modelId = state.settings[input.kind === 'video' ? 'video' : 'image'];
+        const modelId = prepared?.modelId || state.settings[input.kind === 'video' ? 'video' : 'image'];
         let modelName: string | undefined, modelErrorText: string | undefined, resolvedModelId = modelId,
             resolvedParams = prepared?.input.params, videoInputs: VideoInputCapability | undefined;
         if (prepared) try {

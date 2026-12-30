@@ -2,16 +2,16 @@
   <el-button v-if="media" text :icon="IconFolders" :disabled="!data.url" @click="actions?.saveNodeToAssets(id)">添加到素材库</el-button>
   <template v-if="image">
     <el-button text @click="later('全景图')">全景图</el-button>
-    <el-button text :disabled="!data.url || busy" @click="actions?.editImage(id)">编辑图片</el-button>
-    <el-button text :disabled="!data.url || busy" @click="actions?.editImage(id, 'inpaint')">涂抹重画</el-button>
-    <el-button text :disabled="!data.url || busy" @click="actions?.editImage(id, 'lighting')">调整光线</el-button>
-    <el-button text :disabled="!data.url || busy" @click="actions?.editImage(id, 'angle')">更换视角</el-button>
+    <el-button text :disabled="!data.url || busy" @click="edit('编辑图片')">编辑图片</el-button>
+    <el-button text :disabled="!data.url || busy" @click="edit('涂抹重画', 'inpaint')">涂抹重画</el-button>
+    <el-button text :disabled="!data.url || busy" @click="edit('调整光线', 'lighting')">调整光线</el-button>
+    <el-button text :disabled="!data.url || busy" @click="edit('更换视角', 'angle')">更换视角</el-button>
     <el-button text @click="later('分格切图')">分格切图</el-button>
   </template>
   <template v-if="video">
     <el-button v-for="tool in ['片段重拍', '提取声音', '分离音视频', '截取片段', '逐帧拉片']" :key="tool" text @click="later(tool)">{{ tool }}</el-button>
   </template>
-  <template v-if="media && nodeType.endsWith('Generation')">
+  <template v-if="media && nodeType.endsWith('Generation') && !data.agentManaged">
     <el-button text :disabled="busy || replacing" @click="actions?.pickAssetForNode(id)">从素材库替换</el-button>
     <el-button text :disabled="busy || replacing" :loading="replacing" @click="pickReplacement">替换结果</el-button>
   </template>
@@ -63,6 +63,10 @@ async function replace(event: Event) {
   finally { replacing.value = false; if (replacementInput.value) replacementInput.value.value = ''; }
 }
 function later(label: string) { pendingTool.value = label; pending.value = true; }
+function edit(label: string, mode?: 'inpaint' | 'lighting' | 'angle') {
+  if (props.data.agentManaged) later(label);
+  else actions?.editImage(props.id, mode);
+}
 </script>
 <style scoped>
 .toolbarDownload { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: var(--el-text-color-regular); border-radius: 8px; }

@@ -4,6 +4,26 @@ import type {AgentState} from '@h3-video/shared/agentProject';
 
 function deferred<T>() {let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve};}
 
+test('a managed canvas acknowledgement with implicit default edge types completes one save', async () => {
+    const {useCanvasPersistence} = await import('../src/pages/canvas/useCanvasPersistence');
+    const {serializeCanvasSnapshot} = await import('../src/pages/canvas/canvasModel');
+    let document: any = {nodes: [{id: 'image', type: 'imageGeneration', position: {x: 0, y: 0}, data: {label: 'image', agentManaged: true}}],
+        edges: [{id: 'e', source: 'text', target: 'image', sourceHandle: 'text', targetHandle: 'prompt', type: 'simplebezier'}], viewport: {x: 0, y: 0, zoom: 1}, meta: {name: 'c'}};
+    let writes = 0;
+    const persistence = useCanvasPersistence({projectId: 'p', canvasId: 'c', name: ref('c'), loaded: ref(true),
+        read: () => serializeCanvasSnapshot(document), isDeleted: () => false, notifyError() {}, onRenamed() {},
+        applyAcknowledged(_submitted, saved) {document = structuredClone(saved); return serializeCanvasSnapshot(saved);},
+        api: {save: async () => {if (++writes > 2) throw Error('repeated equivalent save');
+            const saved = structuredClone(document); delete saved.edges[0].type;
+            saved.meta.writeCommit = {documentRevision: 2};
+            return {documentRevision: 2, document: saved};}, rename: async () => {}, load: async () => document},
+        storage: {get: async () => undefined, set: async () => {}}});
+    persistence.initialize(serializeCanvasSnapshot(document));
+    expect(await persistence.flushSave()).toBe(true);
+    expect(writes).toBe(1); expect(persistence.dirty.value).toBe(false);
+    persistence.dispose();
+});
+
 test('an Agent refresh begun before a completed local save cannot replace the new document or revision', async () => {
     const {useAgentCanvasSync} = await import('../src/pages/canvas/useAgentCanvasSync');
     const response = deferred<any>();

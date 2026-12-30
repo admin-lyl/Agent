@@ -29,6 +29,18 @@ test('stale HTTP canvas save merges local edits with a trusted background projec
     } finally { f.close(); }
 });
 
+test('managed task completion merges its historical parameters and pending review without blocking node sends', () => {
+    const f = fixture();
+    try {
+        f.service.mutate('p', 'c', 'http.save', document => {Object.assign(document.nodes![0]!.data, {agentManaged: true, agentKind: 'image', targetId: 'shot', modelId: 'chosen-model'});});
+        const baseline = f.service.read('p', 'c');
+        f.service.mutate('p', 'c', 'agent.sync', document => {Object.assign(document.nodes![0]!.data, {status: 'done', url: '/generated.png', model: 'chosen-model', params: {ratio: '1:1'}, review: {status: 'pending'}});});
+        const local = structuredClone(baseline.document); local.nodes![0]!.position.x = 90;
+        const receipt = f.service.save('p', 'c', local, {commandId: crypto.randomUUID(), expectedDocumentRevision: baseline.revision}, document => ({document}), true);
+        expect(receipt.document!.nodes![0]).toMatchObject({position: {x: 90, y: 20}, data: {modelId: 'chosen-model', url: '/generated.png', review: {status: 'pending'}, params: {ratio: '1:1'}}});
+    } finally {f.close();}
+});
+
 test('stale save reports a field conflict when local and background both change the same field', () => {
     const f = fixture();
     try {

@@ -627,6 +627,42 @@ test('managed media nodes keep individual resolution overrides and send the supp
  expect((await api(endpoint(detail.id))).data.artifacts.shots[0]).toMatchObject({imageResolution:'720p',videoResolution:'480p'});
 },30000);
 
+test('managed image and video sends persist and submit their own node prompts, models and references',async()=>{
+ await fixtureVideo();
+ const source=await upload('node-reference.png',fixturePng(3));
+ const artifacts=plan();artifacts.shots.splice(1);artifacts.shots[0]!.referenceIds=[source.id];
+ fixture.controls.rewrite={reply:'仅建立方案',goal:'plan',artifacts};
+ const {detail}=await create([source.id]);let state=await wait(detail.id);
+ const videoModel=fixture.store.models('video').find(model=>model.id==='cloud-video')!;
+ fixture.store.addModel(videoModel.providerId,{...videoModel,displayName:'节点视频模型',modelKey:'node-video-model'},'node-video');
+ const imageModel=fixture.store.models('image').find(model=>model.id==='gpt-image')!;
+ fixture.store.addModel(imageModel.providerId,{...imageModel,displayName:'节点图片模型',modelKey:'gpt-image-1.5'},'node-image');
+ const patch={imagePrompt:'仅图片：红色纸船，静态俯拍',videoPrompt:'仅视频：蓝色纸船向前漂流，镜头跟随',imageModelId:'node-image',videoModelId:'node-video',imageRatio:'1:1' as const,videoRatio:'16:9' as const};
+ const edited=await api(endpoint(detail.id),{revision:state.revision,canvasId:state.canvasId,artifacts:{...state.artifacts,shots:state.artifacts.shots.map(shot=>({...shot,...patch}))}},'PUT');
+ expect(edited.status,edited.message).toBe(200);state=edited.data;
+ expect((await api(endpoint(detail.id))).data.artifacts.shots[0]).toMatchObject(patch);
+ const graph=(await api('/api/canvases/'+state.canvasId)).data;
+ expect(graph.nodes.find((node:any)=>node.id===agentNodeId('image','shot-1')).data).toMatchObject({prompt:patch.imagePrompt,modelId:patch.imageModelId});
+ expect(graph.nodes.find((node:any)=>node.id===agentNodeId('video','shot-1')).data).toMatchObject({prompt:patch.videoPrompt,modelId:patch.videoModelId});
+ const preview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'image',targetId:'shot-1'})).data;
+ expect(preview).toMatchObject({prompt:patch.imagePrompt,modelId:patch.imageModelId,params:{ratio:'1:1'},issues:[]});
+ expect(preview.references.map((ref:any)=>ref.id)).toEqual([source.id]);
+ const sendImage=await api(endpoint(detail.id,'/regenerate'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),kind:'image',targetId:'shot-1'});
+ expect(sendImage.status,sendImage.message).toBe(200);state=await wait(detail.id);expect(state.run?.status,state.run?.error).toBe('done');
+ const image=state.tasks.find(task=>task.kind==='image')!;
+ expect(image).toMatchObject({prompt:patch.imagePrompt,modelId:patch.imageModelId,status:'succeeded',params:{ratio:'1:1'}});
+ expect(fixture.imageRequests).toHaveLength(1);
+ expect(fixture.imageRequests[0]).toMatchObject({prompt:patch.imagePrompt,model:'gpt-image-1.5',references:[fixturePng(3).toString('base64')]});
+ const videoPreview=(await api(endpoint(detail.id,'/production/preview'),{canvasId:state.canvasId,kind:'video',targetId:'shot-1'})).data;
+ expect(videoPreview).toMatchObject({prompt:patch.videoPrompt,modelId:patch.videoModelId,params:{ratio:'16:9'},issues:[]});
+ expect(videoPreview.references.map((ref:any)=>ref.url)).toEqual([image.url]);
+ const sendVideo=await api(endpoint(detail.id,'/regenerate'),{revision:state.revision,canvasId:state.canvasId,requestId:crypto.randomUUID(),kind:'video',targetId:'shot-1'});
+ expect(sendVideo.status,sendVideo.message).toBe(200);state=await wait(detail.id);expect(state.run?.status,state.run?.error).toBe('done');
+ expect(state.tasks.find(task=>task.kind==='video')).toMatchObject({prompt:patch.videoPrompt,modelId:patch.videoModelId,status:'succeeded',params:{ratio:'16:9'},references:[{url:image.url}]});
+ expect(fixture.videoRequests).toHaveLength(1);expect(fixture.videoRequests[0]).toMatchObject({prompt:patch.videoPrompt,model:'node-video-model'});
+ expect(fixture.imageRequests).toHaveLength(1);
+},30000);
+
 test('capability preflight prevents upstream spending when no model can consume image references',async()=>{
  const model=fixture.store.models('image').find(m=>m.id==='gpt-image')!;fixture.store.addModel(model.providerId,{...model,enabled:false},model.id);
  const image=await upload('product.png',fixturePng(1)),artifacts=plan(image.id);

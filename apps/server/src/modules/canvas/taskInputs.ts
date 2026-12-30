@@ -1,6 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {agentNodeId, type AgentState, type AgentReference, type AgentTask, type AgentShot} from '@h3-video/shared/agentProject';
-import {assetProductionPrompt, reviewNeedsChanges} from '@h3-video/shared/assetWorkflow';
+import {reviewNeedsChanges} from '@h3-video/shared/assetWorkflow';
+import {agentMediaPrompt} from '@h3-video/shared/agentMediaPrompt';
 import {generatedDurationCanCover} from '@h3-video/shared/durationPlanning';
 import {modelError} from '../models/modelStore';
 import type {MediaJobInput} from '../models/modelMedia';
@@ -65,12 +66,8 @@ export function taskInput(state: CanvasAssetState, kind: AgentTask['kind'], targ
     }
     const referenceUses = references;
     references = [...new Map(references.map(r => [r.url, r])).values()];
-    const lookDetails = shot?.characterLooks?.map(binding => {
-        const character = state.artifacts.assets.find(item => item.id === binding.characterId),
-            look = state.artifacts.assets.find(item => item.id === binding.lookId);
-        return `本镜人物造型：${character?.title || binding.characterId} → ${look?.title || binding.lookId}${look?.clothing ? '；服装：' + look.clothing : ''}${look?.hairMakeup ? '；妆发：' + look.hairMakeup : ''}`;
-    }) || [];
-    const prompt = asset ? assetProductionPrompt(asset) : [shot!.prompt || shot!.script, `画面：${shot!.script}`, ...lookDetails, state.artifacts.characters && `人物：${state.artifacts.characters}`, state.artifacts.setting && `场景：${state.artifacts.setting}`, state.artifacts.style && `风格：${state.artifacts.style}`, shot!.camera && `运镜：${shot!.camera}`, shot!.narration && `声音：${shot!.narration}`, shot!.subtitle && '字幕由后期叠加，画面预留安全区，不在图像中生成字幕'].filter(Boolean).join('\n');
+    const prompt = agentMediaPrompt(state, kind, targetId);
+    const modelId = (asset ? asset.modelId : kind === 'video' ? shot?.videoModelId : shot?.imageModelId) || state.settings[kind === 'video' ? 'video' : 'image'];
     const input: MediaJobInput = {
         clientRequestId: randomUUID(),
         projectId: state.projectId,
@@ -79,12 +76,12 @@ export function taskInput(state: CanvasAssetState, kind: AgentTask['kind'], targ
         taskType: kind === 'video' ? 'video' : 'image',
         prompt,
         params: kind === 'video' ? {
-            ratio: state.settings.ratio,
+            ratio: shot!.videoRatio || state.settings.ratio,
             duration: previousDuration ?? shot!.duration,
             fps: state.artifacts.output.fps,
             resolution: shot!.videoResolution || state.settings.videoResolution
         } : {
-            ratio: asset?.imageRatio || state.settings.imageRatio,
+            ratio: asset?.imageRatio || shot?.imageRatio || state.settings.imageRatio,
             count: 1, ...((asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution) !== 'model-default' ? {resolution: asset?.imageResolution || shot?.imageResolution || state.settings.imageResolution} : {}),
             background: 'auto'
         },
@@ -104,10 +101,11 @@ export function taskInput(state: CanvasAssetState, kind: AgentTask['kind'], targ
         references: references.map(r => r.url),
         params: input.params,
         framing: input.firstFrameFraming,
-        model: state.settings[input.taskType]
+        model: modelId
     });
     return {
         input,
+        modelId,
         references,
         referenceUses,
         signature,

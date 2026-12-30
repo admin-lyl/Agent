@@ -11,6 +11,9 @@ const resultFields = new Set(['status', 'url', 'message', 'progress', 'videoVers
     'tailFrameUrl', 'tailFrameCreatedAt', 'tailFrameSourceUrl', 'tailFrameError', 'tailFrameCandidateUrl', 'tailFrameCandidateName',
     'tailFrameCandidateFromShotId', 'tailFrameCandidateFromShotNumber', 'tailFrameCandidateCreatedAt', 'tailFrameCandidateError']);
 const metadataFields = new Set(['agentRevision', 'agentUpdatedAt']);
+// Managed inputs are stored in Agent artifacts. These projected fields describe
+// the generated take; ordinary node params remain editable inputs.
+const managedResultFields = ['model', 'params', 'review'];
 const selectionFields = ['url', 'selectedVideoVersionId', 'selectedTaskId', 'selectedImageAssetId', 'promptId', 'mediaMetadata', 'firstFrameInfo'];
 
 /** A source label alone grants no authority over editable inputs or graph structure. */
@@ -18,7 +21,10 @@ export function canvasResultsOnlyChange(base: CanvasDocument, latest: CanvasDocu
     const strip = (document: CanvasDocument) => {
         const value = structuredClone(document);
         if (value.meta) for (const key of ['writeCommit', ...metadataFields]) delete value.meta[key];
-        for (const node of value.nodes || []) if (isRecord(node.data)) for (const key of resultFields) delete node.data[key];
+        for (const node of value.nodes || []) if (isRecord(node.data)) {
+            for (const key of resultFields) delete node.data[key];
+            if (node.data.agentManaged) for (const key of managedResultFields) delete node.data[key];
+        }
         return value;
     };
     return same(strip(base), strip(latest));

@@ -23,7 +23,61 @@
       <small v-if="kind === 'shot'">{{ shot?.duration || data.targetDuration || 5 }} 秒 ·
         {{ shot?.locked ? '已锁定' : '可编辑' }}</small>
     </div>
-    <template #bottom>
+    <template #top>
+      <el-button v-if="generationKind && editorDirty" text :disabled="editorDisabled" @click="saveEditor">保存提示词</el-button>
+      <videoFramePreview v-if="(kind === 'video' || kind === 'film') && data.url && data.projectId"
+                         :project-id="data.projectId" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id"
+                         :label="data.label" :reference-url="selectedTask?.references[0]?.url" :reference-known="!!selectedTask"/>
+      <el-select v-if="versions.length" :model-value="data.selectedTaskId" :disabled="running || busy"
+                 class="versionSelect" aria-label="Agent 采用版本" @change="choose">
+        <el-option v-for="(version, index) in versions" :key="version.id" :value="version.id" :label="'版本 ' + (index + 1)"/>
+      </el-select>
+      <template v-if="generationKind && data.url">
+        <el-button text :disabled="running || busy" @click="review('approved')">通过</el-button>
+        <el-button text :disabled="running || busy" @click="review('changes_requested')">需修改</el-button>
+      </template>
+      <template v-if="kind === 'shot'">
+        <el-button text :disabled="running || busy" @click="updateShot({locked: !shot?.locked})">{{ shot?.locked ? '解锁镜头' : '锁定镜头' }}</el-button>
+        <el-button text :disabled="running || busy || !!shot?.locked" @click="move(-1)">向前移动</el-button>
+        <el-button text :disabled="running || busy || !!shot?.locked" @click="move(1)">向后移动</el-button>
+        <el-button text :disabled="busy || !!shot?.locked" @click="ctx.openShot?.(targetId)">在创作助手中精修</el-button>
+      </template>
+      <template v-if="kind === 'film' && state?.artifacts.shots.length">
+        <el-button text :disabled="running || busy" @click="ctx.command('film',{requestId:crypto.randomUUID(),delivery:'draft'})">合成草稿</el-button>
+        <el-button text :disabled="running || busy || !allVideoApproved" @click="ctx.command('film',{requestId:crypto.randomUUID(),delivery:'reviewed'})">导出确认版</el-button>
+      </template>
+    </template>
+    <template v-if="generationKind || kind === 'shot'" #bottom>
+      <section v-if="generationKind" class="agentPromptPanel" @pointerdown.stop @wheel.stop>
+        <creativePresets/>
+        <div v-if="promptReferences.length" class="agentPromptReferences" aria-label="节点图片输入">
+          <el-image v-for="item in promptReferences" :key="item.url" :src="item.url" :alt="item.name" :title="item.name"
+                    fit="cover" :preview-src-list="promptReferences.map(ref => ref.url)" preview-teleported/>
+        </div>
+        <promptEditor v-model="promptDraft" :label="kind === 'video' ? 'Agent 视频生成提示词' : 'Agent 图片生成提示词'"
+                      :disabled="editorDisabled" placeholder="描述当前节点要生成的内容…" @submit="openProductionPreview"/>
+        <div class="promptFooter">
+          <el-select v-model="modelDraft" class="modelSelect" :disabled="editorDisabled" :aria-label="kind === 'video' ? 'Agent 视频模型' : 'Agent 图片模型'">
+            <el-option value="" label="跟随创作设置"/>
+            <el-option v-for="item in generationModels" :key="item.id" :value="item.id" :label="item.displayName"/>
+          </el-select>
+          <el-popover trigger="click" placement="top" width="280" :disabled="editorDisabled">
+            <template #reference><el-button text :disabled="editorDisabled" aria-label="Agent 节点生成设置">{{ ratioDraft }} · {{ cardResolution || inheritedResolutionLabel }}{{ kind === 'video' ? ' · ' + shot?.duration + '秒' : '' }}</el-button></template>
+            <div class="agentParameterPanel">
+              <label>比例<el-select v-model="ratioDraft" aria-label="Agent 节点比例"><el-option v-for="value in ratioOptions" :key="value" :value="value" :label="value"/></el-select></label>
+              <label>分辨率<el-select :model-value="cardResolution" aria-label="Agent 节点分辨率" @change="changeResolution"><el-option value="" :label="'跟随创作设置（' + inheritedResolutionLabel + '）'"/><el-option v-for="item in resolutionOptions" :key="item.id" :value="item.id" :label="item.label" :disabled="!item.supported"/></el-select></label>
+            </div>
+          </el-popover>
+          <el-button type="primary" class="sendButton" :loading="sending" :disabled="editorDisabled || !promptDraft.trim()"
+                     :aria-label="kind === 'video' ? '生成视频' : '生成图片'" @click="openProductionPreview">↑</el-button>
+        </div>
+        <p v-if="editorError" class="taskError" role="alert">{{ editorError }}</p>
+      </section>
+      <section v-else class="agentScriptPanel">
+        <textarea v-model="script" aria-label="Agent 镜头脚本" :disabled="running || busy || !!shot?.locked" @blur="updateShot({script})"/>
+      </section>
+    </template>
+    <template #detail>
       <div class="agentCard nodrag nopan nowheel" @pointerdown.stop @wheel.stop>
         <small v-if="data.shotNumber" class="shotIdentity">镜头 {{ String(data.shotNumber).padStart(2, '0') }} ·
           {{ data.targetDuration }} 秒 ·
@@ -107,23 +161,6 @@
           </button>
         </template>
         <template v-else>
-          <generationTime v-if="data.url && kind==='video'" :timing="selectedTask" status="succeeded">
-            <videoMedia :src="data.url" :metadata="data.mediaMetadata"
-                        :generation-duration="Number(selectedTask?.params.duration)"
-                        :request-ratio="String(selectedTask?.params.ratio || '')" :keep-duration="shot?.duration"
-                        :delivery="state?.artifacts.output" :first-frame-info="selectedTask?.firstFrameInfo"
-                        :fit-mode="shot?.framing?.fitMode || state?.settings.videoFit || 'cover'" compact/>
-          </generationTime>
-          <videoMedia v-else-if="data.url && kind==='film'" :src="data.url" :metadata="data.mediaMetadata"
-                      :delivery="state?.artifacts.output" final/>
-          <generationTime v-else-if="data.url && (kind==='asset'||kind==='image')" :timing="selectedTask"
-                          status="succeeded">
-            <el-image :src="data.url" fit="contain" :preview-src-list="[data.url]" preview-teleported/>
-          </generationTime>
-          <div v-else class="waiting">
-            <IconMovie v-if="kind==='video'||kind==='film'" :size="26"/>
-            <IconPhoto v-else :size="26"/>
-            <span>{{ detail }}</span></div>
           <div v-if="kind==='asset'&&asset" class="assetIdentity"><small>{{
               assetKindLabel
             }}{{ assetParent ? ' · 来源：' + assetParent.title : '' }}{{
@@ -159,7 +196,7 @@
             </label>
             <videoFraming v-if="kind==='video' && shot"
                           :model-value="shot.framing || { fitMode: state?.settings.videoFit || 'cover' }"
-                          :ratio="state?.settings.ratio || '16:9'" :image-url="currentFirstFrame"
+                          :ratio="ratioDraft" :image-url="currentFirstFrame"
                           :disabled="running || busy || shot.locked"
                           @update:model-value="updateShot({ framing: $event })"/>
             <template v-if="kind==='asset'"><label class="assetDescription">资产设定<textarea :value="asset?.prompt"
@@ -229,11 +266,6 @@
               }}{{ version.id === data.selectedTaskId ? ' · 当前采用' : '' }}
             </option>
           </select>
-            <button v-if="kind!=='film'" :disabled="running||busy||!!asset?.locked||!!shot?.locked"
-                    @click="openProductionPreview">
-              <IconRefresh :size="14"/>
-              {{ data.url ? '重新生成' : '生成' }}
-            </button>
             <a v-if="data.url" :href="data.url" target="_blank" rel="noopener" download>下载</a>
             <button v-if="kind==='film' && state?.artifacts.shots.length" :disabled="running||busy"
                     @click="ctx.command('film',{requestId:crypto.randomUUID(),conversationId:state?.conversation?.id||'default',delivery:'draft'})">
@@ -246,27 +278,6 @@
           </div>
         </template>
       </div>
-    </template>
-    <template #detail>
-      <section class="agentDetail">
-        <p v-if="data.message"
-           :class="{ taskError: ['failed', 'submission_unknown'].includes(String(data.taskStatus)) }">{{
-            data.message
-          }}</p>
-        <p v-if="data.needsUpdate" class="taskError">引用、设定或审查已变化，继续制作时更新；当前版本仍保留。</p>
-        <p v-if="kind === 'shot' && shot?.subtitle">字幕：{{ shot.subtitle }}</p>
-        <p v-if="kind === 'shot' && shot?.prompt">生成描述：{{ shot.prompt }}</p>
-        <p v-if="kind === 'asset' && asset">{{ assetKindLabel }}{{
-            assetParent ? ' · 来源：' + assetParent.title : ''
-          }}{{ asset.storyPhase ? ' · ' + asset.storyPhase : '' }}</p>
-        <durationReview v-if="kind === 'film' && state" :clips="durationClips" :fps="state.artifacts.output.fps"
-                        :settings="state.settings" :disabled="running || busy" @adjust="adjustDurations"
-                        @regenerate="regenerateDurationShot"/>
-        <div v-if="reviewHistory.length" class="reviewHistory"><strong>审查记录 · {{ reviewHistory.length }}</strong>
-          <p v-for="(record, index) in reviewHistory" :key="index">{{
-              record.status === 'approved' ? '通过' : '需修改'
-            }} · {{ record.notes || '已人工核对' }} · {{ record.taskId?.slice(-8) }}</p></div>
-      </section>
     </template>
   </nodeSkeleton>
   <el-dialog v-model="productionDialog" title="生成前确认" width="min(680px,92vw)" append-to-body>
@@ -291,27 +302,28 @@
 </template>
 <script setup lang="ts">
 import {computed, inject, ref, watch} from 'vue';
+import promptEditor from '../components/promptEditor.vue';
+import creativePresets from '../components/creativePresets.vue';
+import videoFramePreview from '../../../components/media/videoFramePreview.vue';
+import {agentMediaPrompt} from '@h3-video/shared/agentMediaPrompt';
 import {
   IconArrowUp,
   IconArrowDown,
   IconLock,
   IconLockOpen,
-  IconRefresh,
   IconPhoto,
   IconMovie,
   IconTrash
 } from '@tabler/icons-vue';
 import nodeSkeleton from '../nodeSkeleton.vue';
-import generationTime from '../../../components/generation/generationTime.vue';
-import videoMedia from '../../../components/media/videoMedia.vue';
 import videoResultPreview from '../components/videoResultPreview.vue';
 import videoFraming from '../../../components/media/videoFraming.vue';
 import durationReview from '../../../components/media/durationReview.vue';
 import type {H3NodeData, NodeType} from '../nodeSpecs';
 import {agentNodeId, agentRunning, type AgentAsset, type AgentShot} from '@h3-video/shared/agentProject';
 import {assetBelongsTo} from '@h3-video/shared/assetWorkflow';
-import {imageCapability, supportedImageResolution} from '@h3-video/shared/imageGeneration';
-import {resolutionTargets, supportedVideoResolution, videoResolutionChoices} from '@h3-video/shared/resolutionProfiles';
+import {imageCapability} from '@h3-video/shared/imageGeneration';
+import {resolutionTargets, videoResolutionChoices} from '@h3-video/shared/resolutionProfiles';
 import {agentContextKey} from './agentContext';
 import {useVueFlow} from '@vue-flow/core';
 import {nodeAssetBinding} from '@h3-video/shared/canvasAssets';
@@ -322,6 +334,77 @@ const ctx = inject(agentContextKey)!, {state, busy, models} = ctx, kind = comput
 const mediaKind = computed(() => ['asset', 'image', 'video', 'film'].includes(kind.value || '') || kind.value === 'reference' && props.nodeType === 'image');
 const shot = computed(() => state.value?.artifacts.shots.find(s => s.id === targetId.value)),
     asset = computed(() => state.value?.artifacts.assets.find(s => s.id === targetId.value));
+const generationKind = computed(() => ['asset', 'image', 'video'].includes(kind.value || '') ? kind.value as 'asset' | 'image' | 'video' : undefined);
+const editorDisabled = computed(() => running.value || busy.value || sending.value || !!asset.value?.locked || !!shot.value?.locked);
+const generationModels = computed(() => models.value.filter(item => item.enabled && item.routes.some(route => route.enabled && route.taskType === (kind.value === 'video' ? 'video' : 'image'))));
+const storedEditor = computed(() => ({
+  prompt: kind.value === 'asset' ? asset.value?.prompt || '' : state.value && generationKind.value ? agentMediaPrompt(state.value, generationKind.value, targetId.value) : '',
+  model: (kind.value === 'asset' ? asset.value?.modelId : kind.value === 'video' ? shot.value?.videoModelId : shot.value?.imageModelId) || '',
+  ratio: (kind.value === 'asset' ? asset.value?.imageRatio : kind.value === 'video' ? shot.value?.videoRatio : shot.value?.imageRatio) || (kind.value === 'video' ? state.value?.settings.ratio : state.value?.settings.imageRatio) || '16:9'
+}));
+const promptDraft = ref(''), modelDraft = ref(''), ratioDraft = ref('16:9'), sending = ref(false), editorError = ref('');
+const editorDirty = computed(() => promptDraft.value !== storedEditor.value.prompt || modelDraft.value !== storedEditor.value.model || ratioDraft.value !== storedEditor.value.ratio);
+const recoveryKey = 'h3-agent-node-input-v1:' + JSON.stringify([props.data.projectId, props.data.canvasId, props.id]);
+let editorInitialized = false, receivingEditor = false;
+function persistEditorDraft() {
+  if (!editorInitialized || receivingEditor) return;
+  try {
+    if (editorDirty.value) localStorage.setItem(recoveryKey, JSON.stringify({prompt: promptDraft.value, model: modelDraft.value, ratio: ratioDraft.value}));
+    else localStorage.removeItem(recoveryKey);
+  } catch { editorError.value = '本地草稿备份失败，请保存提示词后再离开。'; }
+}
+// Polling may replace the node projection; preserve unsaved edits across those refreshes.
+watch(storedEditor, (next, previous) => {
+  if (!state.value || !generationKind.value || !(asset.value || shot.value)) return;
+  receivingEditor = true;
+  if (!editorInitialized) {
+    let restored = next;
+    try {
+      const saved = JSON.parse(localStorage.getItem(recoveryKey) || 'null');
+      if (saved && typeof saved.prompt === 'string' && typeof saved.model === 'string' && typeof saved.ratio === 'string') restored = saved;
+    } catch { editorError.value = '无法读取本地草稿，请核对提示词。'; }
+    promptDraft.value = restored.prompt; modelDraft.value = restored.model; ratioDraft.value = restored.ratio;
+    editorInitialized = true; receivingEditor = false; persistEditorDraft(); return;
+  }
+  if (!previous || promptDraft.value === previous.prompt) promptDraft.value = next.prompt;
+  if (!previous || modelDraft.value === previous.model) modelDraft.value = next.model;
+  if (!previous || ratioDraft.value === previous.ratio) ratioDraft.value = next.ratio;
+  receivingEditor = false; persistEditorDraft();
+}, {immediate: true});
+watch([promptDraft, modelDraft, ratioDraft], persistEditorDraft, {flush: 'sync'});
+const ratioOptions = computed(() => kind.value === 'video' ? ['16:9', '9:16', '1:1', '4:3', '3:4'] : ['1:1', '16:9', '9:16', '3:2', '2:3', '4:3', '3:4']);
+const promptReferences = computed(() => {
+  const current = state.value;
+  if (!current?.settings.useImages) return [];
+  const selected = (type: 'asset' | 'image', id: string) => {
+    const tasks = current.tasks.filter(item => item.kind === type && item.targetId === id && item.status === 'succeeded' && item.url);
+    return tasks.find(item => item.id === current.selections[type + ':' + id]) || tasks.at(-1);
+  };
+  const assetSource = (id: string) => {
+    const item = current.artifacts.assets.find(value => value.id === id);
+    return item?.adoptedReferenceId ? current.references.find(ref => ref.id === item.adoptedReferenceId) : {url: selected('asset', id)?.url, name: item?.title};
+  };
+  const ids = kind.value === 'asset' ? [...(asset.value?.referenceIds || []), ...(asset.value?.adoptedReferenceId ? [asset.value.adoptedReferenceId] : [])] : shot.value?.referenceIds || [];
+  const sources = kind.value === 'video'
+      ? [{url: selected('image', targetId.value)?.url, name: '本镜分镜图'}]
+      : [...ids.map(id => current.references.find(ref => ref.id === id)), ...(kind.value === 'asset' ? asset.value?.parentId ? [assetSource(asset.value.parentId)] : [] : (shot.value?.assetIds || []).map(assetSource))];
+  return [...new Map(sources.filter((item): item is {url: string; name: string} => !!item?.url).map(item => [item.url, item])).values()];
+});
+
+async function saveEditor() {
+  if (!state.value || !generationKind.value || running.value || busy.value) return false;
+  if (!editorDirty.value) return true;
+  const current = state.value, prompt = promptDraft.value, modelId = modelDraft.value || undefined;
+  const artifacts = generationKind.value === 'asset' ? {...current.artifacts, assets: current.artifacts.assets.map(item => item.id === targetId.value
+      ? {...item, prompt, modelId, imageRatio: ratioDraft.value as AgentAsset['imageRatio'], ...(prompt !== item.prompt ? {adoptedReferenceId: undefined, referenceIds: [...new Set([...item.referenceIds, ...(item.adoptedReferenceId ? [item.adoptedReferenceId] : [])])]} : {})} : item)}
+      : {...current.artifacts, shots: current.artifacts.shots.map(item => item.id === targetId.value ? {...item,
+        ...(generationKind.value === 'video' ? {videoPrompt: prompt, videoModelId: modelId, videoRatio: ratioDraft.value as AgentShot['videoRatio']}
+            : {imagePrompt: prompt, imageModelId: modelId, imageRatio: ratioDraft.value as AgentShot['imageRatio']})} : item)};
+  const ok = await ctx.command('update', {artifacts});
+  if (!ok) editorError.value = '节点输入保存失败，请重试。';
+  else editorError.value = '';
+  return ok;
+}
 const characters = computed(() => state.value?.artifacts.assets.filter(item => item.kind === 'character') || []);
 const otherAssets = computed(() => state.value?.artifacts.assets.filter(item => item.kind === 'scene' || item.kind === 'prop' || item.kind === 'product' || item.kind === 'look' && !item.parentId || item.kind === 'view' && !characters.value.some(character => assetBelongsTo(state.value!.artifacts.assets, item.id, character.id))) || []);
 const assetParent = computed(() => state.value?.artifacts.assets.find(item => item.id === asset.value?.parentId));
@@ -400,14 +483,13 @@ const inheritedResolution = computed(() => kind.value === 'video' ? state.value?
 const inheritedResolutionLabel = computed(() => inheritedResolution.value === '768p' ? '768p · 模型原生' : resolutionTargets.find(item => item.id === inheritedResolution.value)?.label || '模型默认');
 const settingsSummary = computed(() => {
   const label = cardResolution.value === '768p' ? '768p' : resolutionTargets.find(item => item.id === cardResolution.value)?.label || inheritedResolutionLabel.value;
-  const ratio = kind.value === 'video' ? state.value?.settings.ratio : state.value?.settings.imageRatio;
-  return `参数 · ${props.data.modelName || '跟随创作模型'} · ${ratio || '16:9'} · ${label}`;
+  return `参数 · ${generationModels.value.find(item => item.id === (modelDraft.value || (kind.value === 'video' ? state.value?.settings.video : state.value?.settings.image)))?.displayName || '跟随创作模型'} · ${ratioDraft.value} · ${label}`;
 });
 const resolutionOptions = computed(() => {
-  const modelId = kind.value === 'video' ? state.value?.settings.video : state.value?.settings.image;
+  const modelId = modelDraft.value || (kind.value === 'video' ? state.value?.settings.video : state.value?.settings.image);
   const model = models.value.find(item => item.id === modelId);
   const hasModel = !!modelId;
-  if (kind.value === 'video') return videoResolutionChoices(model, state.value?.settings.ratio || '16:9').filter(item => item.id !== 'model-default').map(item => ({
+  if (kind.value === 'video') return videoResolutionChoices(model, ratioDraft.value).filter(item => item.id !== 'model-default').map(item => ({
     id: item.id,
     label: item.label,
     supported: !hasModel || !model || item.supported
@@ -429,19 +511,6 @@ function changeResolution(value: string) {
   else if (kind.value === 'video') void updateShot({videoResolution: value || undefined});
 }
 
-watch([cardResolution, resolutionOptions, kind], ([value, choices]) => {
-  if (!value || !choices.some(item => item.id === value && item.supported === false)) return;
-  if (kind.value === 'video') {
-    const model = models.value.find(item => item.id === state.value?.settings.video);
-    if (model) changeResolution(supportedVideoResolution(model, value, state.value?.settings.ratio || '16:9'));
-  } else {
-    const model = models.value.find(item => item.id === state.value?.settings.image);
-    if (model) {
-      const fallback = supportedImageResolution(model, value, state.value?.settings.imageRatio || '16:9');
-      changeResolution(resolutionTargets.some(item => item.id === fallback) ? fallback : '');
-    } else changeResolution('');
-  }
-});
 const selectedTask = computed(() => state.value?.tasks.find(task => task.id === props.data.selectedTaskId));
 const currentTask = computed(() => state.value?.tasks.filter(task => task.kind === kind.value && task.targetId === targetId.value).at(-1));
 const currentTaskStatus = computed(() => currentTask.value?.status === 'succeeded' ? 'succeeded' : ['failed', 'cancelled', 'detached', 'submission_unknown'].includes(currentTask.value?.status || '') ? 'stopped' : 'running');
@@ -569,18 +638,11 @@ function choose(taskId: string) {
   void ctx.command('update', {selection: {kind: kind.value, targetId: targetId.value, taskId}});
 }
 
-function regenerate() {
-  void ctx.command('regenerate', {
-    requestId: crypto.randomUUID(),
-    conversationId: state.value?.conversation?.id || 'default',
-    kind: kind.value,
-    targetId: targetId.value
-  });
-}
-
 async function openProductionPreview() {
-  if (!state.value) return;
+  if (!state.value || editorDisabled.value || !promptDraft.value.trim()) return;
+  sending.value = true;
   try {
+    if (!await saveEditor()) return;
     const response = await fetch(`/api/projects/${encodeURIComponent(state.value.projectId)}/agent/production/preview`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -591,8 +653,8 @@ async function openProductionPreview() {
     productionPlan.value = json.data;
     productionDialog.value = true;
   } catch (error) {
-    window.alert((error as Error).message);
-  }
+    editorError.value = (error as Error).message;
+  } finally { sending.value = false; }
 }
 
 async function confirmRegenerate() {
@@ -680,6 +742,13 @@ function remove(kind: 'shot' | 'asset' | 'reference') {
 const crypto = window.crypto;
 </script>
 <style scoped>
+.agentPromptReferences { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.agentPromptReferences .el-image { width: 48px; height: 48px; border-radius: 8px; }
+.versionSelect { width: 110px; }
+.agentParameterPanel { display: grid; gap: 12px; }
+.agentParameterPanel label { display: grid; gap: 6px; }
+.agentScriptPanel textarea { box-sizing: border-box; display: block; width: 100%; min-height: 112px; resize: vertical; border: 0; outline: none; background: transparent; color: var(--el-text-color-primary); font: inherit; line-height: 1.65; }
+.agentPromptPanel .taskError { margin-top: 8px; }
 .cardSettings {
   min-width: 0;
   border: 1px solid var(--h3-border);

@@ -328,6 +328,7 @@ import {
   normalizeStoryboardEdges,
   storedNodeWidth,
   toStoredEdge,
+  serializeCanvasSnapshot,
   toStoredNode,
   type CanvasEdge,
   type CanvasNode,
@@ -399,7 +400,11 @@ let observedNodeElement: HTMLElement | undefined;
 const observedBoundsElements = new Set<HTMLElement>();
 const composerSelection = computed(() => flow.getSelectedNodes.value.length === 1 ? flow.getSelectedNodes.value[0] : undefined);
 const composerVisible = computed(() => activeView.value === 'canvas' && !!composerSelection.value && !['unknown', 'canvasGroup'].includes(composerSelection.value.type || ''));
-const composerHasPrompt = computed(() => !['image', 'video'].includes(composerSelection.value?.type || ''));
+const composerHasPrompt = computed(() => {
+  const node = composerSelection.value;
+  if (node?.data.agentKind) return ['asset', 'image', 'video', 'shot'].includes(node.data.agentKind);
+  return !['image', 'video'].includes(node?.type || '');
+});
 const composerTitle = computed(() => String(composerSelection.value?.data.label || '节点'));
 
 function closeComposer() {
@@ -552,7 +557,7 @@ const persistence = useCanvasPersistence({
     edges.value = (acknowledged.edges as CanvasEdge[]).map(edge => ({...edge, selected: selected.has(edge.id)}));
     documentMeta.value = {...acknowledged.meta};
     traceCanvas('ack.applied', currentDocument);
-    return JSON.stringify(saved);
+    return serializeCanvasSnapshot(saved);
   },
   notifyError: message => ElMessage.error(message),
   onRenamed(name) {
@@ -732,7 +737,7 @@ function currentDocument() {
   };
 }
 
-const persistedSnapshot = () => JSON.stringify({
+const persistedSnapshot = () => serializeCanvasSnapshot({
   toonflowCanvas: true,
   version: 2,
   ...currentDocument(),
