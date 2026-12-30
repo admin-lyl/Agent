@@ -344,6 +344,7 @@ import {useAgentCanvasSync} from './useAgentCanvasSync';
 import {useProductionCanvasSync} from './useProductionCanvasSync';
 import {applyCanvasAcknowledgement, reconcileAcknowledgedNodes} from './canvasAcknowledgement';
 import {createHistoryDocument} from './historyDocument';
+import {traceCanvas} from './canvasDiagnostics';
 import {loadCanvas, uploadMedia} from "../../api/canvas";
 import {migrateLegacyFrameReference} from "./frameReferences";
 import {canvasNodeActionsKey} from "./canvasContext";
@@ -528,11 +529,13 @@ const persistence = useCanvasPersistence({
   projectId: props.projectId, canvasId: props.canvasId, name: nameDraft, loaded,
   read: () => persistedSnapshot(), isDeleted: () => canvasDeleted,
   applyAcknowledged(submitted, saved) {
+    traceCanvas('ack.before', currentDocument);
     const acknowledged = applyCanvasAcknowledgement(submitted, JSON.parse(persistedSnapshot()), saved);
     nodes.value = reconcileAcknowledgedNodes(nodes.value, acknowledged.nodes as CanvasNode[]);
     const selected = new Set(edges.value.filter(edge => edge.selected).map(edge => edge.id));
     edges.value = (acknowledged.edges as CanvasEdge[]).map(edge => ({...edge, selected: selected.has(edge.id)}));
     documentMeta.value = {...acknowledged.meta};
+    traceCanvas('ack.applied', currentDocument);
     return JSON.stringify(saved);
   },
   notifyError: message => ElMessage.error(message),
@@ -735,6 +738,7 @@ const agentSync = useAgentCanvasSync({projectId: props.projectId, canvasId: prop
   canApply: () => !dirty.value && !saving.value && !canvasSaveError.value && !nodes.value.some(node => node.dragging),
   snapshotToken: persistence.snapshotToken,
   async applyDocument(document) {
+    traceCanvas('agent.before', currentDocument);
     const selected = new Set(nodes.value.filter(node => node.selected).map(node => node.id));
     const oldIds = nodes.value.map(node => node.id).join('|');
     loaded.value = false;
@@ -745,6 +749,7 @@ const agentSync = useAgentCanvasSync({projectId: props.projectId, canvasId: prop
     await nextTick(); loaded.value = true; persistence.initialize(persistedSnapshot());
     if (oldIds !== nodes.value.map(node => node.id).join('|')) history.reset();
     scheduleAgentLayout();
+    traceCanvas('agent.applied', currentDocument);
   }
 });
 const {state: agentState, busy: agentBusy, error: agentError, refresh: refreshAgent, initialize: initializeAssistant} = agentSync;

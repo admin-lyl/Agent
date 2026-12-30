@@ -1,4 +1,5 @@
 import {ref} from "vue";
+import {traceCanvas} from './canvasDiagnostics';
 
 /**
  * 画布撤销/重做栈。快照是规范化 JSON 字符串，apply 由画布实现
@@ -22,12 +23,14 @@ export function useCanvasHistory(snapshot: () => string, apply: (value: string) 
         past.length = 0;
         future.length = 0;
         sync();
+        traceCanvas('history.reset', () => JSON.parse(current));
     }
 
     function commit() {
         if (applying) return;
         const value = snapshot();
-        if (value === current) return;
+        if (value === current) {traceCanvas('history.unchanged', () => JSON.parse(value)); return;}
+        traceCanvas('history.commit', () => JSON.parse(value), {past: past.length});
         past.push(current);
         if (past.length > 100) past.shift();
         current = value;
@@ -42,7 +45,9 @@ export function useCanvasHistory(snapshot: () => string, apply: (value: string) 
         future.push(current);
         current = value;
         try {
+            traceCanvas('history.undo', () => JSON.parse(value), {past: past.length, future: future.length});
             await apply(value);
+            traceCanvas('history.undo.applied', () => JSON.parse(snapshot()));
         } finally {
             applying = false;
             sync();
@@ -56,7 +61,9 @@ export function useCanvasHistory(snapshot: () => string, apply: (value: string) 
         past.push(current);
         current = value;
         try {
+            traceCanvas('history.redo', () => JSON.parse(value), {past: past.length, future: future.length});
             await apply(value);
+            traceCanvas('history.redo.applied', () => JSON.parse(snapshot()));
         } finally {
             applying = false;
             sync();

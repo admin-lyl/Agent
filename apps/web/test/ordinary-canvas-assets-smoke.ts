@@ -144,6 +144,7 @@ const errors: string[] = [];
 // Identity/revision diagnostics only: never record prompts, reference bytes or full documents.
 const canvasRequests = new Map<string, Record<string, unknown>>();
 const diagnosticReads: Promise<void>[] = [];
+const timeline: unknown[] = [];
 const passed = ['manual look changes shared across original nodes', 'asset and ordinary shot locate each other', 'storyboard preparation is idempotent and preserves layout', 'image preview cancellation does not submit', 'confirmed image inputs use selected assets', 'adoption reuses original video and preserves subtitles/order', 'video preview and submission use frozen storyboard first frame', 'asset changes mark dependent image/video/film for update'];
 
 function cdp(method: string, params: any = {}): Promise<any> {
@@ -260,6 +261,7 @@ try {
     await cdp('Runtime.enable');
     await cdp('Network.enable');
     await cdp('Page.enable');
+    await cdp('Page.addScriptToEvaluateOnNewDocument', {source: 'window.__H3_CANVAS_DIAGNOSTICS__=[]'});
     await cdp('Emulation.setDeviceMetricsOverride', {width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false});
     await cdp('Page.navigate', {url: fixture.runtime.url + '/?project=' + project.id + '&canvas=' + canvasId});
     await until("!!document.querySelector('.creationAssistant')&&!document.querySelector('.canvasLoading')&&!document.querySelector('.appShell')?.inert&&!!document.querySelector('[data-id=\"script\"]')", 'canvas ready');
@@ -378,11 +380,27 @@ try {
     const compactWidths = 'd.nodes.find(n=>n.id==="script").data.width===240&&d.nodes.find(n=>n.id==="script").style.width==="240px"&&d.nodes.find(n=>n.id==="video").data.width===280&&d.nodes.find(n=>n.id==="video").style.width==="280px"&&d.nodes.find(n=>n.id==="merge").data.width===300&&d.nodes.find(n=>n.id==="merge").style.width==="300px"';
     await until(canvasExpression + '.then(d=>' + compactWidths + ')', 'compacted widths persisted');
     await screenshot('07-nodes-compacted');
+    if (process.env.H3_CANVAS_HISTORY_RACE === '1') {
+        // A delayed Agent GET may carry the same JSON object with a different key order.
+        // Hold its response until compact is durable; arrays and every value stay intact.
+        await evaluate(`(()=>{const original=window.fetch;window.__historyReads=0;window.fetch=async function(url,init){
+            const response=await original(url,init);if(String(url)===${JSON.stringify('/api/canvases/' + canvasId)}&&init?.headers?.['X-Canvas-Commands']==='1'){
+                window.fetch=original;const payload=await response.json();window.__historyReads++;await new Promise(resolve=>window.__releaseHistoryRead=resolve);
+                const reorder=v=>Array.isArray(v)?v.map(reorder):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).reverse().map(([k,c])=>[k,reorder(c)])):v;
+                return new Response(JSON.stringify(reorder(payload)),{status:response.status,headers:response.headers});}return response;};})()`);
+        await until('window.__historyReads>0', 'Agent canvas response held');
+        await evaluate('window.__historyApplied=window.__H3_CANVAS_DIAGNOSTICS__.filter(e=>e.event==="agent.applied").length;window.__releaseHistoryRead()');
+        await until('window.__H3_CANVAS_DIAGNOSTICS__.filter(e=>e.event==="agent.applied").length>window.__historyApplied', 'reordered Agent document applied');
+        // Trigger the same node watcher through a real selection after Agent has applied.
+        await selectNode('script');
+        await until('window.__H3_CANVAS_DIAGNOSTICS__.filter(e=>e.event.startsWith("history.")).at(-1)?.sequence>window.__H3_CANVAS_DIAGNOSTICS__.filter(e=>e.event==="agent.applied").at(-1)?.sequence', 'history watcher settled after Agent read');
+    }
     await clickText('.canvasControlsPanel button', '撤销');
     const wideWidths = 'd.nodes.find(n=>n.id==="script").data.width===480&&d.nodes.find(n=>n.id==="script").style.width==="480px"&&d.nodes.find(n=>n.id==="video").data.width===480&&d.nodes.find(n=>n.id==="video").style.width==="480px"&&d.nodes.find(n=>n.id==="merge").data.width===480&&d.nodes.find(n=>n.id==="merge").style.width==="480px"';
     await until(canvasExpression + '.then(d=>' + wideWidths + ')', 'undo restored legacy widths');
     await clickText('.canvasControlsPanel button', '重做');
     await until(canvasExpression + '.then(d=>' + compactWidths + ')', 'redo restored compact widths');
+    timeline.push(...await evaluate('window.__H3_CANVAS_DIAGNOSTICS__'));
     await cdp('Page.reload');
     await Bun.sleep(350);
     await until('!document.querySelector(".canvasLoading")&&document.querySelectorAll(".vue-flow__node").length>=3', 'compacted canvas reload');
@@ -398,6 +416,7 @@ try {
     await Promise.allSettled(diagnosticReads);
     try {
         writeFileSync(join(output, 'save-diagnostics.json'), JSON.stringify({canvasId, requests: [...canvasRequests.values()], fixtureRequests,
+            timeline: [...timeline, ...await evaluate('window.__H3_CANVAS_DIAGNOSTICS__')],
             commands: fixture.runtime.database.query('SELECT commandId,inputFingerprint,beforeRevision,beforeHash,afterRevision,status,afterHash,createdAt,updatedAt,(effect IS NOT NULL) AS hasEffect FROM canvas_commands WHERE canvasId=? ORDER BY rowid').all(canvasId)
         }, null, 2));
     } catch (error) {console.warn('Could not write save diagnostics', error);}
