@@ -1,6 +1,7 @@
 import type {CanvasDocument, createCanvasStore} from './canvasStore';
 import {canvasFingerprint} from './canvasStore';
 import {resolveCanvasWriteCommand} from './canvasCommands';
+import {mergeCanvasDocuments} from './canvasMerge';
 export type CanvasService = ReturnType<typeof createCanvasService>;
 
 export function createCanvasService(store: ReturnType<typeof createCanvasStore>, _legacyResolver?: unknown) {
@@ -23,15 +24,23 @@ export function createCanvasService(store: ReturnType<typeof createCanvasStore>,
             return store.commit({projectId, canvasId, commandId: crypto.randomUUID(), document: result || current.document, expectedRevision: current.revision, source, skipUnchanged: true});
         });
     }
-    function save(projectId: string, canvasId: string, document: CanvasDocument, rawCommand: unknown, merge: (document: CanvasDocument) => {document: CanvasDocument; effect?: unknown}) {
+    function save(projectId: string, canvasId: string, document: CanvasDocument, rawCommand: unknown, merge: (document: CanvasDocument) => {document: CanvasDocument; effect?: unknown}, allowReconciliation = false) {
         return exclusive(projectId, canvasId, () => {
             const command = resolveCanvasWriteCommand(rawCommand);
             const fingerprint = canvasFingerprint({source: 'http.save', command, document});
             const prior = store.replay(projectId, canvasId, command.commandId, fingerprint); if (prior) return prior;
             const current = store.read(projectId, canvasId);
-            if (command.expectedDocumentRevision !== current.revision) throw Object.assign(Error('画布已更新，本地草稿已保留，请核对最新画布后重试'), {status: 409, errorCode: 'CANVAS_REVISION_CONFLICT'});
-            const prepared = merge(structuredClone(document));
-            return store.commit({projectId, canvasId, commandId: command.commandId, expectedRevision: current.revision, document: prepared.document, effect: prepared.effect, source: 'http.save', inputFingerprint: fingerprint});
+            let inputDocument = document;
+            if (command.expectedDocumentRevision !== current.revision) {
+                const baseline = !allowReconciliation || command.expectedDocumentRevision === undefined ? undefined : store.reconciliationBase(projectId, canvasId, command.expectedDocumentRevision, current.revision);
+                if (!baseline) throw Object.assign(Error('画布已更新，本地草稿已保留，请核对最新画布后重试'), {status: 409, errorCode: 'CANVAS_REVISION_CONFLICT'});
+                const merged = mergeCanvasDocuments(baseline, document, current.document);
+                if (!merged.document) throw Object.assign(Error('画布已更新，本地草稿已保留，请核对最新画布后重试'), {status: 409, errorCode: 'CANVAS_REVISION_CONFLICT'});
+                inputDocument = merged.document;
+            }
+            const prepared = merge(structuredClone(inputDocument));
+            return store.commit({projectId, canvasId, commandId: command.commandId, expectedRevision: current.revision, document: prepared.document, effect: prepared.effect, source: 'http.save', inputFingerprint: fingerprint,
+                returnDocument: allowReconciliation && (inputDocument !== document || store.contentHash(document) !== store.contentHash(prepared.document))});
         });
     }
     function create(projectId: string, canvasId: string, document: CanvasDocument) {

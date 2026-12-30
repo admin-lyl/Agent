@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { generationTasksFixture } from './fixtures/generationTasks';
 import { syncControlledVideos } from '@h3-video/shared/generationTaskControls';
 import { isCurrentGenerationTask } from '@h3-video/shared/generationTasks';
+import {canvasContentHash} from '../src/modules/canvas/canvasStore';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await action(); });
@@ -35,7 +36,7 @@ test('stop preserves a current card; continue deduplicates, uses frozen inputs a
   const t = await setup(), { f } = t;
   const doc = JSON.parse(readFileSync(t.file, 'utf8'));
   doc.nodes[0].data.prompt = 'current edits must not be used'; doc.nodes[0].data.params = { duration: 5 };
-  doc.nodes.push({ id: 'unrelated', type: 'videoGeneration', data: { url: 'other.mp4', referenceImageUrl: 'locked.png' } });
+  doc.nodes.push({ id: 'unrelated', type: 'videoGeneration', position: {x: 300, y: 0}, data: { url: 'other.mp4', referenceImageUrl: 'locked.png' } });
   writeFileSync(t.file, JSON.stringify(doc));
   f.controls.cancelDelay = 120;
   const a = t.act('stop'), b = t.act('stop');
@@ -50,12 +51,19 @@ test('stop preserves a current card; continue deduplicates, uses frozen inputs a
   expect((await t.act('continue')).data.nextTaskId).toBe(next); expect(f.controls.submissions).toBe(1);
   expect((await t.tasks()).find(item => item.id === f.job.id).canContinue).toBe(false);
   expect((await t.tasks()).find(item => item.id === next).progress.step).toBeUndefined();
+  const staleResponse = await fetch(f.runtime.url + '/api/canvases/fixture-canvas', {headers: {'X-Canvas-Commands': '1'}});
+  const staleDocument = (await staleResponse.json()).data;
+  expect(canvasContentHash(staleDocument)).toBe(staleDocument.meta.writeCommit.contentHash);
   f.controls.reworkState = 'done'; await t.waitJob(next, 'succeeded');
   const saved = JSON.parse(readFileSync(t.file, 'utf8'));
   expect(saved.nodes[0].data).toMatchObject({ jobId: next, status: 'done', selectedVideoVersionId: next, prompt: 'current edits must not be used' });
   expect(saved.nodes[0].data.videoVersions).toHaveLength(1); expect(saved.nodes[1]).toEqual(doc.nodes[1]);
-  await t.api('/api/canvases/fixture-canvas', doc, 'PUT');
+  staleDocument.nodes[0].data.prompt = 'continued job with concurrent manual edit';
+  const staleSave = await fetch(f.runtime.url + '/api/canvases/fixture-canvas', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Canvas-Reconcile': '1'},
+    body: JSON.stringify({...staleDocument, commandId: crypto.randomUUID(), expectedDocumentRevision: staleDocument.meta.writeCommit.documentRevision})});
+  expect(staleSave.status).toBe(200);
   expect((await t.api('/api/canvases/fixture-canvas')).data.nodes[0].data.selectedVideoVersionId).toBe(next);
+  expect((await t.api('/api/canvases/fixture-canvas')).data.nodes[0].data.prompt).toBe('continued job with concurrent manual edit');
   const controlled = (await t.api('/api/canvases/fixture-canvas/task-controls')).data;
   syncControlledVideos(doc.nodes, controlled); syncControlledVideos(doc.nodes, controlled);
   expect(doc.nodes[0].data.videoVersions).toHaveLength(1); expect(doc.nodes[0].data.jobId).toBe(next);

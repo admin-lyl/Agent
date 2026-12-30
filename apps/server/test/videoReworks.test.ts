@@ -9,6 +9,7 @@ import { createVideoReviews } from '../src/modules/media/videoReviews';
 import { createModelMedia } from '../src/modules/models/modelMedia';
 import { syncVideoReworks } from '../../web/src/pages/canvas/videoReworkSync';
 import type { VideoFrames } from '@h3-video/shared/videoFrames';
+import {canvasContentHash} from '../src/modules/canvas/canvasStore';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await action(); });
@@ -24,7 +25,7 @@ async function fixture(legacy = false) {
   const data = doc.nodes[0].data;
   Object.assign(data, { url: source, status: 'done', prompt: '不能用于重做的当前编辑内容', params: { duration: 5, ratio: '9:16' }, referenceImageUrl: 'must-not-use.png',
     tailFrameUrl: 'original-tail.png', selectedVideoVersionId: legacy ? undefined : 'v1', videoVersions: legacy ? undefined : [{ id: 'v1', url: source.replace(/%2F/g, '/'), createdAt: 50, model: 'fixture-model', prompt: 'fallback', params: { duration: 5 }, source: 'single' }] });
-  doc.nodes.push({ id: 'next', type: 'videoGeneration', data: { url: 'next.mp4', referenceImageUrl: 'next-locked.png' } }, { id: 'final', type: 'videoMerge', data: { url: 'film.mp4', status: 'done' } });
+  doc.nodes.push({ id: 'next', type: 'videoGeneration', position: {x: 300, y: 0}, data: { url: 'next.mp4', referenceImageUrl: 'next-locked.png' } }, { id: 'final', type: 'videoMerge', position: {x: 600, y: 0}, data: { url: 'film.mp4', status: 'done' } });
   writeFileSync(canvasFile, JSON.stringify(doc));
   const frames: VideoFrames = { id: 'original-frames', projectId: f.project.id, sourceUrl: source, status: 'ready', completed: 1, total: 1, updatedAt: 1, duration: 15, frames: [{ index: 16, timestamp: 1.6, url: 'frame.jpg' }] };
   f.runtime.database.query('INSERT INTO video_frame_jobs VALUES(?,?,?,?)').run(frames.id, frames.projectId, frames.status, JSON.stringify(frames));
@@ -95,6 +96,9 @@ test('one confirmation submits once, survives service recreation, appends a vers
     findCanvas: () => ({ id: 'fixture-canvas', projectId: f.project.id, file: f.canvasFile }), productionBusy: () => false, touch() {} });
   expect(recovered.submit(f.project.id, f.frames.id, { ...f.context, id, fingerprint: p.fingerprint }).jobId).toBe(a.data.jobId);
   expect(f.controls.submissions).toBe(1);
+  const staleResponse = await fetch(f.runtime.url + '/api/canvases/fixture-canvas', {headers: {'X-Canvas-Commands': '1'}});
+  const staleDocument = (await staleResponse.json()).data;
+  expect(canvasContentHash(staleDocument)).toBe(staleDocument.meta?.writeCommit?.contentHash);
   f.controls.reworkState = 'done'; await f.settle(a.data.jobId, 'succeeded');
   const result = (await f.api('/api/canvases/fixture-canvas/video-reworks')).data[0];
   expect(result.version.reviewRework).toMatchObject({ reviewRevision: 1, sourceUrl: f.source, sourceVersionId: 'v1' });
@@ -102,9 +106,13 @@ test('one confirmation submits once, survives service recreation, appends a vers
   expect(onDisk.nodes[0].data.videoVersions).toHaveLength(2);
   for (const key of ['url', 'selectedVideoVersionId', 'prompt', 'referenceImageUrl', 'tailFrameUrl', 'status', 'jobId']) expect(onDisk.nodes[0].data[key]).toEqual(f.data[key]);
   expect(onDisk.nodes.slice(1).map((node: any) => node.data.url)).toEqual(['next.mp4', 'film.mp4']);
-  await f.api('/api/canvases/fixture-canvas', f.doc, 'PUT');
+  staleDocument.nodes[0].data.prompt = '并发保存的人工提示词';
+  const staleSave = await fetch(f.runtime.url + '/api/canvases/fixture-canvas', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Canvas-Reconcile': '1'},
+    body: JSON.stringify({...staleDocument, commandId: crypto.randomUUID(), expectedDocumentRevision: staleDocument.meta?.writeCommit?.documentRevision || 0})});
+  expect(staleSave.status).toBe(200);
   const reread = (await f.api('/api/canvases/fixture-canvas')).data;
   expect(reread.nodes[0].data.videoVersions).toHaveLength(2); expect(reread.nodes[0].data.url).toBe(f.source);
+  expect(reread.nodes[0].data.prompt).toBe('并发保存的人工提示词');
   syncVideoReworks(f.doc.nodes, [result]); syncVideoReworks(f.doc.nodes, [result]);
   expect(f.doc.nodes[0].data.videoVersions).toHaveLength(2); expect(f.doc.nodes[0].data.url).toBe(f.source);
   expect((await f.submit(p.fingerprint, id)).data.version.id).toBe(result.version.id);

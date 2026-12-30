@@ -7,6 +7,7 @@ import {join, resolve} from 'node:path';
 import {generationTasksFixture} from '../../server/test/fixtures/generationTasks';
 import {mediaToolPath, runFrameTool} from '../../server/src/modules/media/ffmpegFrames';
 import {writeProjectAsset} from '../../server/src/modules/project/projectAssets';
+import {canvasContentHash, canvasFingerprint} from '../../server/src/modules/canvas/canvasStore';
 
 const root = resolve(import.meta.dir, '../../..'), directory = mkdtempSync(join(tmpdir(), 'h3-rework-ui-'));
 const artifacts = join(root, '.cache/video-reworks-validation');
@@ -14,7 +15,7 @@ mkdirSync(artifacts, {recursive: true});
 const sample = join(directory, 'sample.mp4'), reference = join(directory, 'reference.png');
 await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=10:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', mediaToolPath(sample)]);
 await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', mediaToolPath(sample), '-frames:v', '1', mediaToolPath(reference)]);
-const fixture = await generationTasksFixture(directory, join(root, 'build/web'), readFileSync(sample));
+const fixture = await generationTasksFixture(directory, process.env.H3_SMOKE_WEB_DIRECTORY || join(root, 'build/web'), readFileSync(sample));
 fixture.controls.done = true;
 fixture.controls.allowRework = true;
 for (let i = 0; i < 200 && fixture.store.findJob(fixture.job.id)?.status !== 'succeeded'; i++) await Bun.sleep(50);
@@ -58,6 +59,7 @@ const browser = spawn(process.env.EDGE_EXECUTABLE || 'C:/Program Files (x86)/Mic
 });
 let socket: WebSocket | undefined, sequence = 0;
 const errors: string[] = [], passed: string[] = [];
+const requests = new Map<string, Record<string, any>>(), diagnosticReads: Promise<unknown>[] = [];
 const pending = new Map<number, {
     resolve: (result: any) => void;
     reject: (error: Error) => void;
@@ -144,8 +146,31 @@ try {
             message.error ? request.reject(Error(JSON.stringify(message.error))) : request.resolve(message.result);
         }
         if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+        if (message.method === 'Network.requestWillBeSent') {
+            const {requestId, request} = message.params, path = new URL(request.url).pathname;
+            if (path.startsWith('/api/canvases/') || path.startsWith('/api/projects/')) {
+                let body: any; try {body = JSON.parse(request.postData || '{}');} catch {}
+                requests.set(requestId, {at: Date.now(), path, method: request.method, commandId: body?.commandId,
+                    expectedRevision: body?.expectedDocumentRevision, requestFingerprint: request.postData ? canvasFingerprint(body) : undefined,
+                    snapshotHash: body?.nodes ? canvasContentHash(Object.fromEntries(Object.entries(body).filter(([key]) => !['commandId', 'expectedDocumentRevision'].includes(key)))) : undefined});
+            }
+        }
+        if (message.method === 'Network.responseReceived') {
+            const item = requests.get(message.params.requestId); if (item) item.status = message.params.response.status;
+        }
+        if (message.method === 'Network.loadingFinished' && requests.has(message.params.requestId)) {
+            const item = requests.get(message.params.requestId)!;
+            diagnosticReads.push(send('Network.getResponseBody', {requestId: message.params.requestId}).then(result => {
+                const value = JSON.parse(result.body), data = value.data;
+                Object.assign(item, {receivedAt: Date.now(), errorCode: value.errorCode,
+                    revision: data?.documentRevision ?? data?.meta?.writeCommit?.documentRevision,
+                    contentHash: data?.contentHash ?? data?.meta?.writeCommit?.contentHash,
+                    receiptCommandId: data?.commandId ?? data?.meta?.writeCommit?.commandId});
+            }).catch(() => {}));
+        }
     });
     await send('Runtime.enable');
+    await send('Network.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
     await send('Page.navigate', {url: fixture.runtime.url});
@@ -204,8 +229,21 @@ try {
     await until("document.querySelector('.nodeComposer .staleNotice')?.textContent.includes('正在按审片意见重做')", 'canvas rework status');
     assert.equal(await evaluate("document.querySelector('.nodeComposer .resultArea video').getAttribute('src')"), source);
     assert(await evaluate("document.querySelector('.nodeComposer .sendButton').disabled"));
+    // Freeze one real manual PUT before transport; force the backend result to publish first.
+    await evaluate(`(()=>{const previous=window.fetch;window.__holdCanvas=true;window.__heldCanvas=false;window.fetch=async function(url,init){if(window.__holdCanvas&&String(url)==='/api/canvases/fixture-canvas'&&init?.method==='PUT'){window.__holdCanvas=false;window.__heldCanvas=true;window.__heldCanvasBody=JSON.parse(init.body);await new Promise(resolve=>window.__releaseCanvas=resolve);}return previous(url,init);};const input=document.querySelector('.nodeComposer .genPrompt');input.value='并发测试：保留人工提示词与后台新版本';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await until('window.__heldCanvas===true', 'manual canvas save held');
     fixture.controls.reworkState = 'done';
+    for (let i = 0; i < 250 && JSON.parse(readFileSync(canvasFile, 'utf8')).nodes[0].data.videoVersions?.length !== 3; i++) await Bun.sleep(100);
+    assert.equal(JSON.parse(readFileSync(canvasFile, 'utf8')).nodes[0].data.videoVersions.length, 3, 'background version published while manual save is held');
+    await evaluate('window.__releaseCanvas()');
     await until("!document.querySelector('.nodeComposer .staleNotice')?.textContent.includes('正在按审片意见重做')", 'background completion');
+    await until(`fetch('/api/canvases/fixture-canvas').then(r=>r.json()).then(r=>r.data.nodes[0].data.videoPrompt==='并发测试：保留人工提示词与后台新版本')`, 'held manual edit saved after background publish');
+    const heldCommand = await evaluate('({commandId:window.__heldCanvasBody.commandId,expectedRevision:window.__heldCanvasBody.expectedDocumentRevision})');
+    const heldReceipt = fixture.runtime.database.query('SELECT beforeRevision,afterRevision,result FROM canvas_commands WHERE commandId=?').get(heldCommand.commandId) as {beforeRevision: number; afterRevision: number; result: string};
+    assert(heldReceipt.beforeRevision > heldCommand.expectedRevision, 'held command reconciled against a newer background revision');
+    assert.equal(JSON.parse(heldReceipt.result).document.nodes[0].data.videoPrompt, '并发测试：保留人工提示词与后台新版本');
+    assert.equal(await evaluate('!!document.querySelector(".canvasError")'), false, 'independent background result merged without save conflict');
+    passed.push('A held manual save crosses background completion and persists its prompt with all result versions using the original command');
     assert.equal(await evaluate("document.querySelector('.nodeComposer .resultArea video').getAttribute('src')"), source);
     const completed = JSON.parse(readFileSync(canvasFile, 'utf8')).nodes[0].data;
     assert.equal(completed.selectedVideoVersionId, 'v1');
@@ -256,6 +294,12 @@ try {
     await screenshot('failure').catch(() => undefined);
     throw error;
 } finally {
+    await Promise.allSettled(diagnosticReads);
+    try {
+        writeFileSync(join(artifacts, 'save-diagnostics.json'), JSON.stringify({requests: [...requests.values()],
+            commands: fixture.runtime.database.query('SELECT canvasId,commandId,source,inputFingerprint,beforeRevision,beforeHash,afterRevision,status,afterHash,createdAt,updatedAt,(effect IS NOT NULL) AS hasEffect FROM canvas_commands ORDER BY rowid').all()
+        }, null, 2));
+    } catch (error) {console.warn('Could not write save diagnostics', error);}
     for (const item of pending.values()) clearTimeout(item.timer);
     socket?.close();
     browser.kill();

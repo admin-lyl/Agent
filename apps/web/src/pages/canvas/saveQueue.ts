@@ -3,7 +3,7 @@ export type SaveState = { status: "saved" | "saving" | "dirty" | "error"; dirty:
 /** Serializes immutable documents, including edits made while a write is in flight. */
 export function createSaveQueue(options: {
     read: () => string;
-    write: (snapshot: string, commandId: string) => Promise<void>;
+    write: (snapshot: string, commandId: string) => Promise<void | string>;
     onState?: (state: SaveState) => void;
     onError?: (error: unknown) => void;
 }) {
@@ -34,10 +34,10 @@ export function createSaveQueue(options: {
                 force = false;
                 options.onState?.({status: "saving", dirty: submitted !== baseline});
                 unacknowledged ||= {snapshot: submitted, commandId: crypto.randomUUID()};
-                await options.write(submitted, unacknowledged.commandId);
+                const acknowledged = await options.write(submitted, unacknowledged.commandId);
                 unacknowledged = undefined;
-                // Only the document actually sent to the server becomes the saved baseline.
-                baseline = submitted;
+                // A reconciled receipt can acknowledge a different document from the submitted snapshot.
+                baseline = acknowledged ?? submitted;
             }
         } catch (error) {
             options.onState?.({status: "error", dirty: true});

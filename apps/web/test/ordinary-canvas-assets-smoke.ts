@@ -8,22 +8,31 @@ import {tmpdir} from 'node:os';
 import {attachmentFixture} from '../../server/test/fixtures/creationAttachments';
 import {fixturePng} from '../../server/test/fixtures/imageCreation';
 import type {AgentState} from '@h3-video/shared/agentProject';
+import {canvasContentHash, canvasFingerprint} from '../../server/src/modules/canvas/canvasStore';
 
 const root = resolve(import.meta.dir, '../../..');
 const directory = mkdtempSync(join(tmpdir(), 'h3-ordinary-asset-ui-'));
 const output = join(root, '.cache/ordinary-canvas-assets-validation');
 mkdirSync(output, {recursive: true});
 const fixture = await attachmentFixture(directory, join(root, 'build/web'));
+const fixtureRequests: Record<string, unknown>[] = [];
 fixture.store.saveDefaults({text: 'vision', image: 'gpt-image', video: 'cloud-video'});
 fixture.runtime.database.query('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('modelSetupV1', '1');
 
 async function api(path: string, body?: unknown, method = body ? 'POST' : 'GET') {body=await fixtureCanvasCommand(fixture.runtime.url,path,body,method);
+    const request: Record<string, unknown> = {at: Date.now(), path, method};
+    if (body && typeof body === 'object') Object.assign(request, {commandId: (body as any).commandId,
+        expectedRevision: (body as any).expectedDocumentRevision, requestFingerprint: canvasFingerprint(body)});
     const response = await fetch(fixture.runtime.url + path, {
         method,
         headers: {'Content-Type': 'application/json'},
         body: body ? JSON.stringify(body) : undefined
     });
     const result = await response.json();
+    Object.assign(request, {receivedAt: Date.now(), status: response.status, errorCode: result.errorCode,
+        revision: result.data?.documentRevision ?? result.data?.meta?.writeCommit?.documentRevision,
+        contentHash: result.data?.contentHash ?? result.data?.meta?.writeCommit?.contentHash});
+    fixtureRequests.push(request);
     assert(response.ok, result.message);
     return result.data;
 }
@@ -132,6 +141,9 @@ const pending = new Map<number, {
     timer: ReturnType<typeof setTimeout>
 }>();
 const errors: string[] = [];
+// Identity/revision diagnostics only: never record prompts, reference bytes or full documents.
+const canvasRequests = new Map<string, Record<string, unknown>>();
+const diagnosticReads: Promise<void>[] = [];
 const passed = ['manual look changes shared across original nodes', 'asset and ordinary shot locate each other', 'storyboard preparation is idempotent and preserves layout', 'image preview cancellation does not submit', 'confirmed image inputs use selected assets', 'adoption reuses original video and preserves subtitles/order', 'video preview and submission use frozen storyboard first frame', 'asset changes mark dependent image/video/film for update'];
 
 function cdp(method: string, params: any = {}): Promise<any> {
@@ -216,8 +228,37 @@ try {
             message.error ? request.reject(Error(JSON.stringify(message.error))) : request.resolve(message.result);
         }
         if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+        if (message.method === 'Network.requestWillBeSent') {
+            const {requestId, request} = message.params;
+            const path = new URL(request.url).pathname;
+            if (path === '/api/canvases/' + canvasId || path.startsWith(endpoint)) {
+                let body: any;
+                try {body = JSON.parse(request.postData || '{}');} catch {}
+                canvasRequests.set(requestId, {at: Date.now(), path, method: request.method,
+                    commandId: body?.commandId, expectedRevision: body?.expectedDocumentRevision,
+                    nodeSizes: body?.nodes?.map((node: any) => ({id: node.id, width: node.data?.width, styleWidth: node.style?.width})),
+                    requestFingerprint: request.postData ? canvasFingerprint(body) : undefined,
+                    snapshotHash: body?.nodes ? canvasContentHash(Object.fromEntries(Object.entries(body).filter(([key]) => !['commandId', 'expectedDocumentRevision'].includes(key)))) : undefined});
+            }
+        }
+        if (message.method === 'Network.responseReceived') {
+            const item = canvasRequests.get(message.params.requestId);
+            if (item) item.status = message.params.response.status;
+        }
+        if (message.method === 'Network.loadingFinished' && canvasRequests.has(message.params.requestId)) {
+            const item = canvasRequests.get(message.params.requestId)!;
+            diagnosticReads.push(cdp('Network.getResponseBody', {requestId: message.params.requestId}).then(result => {
+                const value = JSON.parse(result.body), data = value.data;
+                Object.assign(item, {receivedAt: Date.now(), errorCode: value.errorCode,
+                    revision: data?.documentRevision ?? data?.meta?.writeCommit?.documentRevision,
+                    contentHash: data?.contentHash ?? data?.meta?.writeCommit?.contentHash,
+                    receiptCommandId: data?.commandId ?? data?.meta?.writeCommit?.commandId});
+                if (data?.document?.nodes) item.savedSizes = data.document.nodes.map((node: any) => ({id: node.id, width: node.data?.width, styleWidth: node.style?.width}));
+            }).catch(() => {}));
+        }
     });
     await cdp('Runtime.enable');
+    await cdp('Network.enable');
     await cdp('Page.enable');
     await cdp('Emulation.setDeviceMetricsOverride', {width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false});
     await cdp('Page.navigate', {url: fixture.runtime.url + '/?project=' + project.id + '&canvas=' + canvasId});
@@ -354,6 +395,12 @@ try {
     await screenshot('failure').catch(() => undefined);
     throw error;
 } finally {
+    await Promise.allSettled(diagnosticReads);
+    try {
+        writeFileSync(join(output, 'save-diagnostics.json'), JSON.stringify({canvasId, requests: [...canvasRequests.values()], fixtureRequests,
+            commands: fixture.runtime.database.query('SELECT commandId,inputFingerprint,beforeRevision,beforeHash,afterRevision,status,afterHash,createdAt,updatedAt,(effect IS NOT NULL) AS hasEffect FROM canvas_commands WHERE canvasId=? ORDER BY rowid').all(canvasId)
+        }, null, 2));
+    } catch (error) {console.warn('Could not write save diagnostics', error);}
     if (socket?.readyState === WebSocket.OPEN) await Promise.race([cdp('Browser.close'), new Promise(ok => browser.once('exit', ok))]).catch(() => undefined);
     for (const request of pending.values()) clearTimeout(request.timer);
     socket?.close();

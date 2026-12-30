@@ -84,8 +84,9 @@ export function loadCanvas(id: string) {
 }
 
 export function saveCanvas(id: string, snapshot: CanvasSnapshot, command: {commandId: string; expectedDocumentRevision: number}) {
-    return request<{ updatedAt: number; documentRevision: number; commandId: string }>(`/api/canvases/${encodeURIComponent(id)}`, {
+    return request<{ updatedAt: number; documentRevision: number; commandId: string; document?: CanvasSnapshot }>(`/api/canvases/${encodeURIComponent(id)}`, {
         ...json({...snapshot, ...command}),
+        headers: {'Content-Type': 'application/json', 'X-Canvas-Reconcile': '1'},
         method: "PUT",
     });
 }

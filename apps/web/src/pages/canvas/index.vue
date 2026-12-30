@@ -283,8 +283,6 @@ import {readAssistantUi, updateAssistantUi} from './agent/assistantUi';
 import toonflowAgentButton from './agent/toonflowAgentButton.vue';
 import {agentContextKey} from './agent/agentContext';
 import {
-  initializeAgent,
-  readAgent,
   sendAgentCommand,
   addAgentNodeReference,
   addAgentFileReference,
@@ -340,34 +338,28 @@ import {
   planSelectionGroup,
   type ArrangeNode
 } from "./arrange";
-import {useCanvasHistory} from "./useCanvasHistory";
+import {useCanvasHistory} from './useCanvasHistory';
+import {useCanvasPersistence, canvasDocumentRevision} from './useCanvasPersistence';
+import {useAgentCanvasSync} from './useAgentCanvasSync';
+import {useProductionCanvasSync} from './useProductionCanvasSync';
+import {applyCanvasAcknowledgement, reconcileAcknowledgedNodes} from './canvasAcknowledgement';
 import {createHistoryDocument} from './historyDocument';
-import {loadCanvas, renameCanvas, saveCanvas, uploadMedia} from "../../api/canvas";
+import {loadCanvas, uploadMedia} from "../../api/canvas";
 import {migrateLegacyFrameReference} from "./frameReferences";
 import {canvasNodeActionsKey} from "./canvasContext";
 import {productionContextKey} from "./productionContext";
 import {
   createProjectCanvas,
   deleteCanvas,
-  getProduction,
-  getVideoReworks,
-  getControlledVideos,
   getProject,
-  updateProduction,
   listModels,
   type ModelRecord,
-  type ProductionState,
   type ProjectCanvas
 } from "../../api/workspace";
-import {syncControlledVideos} from '@h3-video/shared/generationTaskControls';
 import {reusableInputKind} from '@h3-video/shared/canvasInputs';
-import {syncVideoReworks} from "./videoReworkSync";
 import {openModelSetup} from "../../lib/modelSetup";
 import type {StoryboardPlan} from "../../api/storyboard";
 import type {AssistantShot} from "./shotEditing";
-import {productionIsWorking, syncProductionNodes} from "./productionSync";
-import {createSaveQueue} from "./saveQueue";
-import {uiStorage} from '../../lib/uiStorage';
 
 const props = withDefaults(defineProps<{
   canvasId: string;
@@ -504,20 +496,8 @@ const uploadInput = ref<HTMLInputElement>();
 const loaded = ref(false);
 const loading = ref(true);
 const loadError = ref("");
-const canvasSaveError = ref('');
-const recoveredCanvasDraft = ref<Awaited<ReturnType<typeof readPendingCanvasDraft>>>();
-async function readPendingCanvasDraft() {
-  const draft = await uiStorage.get('h3-canvas-pending-draft-v1');
-  return draft?.projectId === props.projectId && draft.canvasId === props.canvasId ? draft : undefined;
-}
-let documentRevision = 0;
-const pendingCanvasWrites = new Map<string, {snapshot: string; revision: number}>();
-const pendingCanvasDraftKey = 'h3-canvas-pending-draft-v1' as const;
-const saving = ref(false);
 const leaving = ref(false);
 let canvasDeleted = false;
-const dirty = ref(false);
-const saveStatus = ref<"saved" | "saving" | "dirty" | "error">("saved");
 const nameDraft = ref(props.canvasName);
 const tool = ref<"move" | "hand" | "select">("move");
 const activeView = ref<'canvas' | 'document'>('canvas');
@@ -535,9 +515,6 @@ const agentSections = computed(() => nodes.value.filter(node => node.data.agentM
     })));
 const assistantPanel = ref<InstanceType<typeof creationAssistant>>();
 const assetsVisible = ref(false);
-const production = ref<ProductionState | null>(null);
-let productionAppliedAt = 0;
-let productionRefreshing = false;
 const projectCanvases = ref<ProjectCanvas[]>([{id: props.canvasId, name: props.canvasName, updatedAt: Date.now()}]);
 const loadingCanvases = ref(false);
 // 画布元数据中包含可恢复制作任务所需的 storyboard；保存时必须保留这些字段。
@@ -546,9 +523,50 @@ const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
 const editingImage = ref<{ id: string; url: string }>();
-let persistedName = props.canvasName;
-let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let commitTimer: ReturnType<typeof setTimeout> | undefined;
+const persistence = useCanvasPersistence({
+  projectId: props.projectId, canvasId: props.canvasId, name: nameDraft, loaded,
+  read: () => persistedSnapshot(), isDeleted: () => canvasDeleted,
+  applyAcknowledged(submitted, saved) {
+    const acknowledged = applyCanvasAcknowledgement(submitted, JSON.parse(persistedSnapshot()), saved);
+    nodes.value = reconcileAcknowledgedNodes(nodes.value, acknowledged.nodes as CanvasNode[]);
+    const selected = new Set(edges.value.filter(edge => edge.selected).map(edge => edge.id));
+    edges.value = (acknowledged.edges as CanvasEdge[]).map(edge => ({...edge, selected: selected.has(edge.id)}));
+    documentMeta.value = {...acknowledged.meta};
+    return JSON.stringify(saved);
+  },
+  notifyError: message => ElMessage.error(message),
+  onRenamed(name) {
+    projectCanvases.value = projectCanvases.value.map(item => item.id === props.canvasId ? {...item, name} : item);
+    emit('rename', name);
+  },
+  async applyLoaded(latest) {
+    loaded.value = false;
+    nodes.value = (latest.nodes as CanvasNode[]).map(normalizeCanvasNode);
+    edges.value = latest.edges as CanvasEdge[];
+    documentMeta.value = {...latest.meta};
+    nameDraft.value = String(latest.meta?.name || props.canvasName);
+    await nextTick(); loaded.value = true; history.reset();
+  },
+  async beforeFlush() {
+    if (loadError.value) return false;
+    if (!await projectFileDrafts(props.projectId).saveAll()) {
+      ElMessage.error('项目文件还有未保存的修改，请先处理保存错误或文件冲突。');
+      return false;
+    }
+    if (commitTimer) {clearTimeout(commitTimer); commitTimer = undefined;}
+    if (loaded.value) history.commit();
+    return true;
+  }
+});
+const {error: canvasSaveError, recoveredDraft: recoveredCanvasDraft, saving, dirty, status: saveStatus,
+  save, commitName, loadLatest: loadLatestCanvas, downloadDraft: exportCanvasDraft,
+  downloadRecoveredDraft: downloadRecoveredCanvasDraft} = persistence;
+const retryCanvasSave = () => save(true);
+const flushSave = () => loadError.value || canvasDeleted ? Promise.resolve(true) : persistence.flushSave();
+const productionSync = useProductionCanvasSync({projectId: props.projectId, canvasId: props.canvasId,
+  nodes, loaded, isAgentProject: () => !!documentMeta.value.agentProject});
+const {state: production, refresh: refreshProduction} = productionSync;
 let clipboard: { nodes: StoredNode[]; edges: StoredEdge[] } | undefined;
 
 const addMenu = reactive({
@@ -702,75 +720,6 @@ const persistedSnapshot = () => JSON.stringify({
   viewport: {...flow.viewport.value},
   meta: {...Object.fromEntries(Object.entries(documentMeta.value).filter(([key]) => key !== 'writeCommit')), name: nameDraft.value.trim() || "未命名画布"},
 });
-function exportCanvasDraft() {
-  const url = URL.createObjectURL(new Blob([persistedSnapshot()], {type: 'application/json'}));
-  const link = document.createElement('a'); link.href = url; link.download = (nameDraft.value || 'canvas') + '-draft.json'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-function downloadRecoveredCanvasDraft() {
-  const draft = recoveredCanvasDraft.value; if (!draft) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(draft.document, null, 2)], {type: 'application/json'}));
-  const link = document.createElement('a'); link.href = url; link.download = draft.name + '-recovered-draft.json'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-async function retryCanvasSave() { await save(true); }
-async function loadLatestCanvas() {
-  try {
-    await uiStorage.set(pendingCanvasDraftKey, {version: 1, projectId: props.projectId, canvasId: props.canvasId,
-      commandId: crypto.randomUUID(), expectedDocumentRevision: documentRevision, name: nameDraft.value,
-      document: JSON.parse(persistedSnapshot()), updatedAt: Date.now()});
-    const latest = await loadCanvas(props.canvasId);
-    loaded.value = false;
-    nodes.value = (latest.nodes as CanvasNode[]).map(normalizeCanvasNode);
-    edges.value = latest.edges as CanvasEdge[];
-    documentMeta.value = {...latest.meta};
-    documentRevision = Number((latest.meta?.writeCommit as {documentRevision?: number} | undefined)?.documentRevision) || 0;
-    nameDraft.value = String(latest.meta?.name || props.canvasName);
-    pendingCanvasWrites.clear();
-    recoveredCanvasDraft.value = await readPendingCanvasDraft();
-    canvasSaveError.value = '';
-    await nextTick(); loaded.value = true; history.reset(); saveQueue.initialize(persistedSnapshot());
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '载入失败，草稿仍保留'); }
-}
-const saveQueue = createSaveQueue({
-  read: persistedSnapshot,
-  async write(snapshot, commandId) {
-    const document = JSON.parse(snapshot);
-    let pending = pendingCanvasWrites.get(commandId);
-    if (!pending) { pending = {snapshot, revision: documentRevision}; pendingCanvasWrites.set(commandId, pending); }
-    const content = JSON.parse(pending.snapshot);
-    const hadSaveError = !!canvasSaveError.value;
-    try {
-      const receipt = await saveCanvas(props.canvasId, content, {commandId, expectedDocumentRevision: pending.revision});
-      documentRevision = receipt.documentRevision;
-      canvasSaveError.value = '';
-      if (hadSaveError) await uiStorage.set(pendingCanvasDraftKey, null);
-    } catch (error) {
-      canvasSaveError.value = error instanceof Error ? error.message : '保存失败';
-      try { await uiStorage.set(pendingCanvasDraftKey, {version: 1, projectId: props.projectId, canvasId: props.canvasId, commandId, expectedDocumentRevision: pending.revision, name: content.meta?.name || nameDraft.value, document: JSON.parse(persistedSnapshot()), updatedAt: Date.now()}); } catch { /* The live page retains the full snapshot and offers a download even if local storage is disabled. */ }
-      throw error;
-    }
-    const name = document.meta.name as string;
-    if (name !== persistedName) {
-      await renameCanvas(props.canvasId, name);
-      persistedName = name;
-      projectCanvases.value = projectCanvases.value.map(item => item.id === props.canvasId ? {...item, name} : item);
-      emit("rename", name);
-    }
-    pendingCanvasWrites.delete(commandId);
-  },
-  onState(state) {
-    saving.value = state.status === "saving";
-    dirty.value = state.dirty;
-    saveStatus.value = state.status;
-  },
-  onError(error) {
-    canvasSaveError.value = error instanceof Error ? error.message : '保存失败';
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
-  },
-});
-
-const agentState = ref<AgentState>();
 const agentModels = ref<ModelRecord[]>([]);
 
 async function loadAgentModels() {
@@ -780,72 +729,32 @@ async function loadAgentModels() {
   }
 }
 
-const agentBusy = ref(false);
-const agentError = ref('');
 const assistantConversationId = ref('default');
-let agentTimer: ReturnType<typeof setInterval> | undefined, agentDisposed = false, agentRefreshVersion = 0;
-let agentRefreshPending: Promise<void> | undefined;
-
-async function initializeAssistant() {
-  agentError.value = '';
-  try {
-    await initializeAgent(props.projectId, props.canvasId);
-    await refreshAgent(true);
-  } catch (error) {
-    agentError.value = (error as Error).message;
+const agentSync = useAgentCanvasSync({projectId: props.projectId, canvasId: props.canvasId, loaded,
+  conversationId: assistantConversationId,
+  canApply: () => !dirty.value && !saving.value && !canvasSaveError.value && !nodes.value.some(node => node.dragging),
+  snapshotToken: persistence.snapshotToken,
+  async applyDocument(document) {
+    const selected = new Set(nodes.value.filter(node => node.selected).map(node => node.id));
+    const oldIds = nodes.value.map(node => node.id).join('|');
+    loaded.value = false;
+    nodes.value = (document.nodes as CanvasNode[]).map(node => ({...normalizeCanvasNode(node), selected: selected.has(node.id)}));
+    edges.value = document.edges as CanvasEdge[];
+    documentMeta.value = {...document.meta};
+    persistence.adoptRevision(canvasDocumentRevision(document));
+    await nextTick(); loaded.value = true; persistence.initialize(persistedSnapshot());
+    if (oldIds !== nodes.value.map(node => node.id).join('|')) history.reset();
+    scheduleAgentLayout();
   }
-}
-
-async function refreshAgent(force = false, replaceCanvas = false) {
-  if (!loaded.value || !force && agentBusy.value) return;
-  while (agentRefreshPending) {
-    if (!force) return;
-    await agentRefreshPending;
-  }
-  let finishRefresh!: () => void;
-  agentRefreshPending = new Promise<void>(resolve => {
-    finishRefresh = resolve;
-  });
-  const refreshVersion = agentRefreshVersion;
-  try {
-    const [state, document] = await Promise.all([readAgent(props.projectId, {
-      canvasId: props.canvasId,
-      conversationId: assistantConversationId.value
-    }), loadCanvas(props.canvasId)]);
-    if (agentDisposed || refreshVersion !== agentRefreshVersion) return;
-    agentState.value = state;
-    agentError.value = '';
-    if (!dirty.value && !saving.value && !canvasSaveError.value && !nodes.value.some(node => node.dragging)) {
-      const selected = new Set(nodes.value.filter(n => n.selected).map(n => n.id));
-      const oldIds = nodes.value.map(n => n.id).join('|');
-      loaded.value = false;
-      nodes.value = (document.nodes as CanvasNode[]).map(node => ({
-        ...normalizeCanvasNode(node),
-        selected: selected.has(node.id)
-      }));
-      edges.value = document.edges as CanvasEdge[];
-      documentMeta.value = {...document.meta};
-      documentRevision = Number((document.meta?.writeCommit as {documentRevision?: number} | undefined)?.documentRevision) || 0;
-      await nextTick();
-      loaded.value = true;
-      saveQueue.initialize(persistedSnapshot());
-      if (oldIds !== nodes.value.map(n => n.id).join('|')) history.reset();
-      scheduleAgentLayout();
-    }
-  } catch (error) {
-    if (force) agentError.value = (error as Error).message;
-  } finally {
-    agentRefreshPending = undefined;
-    finishRefresh();
-  }
-}
+});
+const {state: agentState, busy: agentBusy, error: agentError, refresh: refreshAgent, initialize: initializeAssistant} = agentSync;
 
 const removalRequests = new Map<string, string>();
 const controlRequests = new Map<string, AgentControlTarget>();
 
 async function agentCommand(action: string, body: unknown = {}) {
   if (agentBusy.value || !agentState.value) return false;
-  agentRefreshVersion++;
+  agentSync.invalidate();
   agentBusy.value = true;
   try {
     if (!await flushSave()) return false;
@@ -1229,25 +1138,6 @@ function applyImageEdit(result: ImageEditResult) {
   editingImage.value = undefined;
 }
 
-async function refreshProduction() {
-  if (documentMeta.value.agentProject) return;
-  if (!loaded.value || productionRefreshing) return;
-  productionRefreshing = true;
-  try {
-    const results = await Promise.allSettled([getProduction(props.projectId), getVideoReworks(props.canvasId), getControlledVideos(props.canvasId)]);
-    if (results[0].status === 'fulfilled') {
-      const state = results[0].value;
-      production.value = state?.canvasId === props.canvasId ? state : null;
-      productionAppliedAt = syncProductionNodes(nodes.value, production.value, productionAppliedAt);
-    }
-    if (results[1].status === 'fulfilled') syncVideoReworks(nodes.value, results[1].value);
-    if (results[2].status === 'fulfilled') syncControlledVideos(nodes.value, results[2].value);
-  } catch { /* 短暂断线保留当前结果，等待下次轮询。 */
-  } finally {
-    productionRefreshing = false;
-  }
-}
-
 async function refreshProjectCanvases() {
   loadingCanvases.value = true;
   try {
@@ -1315,14 +1205,13 @@ async function leaveCanvas() {
 
 async function startProductionAction(action: "start" | "resume" | "merge" | "remix" | "retry" | "regenerate", shotId?: string) {
   try {
-    production.value = await updateProduction(props.projectId, {canvasId: props.canvasId, action, shotId});
+    await productionSync.update(action, shotId);
   } catch (error) {
     if (["MODEL_SELECTION_REQUIRED", "MODEL_UNAVAILABLE"].includes((error as {
       errorCode?: string
     })?.errorCode || "")) openModelSetup("video");
     throw error;
   }
-  await refreshProduction();
 }
 
 async function mergeOrStart() {
@@ -1384,15 +1273,15 @@ onMounted(async () => {
     let requiresStoryboardLayout = false;
     let initializedFromProps = false;
     const document = await loadCanvas(props.canvasId);
-    recoveredCanvasDraft.value = await readPendingCanvasDraft().catch(() => undefined);
-    documentRevision = Number((document.meta?.writeCommit as {documentRevision?: number} | undefined)?.documentRevision) || 0;
+    await persistence.recoverDraft();
+    persistence.adoptRevision(canvasDocumentRevision(document));
     documentMeta.value = {...(document.meta ?? {})};
     nodes.value = ((document.nodes ?? []) as CanvasNode[]).map((storedNode) => {
       const node = normalizeCanvasNode(storedNode);
       if (node.style?.width !== storedNode.style?.width || node.data?.width !== storedNode.data?.width) seeded = true;
       return node;
     });
-    productionAppliedAt = Number(nodes.value.find((node) => node.type === "videoMerge")?.data.productionUpdatedAt) || 0;
+    productionSync.initializeWatermark();
     if (document.meta?.storyboard && documentMeta.value.storyboardCanvasLayoutVersion !== 1) {
       seeded = true;
       requiresStoryboardLayout = true;
@@ -1577,7 +1466,7 @@ onMounted(async () => {
     }
     history.reset();
     loaded.value = true;
-    saveQueue.initialize(seeded ? null : persistedSnapshot());
+    persistence.initialize(seeded ? null : persistedSnapshot());
     const imageCreation = documentMeta.value.imageCreation as { focusNodeId?: string; focused?: boolean } | undefined;
     if (imageCreation?.focusNodeId && !imageCreation.focused) {
       await waitForNodeMeasurements();
@@ -1591,9 +1480,7 @@ onMounted(async () => {
     agentVisible.value = assistantUi.visible ?? true;
     await initializeAssistant();
     scheduleAgentLayout();
-    agentTimer = setInterval(() => {
-      if (agentState.value) void refreshAgent();
-    }, 1500);
+    agentSync.start();
     await refreshProduction();
     if (props.initialFocusNodeId) {
       await waitForNodeMeasurements();
@@ -1601,17 +1488,13 @@ onMounted(async () => {
     }
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : "未知错误";
-    saveQueue.failLoading();
+    persistence.failLoading();
   } finally {
     loading.value = false;
   }
 });
 
-let productionTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => {
-  productionTimer = setInterval(() => void refreshProduction(), 3_000);
-  window.addEventListener('video-rework-changed', refreshProduction);
-});
+onMounted(() => productionSync.start(window));
 onMounted(() => {
   void refreshProjectCanvases();
 });
@@ -1624,9 +1507,10 @@ onBeforeUnmount(() => {
   composerResizeObserver?.disconnect();
   if (agentLayoutTimer) clearTimeout(agentLayoutTimer);
   agentResizeObserver?.disconnect();
-  agentDisposed = true;
+  agentSync.dispose();
+  productionSync.dispose();
+  persistence.dispose();
   window.removeEventListener('model-settings-changed', loadAgentModels);
-  window.removeEventListener('video-rework-changed', refreshProduction);
   window.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("keyup", onKeyup);
   window.removeEventListener("blur", resetTemporaryHand);
@@ -1634,10 +1518,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', scheduleComposerPosition);
   window.removeEventListener('scroll', scheduleComposerPosition, true);
   if (composerFrame) cancelAnimationFrame(composerFrame);
-  if (saveTimer) clearTimeout(saveTimer);
   if (commitTimer) clearTimeout(commitTimer);
-  if (productionTimer) clearInterval(productionTimer);
-  if (agentTimer) clearInterval(agentTimer);
   if (loaded.value && !leaving.value) void save();
 });
 
@@ -1649,42 +1530,8 @@ watch([nodes, edges], () => {
 
 watch([nodes, edges, nameDraft, documentMeta, () => flow.viewport.value], () => {
   if (!loaded.value) return;
-  saveQueue.changed();
-  if (dirty.value) scheduleSave();
+  persistence.changed();
 }, {deep: true});
-
-function scheduleSave() {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => void save(), 1200);
-}
-
-async function save(force = false): Promise<boolean> {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-  }
-  if (canvasDeleted) return true;
-  return saveQueue.save(force);
-}
-
-async function flushSave() {
-  if (loadError.value || canvasDeleted) return true;
-  if (!await projectFileDrafts(props.projectId).saveAll()) {
-    ElMessage.error('项目文件还有未保存的修改，请先处理保存错误或文件冲突。');
-    return false;
-  }
-  if (commitTimer) {
-    clearTimeout(commitTimer);
-    commitTimer = undefined;
-  }
-  if (loaded.value) history.commit();
-  return save(true);
-}
-
-async function commitName() {
-  nameDraft.value = nameDraft.value.trim() || "未命名画布";
-  if (nameDraft.value !== persistedName) await save(true);
-}
 
 defineExpose({flushSave});
 
@@ -2311,7 +2158,7 @@ function scheduleAgentLayout() {
 
 async function measureAgentLayout(force = false, groupIds?: string[]) {
   await waitForNodeMeasurements();
-  if (!loaded.value || agentDisposed || nodes.value.some(node => node.dragging)) return;
+  if (!loaded.value || agentSync.isDisposed() || nodes.value.some(node => node.dragging)) return;
   agentResizeObserver ||= new ResizeObserver(scheduleAgentLayout);
   workspace.value?.querySelectorAll('.vue-flow__node .nodeSkeleton').forEach(element => {
     if (!observedAgentElements.has(element)) {

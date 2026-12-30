@@ -66,3 +66,5 @@ bindCanvasAssets 的应用流程仍在管理器中：核对 Agent revision、运
 2. 先抽共享适配器类型，再逐个迁出供应商实现；modelMedia 继续拥有 requestId 幂等、输入快照、冻结文件、派发权限、未知提交和结果持久化，适配器不直接写画布或 Agent 状态。
 3. 复用 modelRequest、modelMedia、cloudVideoReference、任务控制和图片批次恢复测试，核对请求方法与正文、重试边界、错误脱敏和历史任务不重发；保持当前 API 与供应商协议。
 4. 模型边界稳定后再拆前端画布 composable（保存／草稿、助手刷新、production 同步），单独调查上述浏览器 smoke 的偶发保存冲突，避免把前后端多项行为改动混在同批。
+
+第五批已提取上述前端 composable，记录见 [第五批](2026-12-29-architecture-step5.md)。普通资产连续三轮未重现首轮 409；额外重做后台竞争单独记录并作为下一批，不以成功重跑宣称已修复。
