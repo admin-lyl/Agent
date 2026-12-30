@@ -92,6 +92,14 @@ export function legacyMediaTemplateWidth(type?: string): number | undefined {
 /** 把不认识的节点类型换成只读的外部节点，避免 Vue Flow 因缺少组件而不渲染。 */
 export function normalizeCanvasNode(node: CanvasNode): CanvasNode {
     if (specOf(node.type)) {
+        // Agent media is measured from its output. Old persisted card dimensions
+        // must not keep Vue Flow's outer node wider or taller than the preview.
+        if (node.data?.agentManaged && node.data.agentKind
+            && ['image', 'imageGeneration', 'videoGeneration', 'videoMerge'].includes(node.type || '')) {
+            const {width: _width, height: _height, ...style} = node.style ?? {};
+            const {width: _dataWidth, height: _dataHeight, ...data} = node.data;
+            return {...node, data, style: Object.keys(style).length ? style : undefined};
+        }
         const legacyWidth = legacyMediaTemplateWidth(node.type);
         const storedDataWidth = Number(node.data?.width);
         const storedDataHeight = Number(node.data?.height);

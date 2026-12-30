@@ -1573,7 +1573,7 @@ async function stopTracking() {
   position: relative;
   overflow: hidden;
   border-radius: 9px;
-  background: #10151d
+  background: transparent
 }
 
 .mediaCardEmpty {

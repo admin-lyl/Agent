@@ -144,6 +144,39 @@ test('loading the latest canvas does not wait for another draft read after resto
     persistence.dispose();
 });
 
+test('continuing after a latest-load keeps the recovery backup and edits the latest canvas', async () => {
+    const {useCanvasPersistence} = await import('../src/pages/canvas/useCanvasPersistence');
+    const {createUiStorage} = await import('../src/lib/uiStorage');
+    const local = new Map<string, string>();
+    const storage = createUiStorage({desktop: false, local: {
+        getItem: key => local.get(key) ?? null,
+        setItem: (key, value) => {local.set(key, value);},
+        removeItem: key => {local.delete(key);},
+    }});
+    let snapshot = JSON.stringify({nodes: ['local draft'], edges: [], viewport: {x: 0, y: 0, zoom: 1}, meta: {name: 'c'}});
+    const writes: {document: unknown; revision: number}[] = [];
+    const persistence = useCanvasPersistence({projectId: 'p', canvasId: 'c', name: ref('c'), read: () => snapshot,
+        loaded: ref(true), isDeleted: () => false, notifyError() {}, onRenamed() {},
+        applyLoaded: async value => {snapshot = JSON.stringify(value);},
+        api: {save: async (_id, document, command) => {writes.push({document, revision: command.expectedDocumentRevision}); return {documentRevision: 6};},
+            rename: async () => {}, load: async () => ({nodes: ['latest'], edges: [], viewport: {x: 0, y: 0, zoom: 1}, meta: {name: 'c', writeCommit: {documentRevision: 5}}})},
+        storage: {get: () => storage.get('h3-canvas-pending-draft-v1'), set: value => storage.set('h3-canvas-pending-draft-v1', value)}});
+    persistence.adoptRevision(4); persistence.initialize(snapshot);
+    try {
+        await persistence.loadLatest();
+        expect(persistence.recoveredDraft.value?.document.nodes).toEqual(['local draft']);
+        persistence.dismissRecoveredDraft();
+        expect(persistence.recoveredDraft.value).toBeUndefined();
+        expect(JSON.parse(snapshot).nodes).toEqual(['latest']);
+        snapshot = snapshot.replace('latest', 'edited latest');
+        expect(await persistence.save()).toBe(true);
+        expect(writes).toEqual([{document: {nodes: ['edited latest'], edges: [], viewport: {x: 0, y: 0, zoom: 1}, meta: {name: 'c', writeCommit: {documentRevision: 5}}}, revision: 5}]);
+        expect((await storage.get('h3-canvas-pending-draft-v1'))?.document.nodes).toEqual(['local draft']);
+        await persistence.recoverDraft();
+        expect(persistence.recoveredDraft.value?.document.nodes).toEqual(['local draft']);
+    } finally {persistence.dispose();}
+});
+
 test('production refresh ignores results after disposal', async () => {
     const {useProductionCanvasSync} = await import('../src/pages/canvas/useProductionCanvasSync');
     const reworks = deferred<any>();

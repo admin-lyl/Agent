@@ -1,6 +1,5 @@
 <template>
   <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" media-bleed media-adaptive
-                :media-borderless="!canBrowseBatch"
                 :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']"
                 :status-timing="currentTiming" :status-timing-status="currentTimingStatus" bottom-panel-mode="manual"
                 bottom-panel-label="编辑" v-model:panel-open="panelOpen">
@@ -803,15 +802,14 @@ async function stopTracking() {
 .imageMediaCard {
   position: relative;
   overflow: hidden;
-  background: #111720
+  background: transparent
 }
 
 .imageMediaCard > img {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px);
+  max-width: 100%;
   object-fit: contain
 }
 
@@ -819,9 +817,9 @@ async function stopTracking() {
   position: relative;
   display: block;
   box-sizing: border-box;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
-  padding: 0 10px 10px 0
+  padding: 0
 }
 
 .imageStackSheet {
@@ -829,10 +827,9 @@ async function stopTracking() {
   inset: 0 10px 10px 0;
   z-index: calc(var(--stack-index) + 1);
   overflow: hidden;
-  border: 1px solid #ffffffbb;
+  border: 0;
   border-radius: 10px;
-  background: #f5f5f3;
-  box-shadow: 0 7px 18px #0004;
+  background: transparent;
   transform: translate(calc((2 - var(--stack-index)) * 7px), calc((2 - var(--stack-index)) * 5px));
   transition: transform .16s ease;
   pointer-events: none
@@ -842,7 +839,7 @@ async function stopTracking() {
   position: relative;
   inset: auto;
   display: block;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
   transform: none
 }
@@ -855,10 +852,9 @@ async function stopTracking() {
 }
 
 .imageStackSheet.front img {
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px)
+  max-width: 100%
 }
 
 .imageBatchTrigger {

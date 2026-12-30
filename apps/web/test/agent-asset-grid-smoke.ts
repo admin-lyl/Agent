@@ -133,7 +133,14 @@ const gridMetrics = `(() => {
   const ys = [...new Set(rects.map(rect => rect.y))].sort((a, b) => a - b);
   return { count: nodes.length, xs, ys, rows: ys.map(y => rects.filter(rect => rect.y === y).length),
     loaded: rects.every(rect => rect.image.naturalWidth > 0),
-    borderless: nodes.every(node => getComputedStyle(node.querySelector('.contentCard')).borderColor === 'rgba(0, 0, 0, 0)'),
+    borderless: nodes.every(node => getComputedStyle(node.querySelector('.contentCard')).borderTopWidth === '0px'),
+    previewLongEdge: Math.min(...nodes.map(node=>{const image=node.querySelector('.agentMedia img');return Math.max(image.offsetWidth,image.offsetHeight);})),
+    mediaFit: nodes.every(node => {
+      const media=node.querySelector('.agentMedia'), image=media.querySelector('img');
+      return Math.abs(media.offsetWidth-image.offsetWidth)<=1 && Math.abs(media.offsetHeight-image.offsetHeight)<=1
+        && Math.abs(image.offsetWidth/image.offsetHeight-image.naturalWidth/image.naturalHeight)<.03
+        && getComputedStyle(media).backgroundColor==='rgba(0, 0, 0, 0)';
+    }),
     maxWidth: Math.max(0, ...rects.map(rect => rect.width)),
     groupHeight: document.querySelector('.vue-flow__node[data-id=${JSON.stringify(assetGroupId)}]')?.getBoundingClientRect().height,
   };
@@ -172,6 +179,8 @@ try {
     assert.equal(desktop.xs.length, 3, JSON.stringify(desktop));
     assert.deepEqual(desktop.rows, [3, 3, 3, 3]);
     assert(desktop.borderless, 'asset previews have no card border');
+    assert(desktop.previewLongEdge>=350, 'Agent previews are enlarged');
+    assert(desktop.mediaFit, 'Agent media fills the preview without empty side panels: '+JSON.stringify(desktop));
     assert(desktop.groupHeight < 1000, JSON.stringify(desktop));
     const beforeArrange = await evaluate(arrangementMetrics);
     const beforeStored = await api(`/api/canvases/${canvasId}`);
@@ -203,6 +212,7 @@ try {
     await until(`!window.__agentGridReload && ${gridMetrics}.count === 12 && ${gridMetrics}.loaded && ${gridMetrics}.ys.length === 4`, 'grid restored after reload');
     const restored = await evaluate(gridMetrics);
     assert.equal(restored.xs.length, 3);
+    assert(restored.mediaFit, 'Agent media remains fitted after reload: '+JSON.stringify(restored));
     assert.deepEqual(restored.rows, [3, 3, 3, 3]);
     const afterReloadStored = await api(`/api/canvases/${canvasId}`);
     assert.deepEqual(afterReloadStored.nodes.find((node: any) => node.id === manualGroupId).position, savedArrange.nodes.find((node: any) => node.id === manualGroupId).position);
@@ -210,6 +220,7 @@ try {
     await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 900, deviceScaleFactor: 1, mobile: false});
     await until(`${gridMetrics}.count === 12 && ${gridMetrics}.ys.length === 4`, 'grid at narrow viewport');
     const narrow = await evaluate(`({ ...${gridMetrics}, viewportWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth })`);
+    assert(narrow.mediaFit, 'Agent media stays fitted at narrow viewport: '+JSON.stringify(narrow));
     assert(narrow.documentWidth <= narrow.viewportWidth, JSON.stringify(narrow));
     await screenshot('narrow-390');
     assert.deepEqual(errors, []);

@@ -100,16 +100,17 @@ async function applyFile(file: File) {
 
 .assetMedia {
   overflow: hidden;
-  background: var(--el-fill-color-darker)
+  background: transparent
 }
 
-.assetMedia video {
+.assetMedia :deep(video) {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px);
-  object-fit: contain
+  max-width: 100%;
+  max-height: none;
+  object-fit: contain;
+  background: transparent
 }
 
 .assetMedia.empty {

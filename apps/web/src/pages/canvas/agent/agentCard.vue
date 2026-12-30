@@ -973,7 +973,7 @@ const crypto = window.crypto;
 .agentMedia {
   position: relative;
   overflow: hidden;
-  background: #111720
+  background: transparent
 }
 
 .agentMedia.failed {
@@ -982,11 +982,12 @@ const crypto = window.crypto;
 
 .agentMedia > img, .agentMedia :deep(.videoResultPreview>img), .agentMedia :deep(.videoResultPreview>video) {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px);
-  object-fit: contain
+  max-width: 100%;
+  max-height: none;
+  object-fit: contain;
+  background: transparent
 }
 
 .agentMediaEmpty {

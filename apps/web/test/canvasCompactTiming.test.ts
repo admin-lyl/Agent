@@ -95,3 +95,27 @@ test('precise badge follows persisted timing and does not invent a start time', 
     expect(generationPreciseDurationLabel({elapsedMs: 65340, finishedAt: 9999}, 'succeeded')).toBe('生成耗时 1分5.3秒');
     expect(generationPreciseDurationLabel({createdAt: 1000}, 'running', 2000)).toBeUndefined();
 });
+
+
+test('Agent media drops obsolete outer card dimensions while retaining its layout and result', () => {
+    for (const [type, agentKind] of [['image', 'reference'], ['imageGeneration', 'asset'], ['imageGeneration', 'image'], ['videoGeneration', 'video'], ['videoMerge', 'film']]) {
+        const saved = {
+            id: 'old-agent-' + agentKind, type, position: {x: 410, y: 76}, parentNode: 'scene',
+            style: {width: '420px', height: '180px', zIndex: '2'},
+            data: {label: 'Agent media', agentKind, agentManaged: true, width: 420, height: 180,
+                layoutMode: 'manual', layoutSize: {width: 420, height: 180}, url: '/result.png'}
+        } as CanvasNode;
+        const loaded = normalizeCanvasNode(saved);
+        expect(loaded.style).toEqual({zIndex: '2'});
+        expect(loaded.data.width).toBeUndefined();
+        expect(loaded.data.height).toBeUndefined();
+        expect(loaded.data.url).toBe('/result.png');
+        expect(loaded.position).toEqual(saved.position);
+        expect(loaded.parentNode).toBe('scene');
+        expect(loaded.data.layoutMode).toBe('manual');
+        expect(saved.style.width).toBe('420px');
+    }
+    const script = normalizeCanvasNode({id: 'script', type: 'storyboardShot', position: {x: 0, y: 0},
+        style: {width: '280px'}, data: {label: 'script', agentKind: 'shot', agentManaged: true, width: 280}} as CanvasNode);
+    expect(script.style?.width).toBe('280px');
+});

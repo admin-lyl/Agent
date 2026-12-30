@@ -114,15 +114,14 @@ async function applyFile(file: File) {
 
 .assetMedia {
   overflow: hidden;
-  background: var(--el-fill-color-darker)
+  background: transparent
 }
 
 .assetMedia img {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px);
+  max-width: 100%;
   object-fit: contain
 }
 

@@ -186,10 +186,15 @@
         <el-button size="small" @click="exportCanvasDraft">下载草稿</el-button>
         <el-button size="small" :disabled="saving" @click="loadLatestCanvas">保留草稿并载入最新版本</el-button>
       </div>
-      <div v-else-if="recoveredCanvasDraft" class="canvasError" role="alert">
-        <strong>发现上次未保存的画布草稿</strong>
-        <span>已打开磁盘最新版本。下载草稿后可核对并保留需要的内容。</span>
-        <el-button size="small" @click="downloadRecoveredCanvasDraft">下载上次草稿</el-button>
+      <div v-else-if="recoveredCanvasDraft" class="canvasDraftNotice" role="status">
+        <div class="canvasDraftNoticeContent">
+          <strong>发现上次未保存的画布草稿</strong>
+          <span>已打开磁盘最新版本，可以继续编辑。旧草稿仍保留，可下载核对。</span>
+          <div class="canvasDraftNoticeActions">
+            <el-button size="small" @click="downloadRecoveredCanvasDraft">下载上次草稿</el-button>
+            <el-button size="small" @click="dismissRecoveredCanvasDraft">继续编辑</el-button>
+          </div>
+        </div>
       </div>
 
       <canvasContextMenu
@@ -491,14 +496,10 @@ function scheduleComposerPosition() {
       top: `${Math.round(Math.max(safeTop, rect.top - toolbarHeight - 18))}px`,
       maxWidth: `${Math.round(safeRight - safeLeft)}px`,
     };
-    const height = Math.min(surface.scrollHeight || 280, Math.max(0, safeBottom - safeTop));
-    const below = rect.bottom + 12;
-    const above = rect.top - height - 12;
-    const top = below + height <= safeBottom ? below : above >= safeTop ? above
-        : Math.max(safeTop, safeBottom - height);
+    const top = rect.bottom + 12;
     composerPosition.value = {
       left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${Math.round(width)}px`,
-      maxHeight: `${Math.round(Math.max(0, safeBottom - top))}px`,
+      maxHeight: `${Math.round(safeBottom - safeTop)}px`,
     };
     composerPositionReady.value = true;
   });
@@ -579,7 +580,7 @@ const persistence = useCanvasPersistence({
 });
 const {error: canvasSaveError, recoveredDraft: recoveredCanvasDraft, saving, dirty, status: saveStatus,
   save, commitName, loadLatest: loadLatestCanvas, downloadDraft: exportCanvasDraft,
-  downloadRecoveredDraft: downloadRecoveredCanvasDraft} = persistence;
+  downloadRecoveredDraft: downloadRecoveredCanvasDraft, dismissRecoveredDraft: dismissRecoveredCanvasDraft} = persistence;
 const retryCanvasSave = () => save(true);
 const flushSave = () => loadError.value || canvasDeleted ? Promise.resolve(true) : persistence.flushSave();
 const productionSync = useProductionCanvasSync({projectId: props.projectId, canvasId: props.canvasId,
@@ -2987,6 +2988,46 @@ function resetTemporaryHand() {
 .canvasError strong {
   color: var(--el-color-danger);
   font-size: 14px;
+}
+
+.canvasDraftNotice {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.canvasDraftNoticeContent {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+  padding: 14px 16px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 10px;
+  background: var(--h3-surface);
+  box-shadow: var(--el-box-shadow-light);
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.canvasDraftNoticeContent strong {
+  color: var(--el-color-warning);
+  font-size: 14px;
+}
+
+.canvasDraftNoticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.canvasDraftNoticeActions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .spinner {

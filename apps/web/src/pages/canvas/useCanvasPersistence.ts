@@ -89,6 +89,7 @@ export function useCanvasPersistence(options: Options) {
         adoptRevision(value: number) {revision = value;},
         snapshotToken: () => revision + ':' + options.read(),
         async recoverDraft() {recoveredDraft.value = await readDraft().catch(() => undefined);},
+        dismissRecoveredDraft() {recoveredDraft.value = undefined;},
         downloadDraft: () => download(options.read(), (options.name.value || 'canvas') + '-draft.json'),
         downloadRecoveredDraft() {const value = recoveredDraft.value; if (value) download(JSON.stringify(value.document, null, 2), value.name + '-recovered-draft.json');},
         async commitName() {options.name.value = options.name.value.trim() || '未命名画布'; if (options.name.value !== persistedName) await save(true);}};

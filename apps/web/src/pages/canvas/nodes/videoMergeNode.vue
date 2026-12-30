@@ -454,7 +454,7 @@ async function merge() {
 .mergeMediaCard {
   position: relative;
   overflow: hidden;
-  background: #111720
+  background: transparent
 }
 
 .mergeMediaEmpty {

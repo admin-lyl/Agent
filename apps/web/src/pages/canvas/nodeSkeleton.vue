@@ -45,7 +45,7 @@
         <el-button v-if="$slots.detail" text :icon="IconHistory" @click="detailsOpen = true">历史与详情</el-button>
       </div>
     </Teleport>
-    <div class="cardContainer">
+    <div ref="mediaContainer" class="cardContainer" @load.capture="measureMedia" @loadedmetadata.capture="measureMedia">
       <el-card class="contentCard" :class="{ selected: nodeSelected }" shadow="never"
                :body-style="{ padding: '8px', ...(size.height ? { minHeight: `${Math.max(0, size.height - 28)}px` } : {}) }">
         <slot/>
@@ -117,7 +117,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, inject, onBeforeUnmount, ref, shallowRef, watch} from "vue";
+import {computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch} from "vue";
 import {Handle, Position, useVueFlow, type Connection} from "@vue-flow/core";
 import {IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash, IconHistory} from "@tabler/icons-vue";
 import {specOf, type H3NodeData, type NodeType} from "./nodeSpecs";
@@ -178,8 +178,31 @@ const hasUserSizedWidth = computed(() => {
       && Math.abs(savedWidth - (legacyWidth || spec.value.width)) > 1;
 });
 const autoMediaSize = computed(() => !!props.mediaAdaptive && !hasUserSizedWidth.value);
+const mediaContainer = ref<HTMLElement>();
+const mediaRatio = ref(0);
+function measureMedia() {
+  const media = mediaContainer.value?.querySelector<HTMLImageElement | HTMLVideoElement>(
+      '.assetMedia img, .assetMedia video, .agentMedia > img, .imageMediaCard > img, .imageStackSheet.front img, .videoResultPreview > img, .videoResultPreview > video');
+  if (!media) return;
+  const width = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+  const height = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+  if (width > 0 && height > 0) mediaRatio.value = width / height;
+}
+watch(() => props.data.url, () => {
+  mediaRatio.value = 0;
+  void nextTick(measureMedia);
+}, {immediate: true});
+const previewRatio = computed(() => {
+  if (mediaRatio.value > 0) return mediaRatio.value;
+  const metadata = props.data.mediaMetadata;
+  if (metadata?.status === 'ready' && metadata.width > 0 && metadata.height > 0) return metadata.width / metadata.height;
+  const [width, height] = String(props.data.params?.ratio || '16:9').split(':').map(Number);
+  return width > 0 && height > 0 ? width / height : 16 / 9;
+});
 const nodeStyle = computed(() => autoMediaSize.value
-    ? {width: 'fit-content', maxWidth: 'min(72vw, 180px)'}
+    ? {width: props.data.url
+        ? 'min(72vw, 360px, calc(min(56vh, 360px) * ' + previewRatio.value + '))'
+        : 'min(72vw, 320px)'}
     : {width: `${size.value.width}px`, ...(size.value.height ? {height: `${size.value.height}px`} : {})});
 const bottomPanelOpen = defineModel<boolean>('panelOpen', {default: false});
 watch(nodeSelected, selected => {
@@ -505,14 +528,14 @@ function finishResize() {
 }
 
 .nodeSkeleton.borderlessMedia .contentCard {
-  border-color: transparent;
+  border: 0;
   background: transparent;
   box-shadow: none
 }
 
 .nodeSkeleton.borderlessMedia.selected .contentCard {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px
+  outline: none;
+  box-shadow: none
 }
 
 .nodeSkeleton.mediaBleed :deep(.el-card__body) {
@@ -529,7 +552,7 @@ function finishResize() {
 
 .nodeSkeleton.mediaUserSized :deep(.assetMedia img), .nodeSkeleton.mediaUserSized :deep(.assetMedia video), .nodeSkeleton.mediaUserSized :deep(.imageMediaCard>img), .nodeSkeleton.mediaUserSized :deep(.imageStackSheet.front img), .nodeSkeleton.mediaUserSized :deep(.videoResultPreview>img), .nodeSkeleton.mediaUserSized :deep(.videoResultPreview>video) {
   max-width: 100%;
-  max-height: min(68vh, 560px)
+  max-height: none
 }
 
 .nodeSkeleton.mediaBleed .statusTiming {

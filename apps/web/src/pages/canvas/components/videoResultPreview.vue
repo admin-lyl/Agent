@@ -127,17 +127,16 @@ onBeforeUnmount(() => {
   width: auto;
   height: auto;
   overflow: hidden;
-  background: #080b10
+  background: transparent
 }
 
 .videoResultPreview > img, .videoResultPreview > video {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: min(100%, 160px);
-  max-height: min(48vh, 130px);
+  max-width: 100%;
   object-fit: contain;
-  background: #080b10
+  background: transparent
 }
 
 .posterPlay {
