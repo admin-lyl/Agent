@@ -166,8 +166,8 @@ try {
     const projectId = canvasPath.split('/')[3], canvasId = canvasPath.split('/')[5];
     assert(projectId && canvasId);
     await click('.emptyActions .emptyAction');
-    await until(`!!(${visible('.nodeComposer .nodeTextArea')})`, 'composer');
-    await fill('.nodeComposer .nodeTextArea', '离开之前必须保存');
+    await until(`!!(${visible('.nodeComposer .promptEditor textarea')})`, 'composer');
+    await fill('.nodeComposer .promptEditor textarea', '离开之前必须保存');
     await click('.canvasTopbar button');
     await path('/app/home');
     await evaluate('history.back()');
@@ -187,9 +187,9 @@ try {
     passed.push('Canvas deep links canonicalize legacy URLs and project entries; browser back and refresh recover saved content and preserve desktop mode');
 
     await click('.vue-flow__node-text');
-    await until(`!!(${visible('.nodeComposer .nodeTextArea')})`, 'composer reopen');
+    await until(`!!(${visible('.nodeComposer .promptEditor textarea')})`, 'composer reopen');
     await evaluate(`window.originalRouteFetch=window.fetch;window.fetch=(...args)=>String(args[0])==='/api/canvases/${canvasId}'&&args[1]?.method==='PUT'?Promise.resolve(new Response(JSON.stringify({message:'fixture save refused'}),{status:503,headers:{'Content-Type':'application/json'}})):window.originalRouteFetch(...args)`);
-    await fill('.nodeComposer .nodeTextArea', '保存失败时保留页面');
+    await fill('.nodeComposer .promptEditor textarea', '保存失败时保留页面');
     await click('.canvasTopbar button');
     await until("document.body.innerText.includes('fixture save refused')||document.body.innerText.includes('保存失败')", 'failed save');
     assert.equal(await evaluate('location.pathname'), canvasPath);
