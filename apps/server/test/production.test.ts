@@ -2,11 +2,64 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/production";
+import { copySingleShotOutput, createProductionManager, type ProductionShot } from "../src/modules/production/production";
+import { writeProjectAsset } from "../src/modules/project/projectAssets";
 
 const temporaryDirectories: string[] = [];
 const originalH3Url = process.env.H3_BASE_URL;
 let comfyServer: ReturnType<typeof Bun.serve> | undefined;
+
+test('pausing while production prepares a media request prevents its dispatch', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'h3-production-dispatch-')); temporaryDirectories.push(directory);
+  const project = { id: 'guard-project', name: 'Guard', directory };
+  const canvas = { id: 'guard-canvas', file: join(directory, 'canvas.json') };
+  writeFileSync(canvas.file, JSON.stringify({ nodes: [{ id: 'video', type: 'videoGeneration', data: {
+    shotId: 'shot', videoPrompt: 'paper boat', modelId: 'cloud', targetDuration: 5, params: { duration: 5 }
+  } }], edges: [] }));
+  let entered!: () => void, release!: () => void, posts = 0;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const media = { submit: async (_input: unknown, control?: { beforeDispatch?: () => void }) => {
+    entered(); await waiting; control?.beforeDispatch?.(); posts++;
+    return { jobId: 'never', status: 'failed', assets: [] };
+  }, findByRequestId: () => undefined };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {},
+    media: media as never, resolveModel: () => ({ id: 'cloud', duration: 5 }) });
+  manager.start(project, canvas);
+  await ready; manager.pause(project, true); release();
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(5);
+  expect(posts).toBe(0);
+  expect(manager.read(project)?.status).toBe('paused');
+});
+
+test('production resolves current ordered canvas images and text, and retry retains those inputs', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'h3-production-inputs-')); temporaryDirectories.push(directory);
+  const project = { id: 'project', name: 'References', directory }, canvas = { id: 'canvas', file: join(directory, 'canvas.json') };
+  const doc = { nodes: [
+    { id: 'first', type: 'image', data: { label: 'first', url: '/first.png' } },
+    { id: 'last', type: 'image', data: { label: 'last', url: '/last.png' } },
+    { id: 'text', type: 'text', data: { label: 'motion', text: 'slow pan' } },
+    { id: 'video', type: 'videoGeneration', data: { shotId: 'shot', videoPrompt: 'person', referenceMode: 'live', referenceOrder: ['["last","image"]', '["first","image"]'], params: { duration: 5 } } },
+  ], edges: [
+    { source: 'first', sourceHandle: 'image', target: 'video', targetHandle: 'image' },
+    { source: 'last', sourceHandle: 'image', target: 'video', targetHandle: 'image' },
+    { source: 'text', sourceHandle: 'text', target: 'video', targetHandle: 'prompt' },
+  ] };
+  writeFileSync(canvas.file, JSON.stringify(doc));
+  const requests: any[] = [], jobs = new Map<string, any>();
+  const media = { submit: async (input: any) => { requests.push(input); const job = { jobId: `job-${requests.length}`, status: 'failed', error: 'fixture stop', assets: [] }; jobs.set(job.jobId, job); return job; }, get: (id: string) => jobs.get(id), refresh: async (id: string) => jobs.get(id) };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {}, media: media as never, resolveModel: () => ({ id: 'cloud', duration: 5 }) });
+  manager.start(project, canvas);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests[0]).toMatchObject({ firstFrame: { url: '/last.png' }, lastFrame: { url: '/first.png' }, freezeReferences: true });
+  expect(requests[0].prompt).toContain('slow pan');
+  doc.nodes[0]!.data.url = '/changed.png'; writeFileSync(canvas.file, JSON.stringify(doc));
+  manager.retry(project);
+  for (let i = 0; i < 100 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].lastFrame).toEqual(requests[0].lastFrame);
+  expect(requests[1].clientRequestId).not.toBe(requests[0].clientRequestId);
+});
 
 test("retrying a confirmed failed media job creates a new request instead of reusing the failed job", async () => {
   const directory = mkdtempSync(join(tmpdir(), "h3-production-retry-"));
@@ -34,6 +87,48 @@ test("retrying a confirmed failed media job creates a new request instead of reu
   expect(requests).toHaveLength(2);
   expect(requests[1]).not.toBe(requests[0]);
 });
+
+test("retry resumes at the failed shot, keeps completed media, and rejects duplicate and stale retry requests", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "h3-production-resume-"));
+  temporaryDirectories.push(directory);
+  const project = { id: "retry-project", name: "Retry", directory };
+  const canvas = { id: "retry-canvas", file: join(directory, "canvas.json") };
+  writeFileSync(canvas.file, JSON.stringify({ nodes: [], edges: [] }));
+  const bytes = Buffer.from("0000ftypisom-completed-shot");
+  const first = await writeProjectAsset(directory, canvas.id, "node-1", "first.mp4", bytes);
+  const second = await writeProjectAsset(directory, canvas.id, "node-2", "second.mp4", bytes);
+  const url = (path: string) => `/api/projects/${project.id}/assets?path=${encodeURIComponent(path)}`;
+  const shots = [
+    { id: "shot-1", nodeId: "node-1", number: 1, title: "已完成", status: "done", url: url(first), versions: [{ id: "original", url: url(first) }], input: { prompt: "first", duration: 5 } },
+    { id: "shot-2", nodeId: "node-2", number: 2, title: "失败镜头", status: "failed", jobId: "old-failed", error: "Unknown error", input: { prompt: "second", duration: 5 } },
+    { id: "shot-3", nodeId: "node-3", number: 3, title: "后续镜头", status: "pending", input: { prompt: "third", duration: 5 } },
+  ];
+  writeFileSync(join(directory, "production.json"), JSON.stringify({ projectId: project.id, canvasId: canvas.id, title: "Retry", status: "failed", shots, merge: { status: "pending" }, createdAt: 100, updatedAt: 200, progress: 28 }));
+  const requests: Array<{ nodeId: string; clientRequestId: string }> = [];
+  const jobs = new Map<string, any>([["old-failed", { jobId: "old-failed", status: "failed", error: "Unknown error", assets: [] }]]);
+  const media = {
+    submit: async (input: { nodeId: string; clientRequestId: string }) => {
+      requests.push(input);
+      // Fail the last mock shot so this test exercises the queue without invoking FFmpeg merging.
+      const job = { jobId: `retry-${requests.length}`, modelId: "mock", status: input.nodeId === "node-2" ? "succeeded" : "failed", assets: input.nodeId === "node-2" ? [{ url: url(second) }] : [], error: input.nodeId === "node-3" ? "mock last-shot failure" : undefined };
+      jobs.set(job.jobId, job); return job;
+    },
+    get: (id: string) => jobs.get(id), refresh: async (id: string) => jobs.get(id),
+  };
+  const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {}, media: media as never,
+    extractTailFrame: async (_source, target) => writeFileSync(target, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) });
+  manager.retry(project, 200);
+  expect(() => manager.retry(project, 200)).toThrow("请勿重复重试");
+  for (let i = 0; i < 150 && manager.hasPendingWork(); i++) await Bun.sleep(20);
+  expect(requests.map(request => request.nodeId)).toEqual(["node-2", "node-3"]);
+  const state = manager.read(project)!;
+  expect(state.shots[0]).toMatchObject({ status: "done", url: url(first), versions: shots[0]!.versions });
+  expect(readFileSync(join(directory, first))).toEqual(bytes);
+  expect(state.shots[1]).toMatchObject({ status: "done", url: url(second), previousJobIds: ["old-failed"] });
+  expect(jobs.get("old-failed").status).toBe("failed");
+  expect(() => manager.retry(project, 200)).toThrow("任务状态已更新");
+  expect(requests).toHaveLength(2);
+});
 afterEach(() => {
   comfyServer?.stop(true);
   comfyServer = undefined;
@@ -43,6 +138,96 @@ afterEach(() => {
 });
 
 describe("project production", () => {
+  test("assistant production only selects and synchronizes its own shots and merge node on a mixed canvas", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-assistant-production-scope-"));
+    temporaryDirectories.push(directory);
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    const project = { id: "project", name: "Mixed canvas", directory };
+    const clip = (name: string) => `/api/model/output?filename=${name}.mp4&subfolder=H3-Video&type=output`;
+    const manualNodes = [
+      { id: "manual-video", type: "videoGeneration", position: { x: 100, y: 200 }, data: {
+        shotId: "manual-shot", status: "done", videoPrompt: "manual prompt", url: clip("manual"),
+        productionManaged: false, tailFrameCandidateUrl: "/manual-tail.png", params: { duration: 5 },
+      } },
+      { id: "manual-merge", type: "videoMerge", data: { label: "Manual cut", status: "done", url: clip("manual-cut"), shotOrder: ["manual-shot"] } },
+      { id: "note", type: "text", data: { text: "Keep this note" } },
+    ];
+    const document = {
+      nodes: [...manualNodes,
+        { id: "assistant-video-1", type: "videoGeneration", data: { agentManaged: true, shotId: "assistant-1", shotNumber: 1, status: "done", videoPrompt: "first", url: clip("first"), params: { duration: 5 } } },
+        { id: "assistant-video-2", type: "videoGeneration", data: { agentManaged: true, shotId: "assistant-2", shotNumber: 2, status: "done", videoPrompt: "second", url: clip("second"), params: { duration: 5 } } },
+        { id: "assistant-merge", type: "videoMerge", data: { agentManaged: true, label: "Assistant cut", agentOutput: { width: 1280, height: 720, fps: 24 } } },
+      ],
+      edges: [{ id: "manual-link", source: "manual-video", target: "manual-merge" }],
+      meta: { agentProject: { projectId: project.id }, storyboard: { title: "Manual storyboard", shots: [{ id: "manual-shot", videoPrompt: "manual" }] } },
+    };
+    writeFileSync(canvas.file, JSON.stringify(document));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    const scope = { shotIds: ["assistant-2", "assistant-1"], mergeNodeId: "assistant-merge", output: { width: 720, height: 1280, fps: 30 } };
+    const state = manager.create(project, canvas, undefined, scope);
+    expect(state.shots.map(shot => shot.id)).toEqual(scope.shotIds);
+    expect(state.shots.every(shot => shot.status === "done")).toBe(true);
+    expect(state.agentOutput).toEqual(scope.output);
+    expect(manager.read(project)?.canvasScope).toEqual({ shotIds: scope.shotIds, mergeNodeId: scope.mergeNodeId });
+    let saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.slice(0, manualNodes.length)).toEqual(manualNodes);
+    expect(saved.edges).toEqual(document.edges);
+    expect(saved.meta).toEqual(document.meta);
+    expect(saved.nodes.find((node: any) => node.id === scope.mergeNodeId).data.shotOrder).toEqual(scope.shotIds);
+
+    state.status = "done";
+    state.merge = { status: "done", output: clip("assistant-cut") };
+    manager.syncCanvas(canvas, state);
+    saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.slice(0, manualNodes.length)).toEqual(manualNodes);
+    expect(saved.nodes.find((node: any) => node.id === scope.mergeNodeId).data.url).toBe(clip("assistant-cut"));
+    expect(() => manager.create(project, canvas, undefined, { ...scope, shotIds: ["assistant-1", "missing"] })).toThrow("助手合成目标");
+    expect(() => manager.create(project, canvas, undefined, { ...scope, shotIds: ["assistant-1", "assistant-1"] })).toThrow("助手合成目标");
+    expect(JSON.parse(readFileSync(canvas.file, "utf8"))).toEqual(saved);
+    const managedNodes = saved.nodes.slice(manualNodes.length);
+    const ordinary = manager.create(project, canvas);
+    expect(ordinary.shots.map(shot => shot.id)).toEqual(["manual-shot"]);
+    expect(ordinary.canvasScope).toEqual({ shotIds: ["manual-shot"], mergeNodeId: "manual-merge" });
+    expect(ordinary.agentOutput).toBeUndefined();
+    expect(JSON.parse(readFileSync(canvas.file, "utf8")).nodes.slice(manualNodes.length)).toEqual(managedNodes);
+  });
+
+  test("ordinary canvas keeps its selected portrait delivery ratio and framing on the production state", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-production-format-"));
+    temporaryDirectories.push(directory);
+    const project = { id: "format-project", name: "Portrait", directory };
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    writeFileSync(canvas.file, JSON.stringify({ nodes: [
+      { id: "shot", type: "videoGeneration", data: { shotId: "shot-1", videoPrompt: "sample", targetDuration: 5,
+        params: { ratio: "16:9", duration: 5 }, videoFit: "contain", cropX: 0.2, cropY: 0.7 } },
+      { id: "merge", type: "videoMerge", data: { outputRatio: "9:16", videoFit: "cover" } },
+    ], edges: [] }));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    const state = manager.create(project, canvas);
+    expect(state.agentOutput).toEqual({ width: 720, height: 1280, fps: 24 });
+    expect(state.shots[0]?.framing).toEqual({ fitMode: "contain", cropX: 0.2, cropY: 0.7 });
+    const saved = JSON.parse(readFileSync(canvas.file, "utf8"));
+    expect(saved.nodes.find((node: any) => node.id === "merge").data.deliveryOutput).toEqual(state.agentOutput);
+  });
+
+  test("an existing agent canvas uses its saved output size and respects an edited delivery ratio", () => {
+    const directory = mkdtempSync(join(tmpdir(), "h3-agent-format-"));
+    temporaryDirectories.push(directory);
+    const project = { id: "agent-format-project", name: "Agent", directory };
+    const canvas = { id: "canvas", file: join(directory, "canvas.json") };
+    const document = { nodes: [
+      { id: "shot", type: "videoGeneration", data: { shotId: "shot-1", videoPrompt: "sample", targetDuration: 5,
+        params: { ratio: "9:16", duration: 5 }, videoFit: "cover" } },
+      { id: "merge", type: "videoMerge", data: { agentOutput: { width: 768, height: 1366, fps: 24 } } },
+    ], meta: { agentProject: true }, edges: [] };
+    writeFileSync(canvas.file, JSON.stringify(document));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch() {} });
+    expect(manager.create(project, canvas).agentOutput).toEqual({ width: 768, height: 1366, fps: 24 });
+    document.nodes[1]!.data.outputRatio = "16:9";
+    writeFileSync(canvas.file, JSON.stringify(document));
+    expect(manager.create(project, canvas).agentOutput).toEqual({ width: 1280, height: 720, fps: 24 });
+  });
+
   test("builds an ordered queue from the edited canvas, reuses completed shots, and syncs node status", () => {
     const directory = mkdtempSync(join(tmpdir(), "h3-production-"));
     temporaryDirectories.push(directory);
@@ -177,6 +362,25 @@ describe("project production", () => {
 
     const saved = JSON.parse(readFileSync(canvas.file, "utf8")) as { nodes: Array<{ type: string; data: Record<string, unknown> }> };
     expect(saved.nodes.find((node) => node.type === "videoMerge")?.data).toMatchObject({ label: "成片输出", totalShots: 1 });
+  });
+
+  test('uses the chosen resolution for the generated shot and final film', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'h3-production-resolution-'));
+    temporaryDirectories.push(directory);
+    const project = { id: 'resolution-project', name: '分辨率', directory };
+    const canvas = { id: 'resolution-canvas', file: join(directory, 'canvas.json') };
+    writeFileSync(canvas.file, JSON.stringify({
+      nodes: [
+        { id: 'video', type: 'videoGeneration', data: { shotId: 'shot-1', videoPrompt: '海边', params: { ratio: '16:9', duration: 5, resolution: '720p' } } },
+        { id: 'merge', type: 'videoMerge', data: { outputRatio: '16:9', outputResolution: '1080p' } },
+      ], edges: [], meta: { storyboard: { title: '海边', ratio: '16:9', shots: [] } },
+    }));
+    const manager = createProductionManager({ findProject: () => project, findCanvas: () => canvas, touch: () => undefined,
+      resolveModel: (_id, _projectId, _duration, _requested, params) => ({ id: 'video-model', duration: 5, resolution: params?.resolution }) });
+    const state = manager.create(project, canvas);
+    expect(state.shots[0]?.input.resolution).toBe('720p');
+    expect(state.agentOutput).toEqual({ width: 1920, height: 1080, fps: 24 });
+    expect(state.shots[0]?.modelId).toBe('video-model');
   });
 
   test("rejects a final-cut duration longer than the generated clip", () => {

@@ -1,47 +1,35 @@
 <template>
   <nodeSkeleton
-    :id="id"
-    :data="data"
-    :selected="selected"
-    node-type="video"
-    :detail="data.mediaName ? '已选择' : ''">
-    <div class="mediaArea" :class="{ empty: !data.url }" @dragover.prevent @drop.prevent="dropFile">
-      <video v-if="data.url" :src="data.url" controls preload="metadata" />
-      <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">
-        <IconVideoPlus :size="22" aria-hidden="true" />
-        <span>上传视频</span>
-        <small>支持拖入 MP4 / WEBM / MOV</small>
-      </button>
-      <div v-if="!data.url" class="libraryEntry">
-        <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
-      </div>
-      <el-input
-        v-if="data.url"
-        v-model="data.mediaName"
-        class="fileName nodrag nopan"
-        size="small"
-        placeholder="视频名称"
-        @pointerdown.stop />
+      :id="id"
+      :data="data"
+      :selected="selected"
+      node-type="video" media-bleed media-adaptive
+      :detail="data.mediaName ? '已选择' : ''">
+    <div class="assetMedia" :class="{ empty: !data.url }" @dragover.prevent.stop @drop.prevent.stop="dropFile">
+      <videoMedia v-if="data.url" :src="data.url"/>
+      <button v-else class="uploadPlaceholder" type="button" @click.stop="pick">＋ 上传视频 / 从素材库选择</button>
+      <el-button v-if="!data.url" text :icon="IconFolders" class="nodrag nopan" @click.stop="pickFromLibrary">从素材库选择</el-button>
     </div>
-    <div class="nodeFooter">
-      <span class="footerHint">{{ statusText[data.status ?? "idle"] }}</span>
-      <div class="footerActions">
-        <el-button text size="small" :icon="IconFolders" @click.stop="pickFromLibrary">素材库</el-button>
-        <el-button text size="small" :loading="uploading" @click.stop="pick">更换</el-button>
-      </div>
-    </div>
-    <input ref="fileInput" class="hiddenInput" type="file" accept="video/*" @change="onFileChange" />
+    <template #top>
+      <videoFramePreview v-if="data.url && data.projectId" :project-id="data.projectId" :source-url="data.url" :canvas-id="data.canvasId" :node-id="id" :label="data.label"/>
+
+      <el-button text :icon="IconFolders" @click.stop="pickFromLibrary">从素材库选择</el-button>
+      <el-button text :loading="uploading" @click.stop="pick">替换视频</el-button>
+    </template>
+    <input ref="fileInput" class="hiddenInput" type="file" accept="video/*" @change="onFileChange"/>
   </nodeSkeleton>
 </template>
 
 <script setup lang="ts">
-import { inject, ref } from "vue";
-import { ElMessage } from "element-plus";
-import { IconFolders, IconVideoPlus } from "@tabler/icons-vue";
-import { uploadMedia } from "../canvasApi";
-import { statusText, type H3NodeData } from "../nodeSpecs";
-import { canvasNodeActionsKey } from "../canvasContext";
+import {inject, ref} from "vue";
+import {ElMessage} from "element-plus";
+import {IconFolders, IconVideoPlus} from "@tabler/icons-vue";
+import {uploadMedia} from "../../../api/canvas";
+import {statusText, type H3NodeData} from "../nodeSpecs";
+import {canvasNodeActionsKey} from "../canvasContext";
 import nodeSkeleton from "../nodeSkeleton.vue";
+import videoMedia from '../../../components/media/videoMedia.vue';
+import videoFramePreview from '../../../components/media/videoFramePreview.vue';
 
 const props = defineProps<{ id: string; data: H3NodeData; selected?: boolean }>();
 const actions = inject(canvasNodeActionsKey, undefined);
@@ -63,6 +51,7 @@ async function onFileChange(event: Event) {
 }
 
 async function dropFile(event: DragEvent) {
+  event.stopPropagation();
   const file = event.dataTransfer?.files?.[0];
   if (!file) return;
   if (!file.type.startsWith("video/")) return ElMessage.warning("请拖入视频文件");
@@ -89,6 +78,51 @@ async function applyFile(file: File) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.assetComposer {
+  display: grid;
+  gap: 8px;
+  min-height: 36px
+}
+
+.emptyAssetActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px
+}
+
+.emptyAssetActions small {
+  color: var(--el-text-color-secondary);
+  font-size: 10px
+}
+
+.assetMedia {
+  overflow: hidden;
+  background: transparent
+}
+
+.assetMedia :deep(video) {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  max-height: none;
+  object-fit: contain;
+  background: transparent
+}
+
+.assetMedia.empty {
+  display: grid;
+  place-items: center;
+  min-width: min(180px, 60vw);
+  min-height: 118px
+}
+
+.assetMedia .uploadPlaceholder {
+  height: 100%;
+  border: 0
 }
 
 .mediaArea video {

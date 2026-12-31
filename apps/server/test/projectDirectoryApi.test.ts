@@ -51,6 +51,17 @@ afterEach(async () => {
 });
 
 describe("project directory API", () => {
+  test("previewing an ordinary folder as a project creates no lock directory", async () => {
+    const folder = join(dataDirectory, 'ordinary-folder');
+    mkdirSync(folder, { recursive: true });
+    const response = await fetch(`${baseUrl}/api/projects/open`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ directory: folder })
+    });
+    expect(response.status).toBe(409);
+    expect(existsSync(join(folder, '.agent'))).toBe(false);
+  });
+
   test("listing projects is read-only and does not scan the default directory", async () => {
     projectFolder(join(dataDirectory, "workspace"), "copied-project", "copied-project");
 

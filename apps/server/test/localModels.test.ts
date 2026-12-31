@@ -4,12 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startServer, type ServerRuntime } from "../src/runtime";
-import { downloadFile } from "../src/localModels/download";
-import { evaluateHardware, parseNvidiaGpus } from "../src/localModels/hardware";
-import { localModelPackages } from "../src/localModels/catalog";
-import { launchOwned } from "../src/localModels/process";
-import type { LocalModelDependencies } from "../src/localModels/manager";
-import type { LocalHardware, LocalModelInstallation, LocalModelPackage } from "../src/localModels/types";
+import { downloadFile } from "../src/modules/localModels/download";
+import { evaluateHardware, parseNvidiaGpus } from "../src/modules/localModels/hardware";
+import { localModelPackages } from "../src/modules/localModels/catalog";
+import { launchOwned } from "../src/modules/localModels/process";
+import type { LocalModelDependencies } from "../src/modules/localModels/manager";
+import type { LocalHardware, LocalModelInstallation, LocalModelPackage } from "../src/modules/localModels/types";
 
 let directory: string, runtime: ServerRuntime, remote: ReturnType<typeof Bun.serve>;
 let downloaded: number, prepared: number, launched: number, networkMode: "fast" | "slow";
@@ -73,7 +73,7 @@ test("insufficient hardware fails before downloading, and the app remains usable
   expect(result.status).toBe(400); expect(result.message).toContain("32 GB");
   expect((await request("/api/local-models")).data.installations).toEqual([]);
   expect(downloaded).toBe(0); expect(prepared).toBe(0);
-  expect((await request("/api/projects", { name: "Still editable" })).status).toBe(201);
+  expect((await request("/api/projects", { name: "Still editable", directory })).status).toBe(201);
 });
 
 test("installation verifies files without auto-starting; start registers a stable model; stop keeps files", async () => {

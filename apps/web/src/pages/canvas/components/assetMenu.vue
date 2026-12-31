@@ -1,29 +1,29 @@
 <template>
   <Teleport to="body">
     <div
-      v-if="visible && entry"
-      ref="panel"
-      class="canvasMenuPanel assetMenu"
-      :style="{ left: `${left}px`, top: `${top}px` }"
-      role="menu"
-      :aria-label="entry.name"
-      @pointerdown.stop
-      @contextmenu.prevent>
+        v-if="visible && entry"
+        ref="panel"
+        class="canvasMenuPanel assetMenu"
+        :style="{ left: `${left}px`, top: `${top}px` }"
+        role="menu"
+        :aria-label="entry.name"
+        @pointerdown.stop
+        @contextmenu.prevent>
       <div class="menuTitle" dir="auto">{{ entry.name }}</div>
       <button
-        v-if="entry.type === 'file' && canInsert"
-        class="menuItem"
-        type="button"
-        role="menuitem"
-        @click="emit('command', 'insert')">
+          v-if="entry.type === 'file' && canInsert"
+          class="menuItem"
+          type="button"
+          role="menuitem"
+          @click="emit('command', 'insert')">
         <span>插入到画布</span>
       </button>
       <button
-        v-if="entry.type === 'file' && canSelect"
-        class="menuItem"
-        type="button"
-        role="menuitem"
-        @click="emit('command', 'pick')">
+          v-if="entry.type === 'file' && canSelect"
+          class="menuItem"
+          type="button"
+          role="menuitem"
+          @click="emit('command', 'pick')">
         <span>选择这个素材</span>
       </button>
       <button class="menuItem" type="button" role="menuitem" @click="emit('command', 'rename')">
@@ -33,14 +33,14 @@
         <span>移动到…</span>
       </button>
       <button
-        v-if="entry.type === 'file'"
-        class="menuItem"
-        type="button"
-        role="menuitem"
-        @click="emit('command', 'download')">
+          v-if="entry.type === 'file'"
+          class="menuItem"
+          type="button"
+          role="menuitem"
+          @click="emit('command', 'download')">
         <span>下载</span>
       </button>
-      <div class="menuDivider" />
+      <div class="menuDivider"/>
       <button class="menuItem danger" type="button" role="menuitem" @click="emit('command', 'delete')">
         <span>删除</span>
       </button>
@@ -49,8 +49,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import type { AssetEntry } from "../../../lib/assetApi";
+import {computed, nextTick, ref, watch} from "vue";
+import type {AssetEntry} from "../../../api/assets";
 
 const props = defineProps<{
   visible: boolean;
@@ -76,12 +76,12 @@ function place(x: number, y: number) {
 }
 
 watch(
-  () => props.visible,
-  async (visible) => {
-    if (!visible) return;
-    await nextTick();
-    place(props.x, props.y);
-  },
+    () => props.visible,
+    async (visible) => {
+      if (!visible) return;
+      await nextTick();
+      place(props.x, props.y);
+    },
 );
 
 watch([() => props.x, () => props.y], ([x, y]) => place(x, y));

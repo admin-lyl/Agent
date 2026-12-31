@@ -1,10 +1,11 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { startServer, type ServerRuntime } from "../src/runtime";
-import { createModelStore, type ModelStore } from "../src/modelStore";
-import { connectionPresets } from "../src/modelPresets";
+import { createModelStore, type ModelStore } from "../src/modules/models/modelStore";
+import { connectionPresets } from "../src/modules/models/modelPresets";
 
 let directory: string, runtime: ServerRuntime, store: ModelStore, remote: ReturnType<typeof Bun.serve>;
 let generated: number, qwenAttempts: number;
@@ -37,7 +38,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
+async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {body=await fixtureCanvasCommand(runtime.url,path,body,method);
   const response = await fetch(runtime.url + path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...await response.json() };
 }
@@ -49,6 +50,27 @@ function qwen(overrides: Record<string, unknown> = {}) {
   return input({ presetId: "qwen-storyboard", baseUrl: `${remote.url}qwen`, modelKey: "qwen-storyboard", ...overrides });
 }
 const save = (body: unknown) => request("/api/settings/setup/connection", body);
+
+test('quick setup never reuses another deployment location', async () => {
+  const first = await save(input());
+  store.saveProvider({ ...first.data.provider, models: undefined, location: 'self-hosted', credentialAction: 'keep' }, first.data.provider.id);
+  const saved = await save(input());
+  expect(saved.status).toBe(200);
+  expect(saved.data.provider.id).not.toBe(first.data.provider.id);
+  expect(store.provider(first.data.provider.id).location).toBe('self-hosted');
+});
+
+test('quick setup retries reject headers, deployment or protocol changes without rebinding requests', async () => {
+  for (const change of [{ headers: { 'X-Project': 'later-project' } }, { location: 'self-hosted' }, { providerType: 'different-protocol' }]) {
+    const body = input({ baseUrl: `${remote.url}replay-${crypto.randomUUID()}` });
+    const first = await save(body);
+    store.saveProvider({ ...first.data.provider, models: undefined, ...change, credentialAction: 'keep' }, first.data.provider.id);
+    const before = store.provider(first.data.provider.id);
+    expect(await save(body)).toMatchObject({ status: 409, errorCode: 'IDEMPOTENCY_CONFLICT' });
+    expect(store.provider(first.data.provider.id)).toEqual(before);
+    expect(runtime.database.query('SELECT providerId FROM model_setup_requests WHERE requestId=?').get(body.requestId)).toEqual({ providerId: before.id });
+  }
+});
 
 test("reopening quick setup reuses IDs, names, timeout, route parameters and disabled state", async () => {
   const first = await save(input());
@@ -73,7 +95,7 @@ test("historical Qwen duplicates remain referenced while quick setup prefers the
     return store.addModel(id, { displayName: "Qwen", modelKey: "qwen-storyboard", routes: [{ taskType: "text", adapterType: "local-qwen-storyboard" }] }, `model-${id}`);
   });
   store.saveDefaults({ text: models[2]!.id, textMode: "model" });
-  const project = (await request("/api/projects", { name: "Preserve model references" })).data;
+  const project = (await request("/api/projects", { name: "Preserve model references", directory })).data;
   store.saveDefaults({ text: models[1]!.id }, project.id);
   const canvas = { nodes: [{ id: "text", type: "text", position: { x: 0, y: 0 }, data: { text: "Keep selection", modelId: models[0]!.id } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   expect((await request(`/api/canvases/${project.firstCanvas.id}`, canvas, "PUT")).status).toBe(200);

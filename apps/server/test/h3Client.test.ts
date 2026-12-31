@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createH3Client } from "../src/h3Client";
+import { createH3Client } from "../src/modules/models/h3Client";
 
 const originalUrl = process.env.H3_BASE_URL;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -76,6 +76,32 @@ function mockComfy(options: { ram?: number; history?: object; historyStatus?: nu
 }
 
 describe("local H3 integration", () => {
+  test('connects both first and last images and recovers only the same frame pair', async () => {
+    const queue: any = { queue_running: [], queue_pending: [] };
+    const info = { ...nodes, MiniMaxH3ImageToVideo: { input: { optional: { first_frame: ['IMAGE', {}], last_frame: ['IMAGE', {}] } } } };
+    const { client, submitted } = mockComfy({ info, queue, history: {} });
+    const input = { prompt: 'smooth transition', firstFrame: { filename: 'first.png' }, lastFrame: { filename: 'last.png', subfolder: 'frames' } };
+    expect((await client.health()).supportsLastFrame).toBe(true);
+    await client.submitVideo(input);
+    const graph = submitted[0]!.prompt;
+    expect(graph['9'].inputs.first_frame).toEqual(['19', 0]); expect(graph['9'].inputs.last_frame).toEqual(['20', 0]);
+    expect(graph['20']).toEqual({ class_type: 'LoadImage', inputs: { image: 'frames/last.png' } });
+    queue.queue_pending.push([1, 'two-frame-job', graph]);
+    expect(await client.recoverVideo(input)).toMatchObject({ promptId: 'two-frame-job' });
+    expect(await client.recoverVideo({ ...input, lastFrame: { filename: 'changed.png' } })).toBeNull();
+    expect(await client.recoverVideo({ ...input, lastFrame: undefined })).toBeNull();
+    graph['9'].inputs.last_frame = ['19', 0];
+    expect(await client.recoverVideo(input)).toBeNull();
+  });
+
+  test('an older H3 node rejects a last frame without silently dropping it', async () => {
+    const { client, submitted } = mockComfy();
+    expect((await client.health()).supportsLastFrame).toBe(false);
+    await expect(client.submitVideo({ prompt: 'test', firstFrame: { filename: 'first.png' }, lastFrame: { filename: 'last.png' } })).rejects.toThrow('尚不支持尾帧');
+    expect(submitted).toHaveLength(0);
+    await client.submitVideo({ prompt: 'test', firstFrame: { filename: 'first.png' } });
+    expect(submitted).toHaveLength(1);
+  });
   test("submits and cancels only the caller-specified ComfyUI task id", async () => {
     const { client, submitted, cancelled } = mockComfy();
     const promptId = "4f1df2b0-e2be-4a52-9d8a-a66860d9c6fb";
@@ -129,6 +155,14 @@ describe("local H3 integration", () => {
     const output = await client.output(result.file, "bytes=0-3");
     expect(output.status).toBe(206);
     expect(await output.text()).toBe("test");
+  });
+
+  test('uses a selected local H3 resolution in the submitted ComfyUI graph', async () => {
+    const { client, submitted } = mockComfy();
+    await client.submitVideo({ prompt: 'resolution check', ratio: '16:9', resolution: '720p' });
+    expect(submitted[0]!.prompt['9'].inputs).toMatchObject({ width: 1280, height: 736 });
+    await expect(client.submitVideo({ prompt: 'too large', ratio: '16:9', resolution: '1080p' })).rejects.toThrow('不支持');
+    expect(submitted).toHaveLength(1);
   });
 
   test("uploads a stable reference image and passes it to MiniMax H3 as the first frame", async () => {

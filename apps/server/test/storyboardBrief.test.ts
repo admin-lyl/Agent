@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "../src/storyboardBrief";
+import { buildStoryboardPlanningBrief, distributeShotDurations, modelDurationFor, parseStoryboardBrief } from "../src/modules/storyboard/storyboardBrief";
 
 describe("structured storyboard brief", () => {
   test("keeps explicit settings and timeline shots", () => {

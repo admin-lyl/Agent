@@ -2,36 +2,37 @@
   <aside v-if="visible" class="assetLibrary" aria-label="素材库" @dblclick.stop @contextmenu.prevent>
     <header class="libraryHeader">
       <div class="libraryTitle">
-        <IconFolders :size="16" aria-hidden="true" />
+        <IconFolders :size="16" aria-hidden="true"/>
         <strong>素材库</strong>
         <span class="libraryCount">{{ fileCount }} 个素材</span>
       </div>
-      <el-button text size="small" :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="close" />
+      <el-button text size="small" :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="close"/>
     </header>
 
     <div class="libraryToolbar">
       <div class="searchField">
-        <IconSearch :size="14" aria-hidden="true" />
+        <IconSearch :size="14" aria-hidden="true"/>
         <input
-          v-model="query"
-          class="searchInput"
-          placeholder="搜索素材"
-          aria-label="搜索素材"
-          spellcheck="false"
-          @keydown.esc.stop="query = ''" />
+            v-model="query"
+            class="searchInput"
+            placeholder="搜索素材"
+            aria-label="搜索素材"
+            spellcheck="false"
+            @keydown.esc.stop="query = ''"/>
         <button v-if="query" class="clearSearch" type="button" aria-label="清空搜索" @click="query = ''">
-          <IconX :size="12" />
+          <IconX :size="12"/>
         </button>
       </div>
       <el-button
-        text
-        :icon="IconUpload"
-        title="本地上传"
-        aria-label="本地上传"
-        :loading="uploading"
-        :disabled="loading"
-        @click="fileInput?.click()" />
-      <el-button text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="loading" @click="startCreateFolder" />
+          text
+          :icon="IconUpload"
+          title="本地上传"
+          aria-label="本地上传"
+          :loading="uploading"
+          :disabled="loading"
+          @click="fileInput?.click()"/>
+      <el-button text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="loading"
+                 @click="startCreateFolder"/>
     </div>
 
     <div v-if="pickKinds" class="pickBar">
@@ -40,10 +41,11 @@
     </div>
 
     <div class="libraryPath" :title="root">
-      <IconFolder :size="13" aria-hidden="true" />
+      <IconFolder :size="13" aria-hidden="true"/>
       <span>{{ currentFolderLabel }}</span>
-      <span class="librarySpacer" />
-      <el-button text size="small" :icon="IconRefresh" title="刷新素材库" aria-label="刷新素材库" :loading="loading" @click="refresh" />
+      <span class="librarySpacer"/>
+      <el-button text size="small" :icon="IconRefresh" title="刷新素材库" aria-label="刷新素材库" :loading="loading"
+                 @click="refresh"/>
     </div>
 
     <div class="libraryBody">
@@ -53,50 +55,54 @@
       </div>
       <el-scrollbar v-else class="libraryScroll">
         <div
-          v-for="row in rows"
-          :key="row.entry.path"
-          class="assetRow"
-          :class="{
+            v-for="row in rows"
+            :key="row.entry.path"
+            class="assetRow"
+            :class="{
             active: row.entry.type === 'directory' && row.entry.path === currentPath,
             file: row.entry.type === 'file',
             picked: picked.has(row.entry.path),
           }"
-          :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
-          :draggable="row.entry.type === 'file'"
-          :title="row.entry.name"
-          @click="onRowClick(row.entry, $event)"
-          @dblclick.stop="onRowDoubleClick(row.entry)"
-          @contextmenu.prevent.stop="openEntryMenu($event, row.entry)"
-          @dragstart.stop="onDragStart($event, row.entry)">
-          <span v-if="row.entry.type === 'directory'" class="twisty" aria-hidden="true" @click.stop="toggleFolder(row.entry.path)">
-            <IconChevronRight v-if="!isExpanded(row.entry.path)" :size="14" />
-            <IconChevronDown v-else :size="14" />
+            :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
+            :draggable="row.entry.type === 'file'"
+            :title="row.entry.name"
+            @click="onRowClick(row.entry, $event)"
+            @dblclick.stop="onRowDoubleClick(row.entry)"
+            @contextmenu.prevent.stop="openEntryMenu($event, row.entry)"
+            @dragstart.stop="onDragStart($event, row.entry)">
+          <span v-if="row.entry.type === 'directory'" class="twisty" aria-hidden="true"
+                @click.stop="toggleFolder(row.entry.path)">
+            <IconChevronRight v-if="!isExpanded(row.entry.path)" :size="14"/>
+            <IconChevronDown v-else :size="14"/>
           </span>
-          <span v-else class="twistySpacer" aria-hidden="true" />
+          <span v-else class="twistySpacer" aria-hidden="true"/>
           <span class="assetIcon">
-            <IconFolder v-if="row.entry.type === 'directory'" :size="16" />
-            <img v-else-if="assetKind(row.entry.name) === 'image'" :src="assetReadUrl(row.entry.path)" alt="" loading="lazy" />
-            <IconMovie v-else-if="assetKind(row.entry.name) === 'video'" :size="16" />
-            <IconMusic v-else-if="assetKind(row.entry.name) === 'audio'" :size="16" />
-            <IconFile v-else :size="16" />
+            <IconFolder v-if="row.entry.type === 'directory'" :size="16"/>
+            <img v-else-if="assetKind(row.entry.name) === 'image'" :src="assetReadUrl(row.entry.path)" alt=""
+                 loading="lazy"/>
+            <IconMovie v-else-if="assetKind(row.entry.name) === 'video'" :size="16"/>
+            <IconMusic v-else-if="assetKind(row.entry.name) === 'audio'" :size="16"/>
+            <IconFile v-else :size="16"/>
           </span>
-          <span v-if="row.entry.type === 'file'" class="pickedMark" :class="{ on: picked.has(row.entry.path) }" aria-hidden="true">
-            <IconCheck v-if="picked.has(row.entry.path)" :size="11" />
+          <span v-if="row.entry.type === 'file'" class="pickedMark" :class="{ on: picked.has(row.entry.path) }"
+                aria-hidden="true">
+            <IconCheck v-if="picked.has(row.entry.path)" :size="11"/>
           </span>
           <span class="assetName" dir="auto">{{ row.entry.name }}</span>
           <span v-if="row.entry.type === 'file'" class="assetMeta">{{ formatAssetSize(row.entry.size) }}</span>
           <button
-            v-if="canPick(row.entry)"
-            class="pickButton"
-            type="button"
-            @click.stop="pick(row.entry)">选择</button>
+              v-if="canPick(row.entry)"
+              class="pickButton"
+              type="button"
+              @click.stop="pick(row.entry)">选择
+          </button>
           <el-button
-            class="moreButton"
-            text
-            :icon="IconDots"
-            :aria-label="`更多 ${row.entry.name}`"
-            title="更多操作"
-            @click.stop="openEntryMenu($event, row.entry)" />
+              class="moreButton"
+              text
+              :icon="IconDots"
+              :aria-label="`更多 ${row.entry.name}`"
+              title="更多操作"
+              @click.stop="openEntryMenu($event, row.entry)"/>
         </div>
       </el-scrollbar>
     </div>
@@ -113,63 +119,65 @@
       <span class="libraryRoot" :title="root">{{ root }}</span>
     </footer>
 
-    <input ref="fileInput" class="hiddenInput" type="file" multiple aria-label="选择本地素材" :disabled="uploading" @change="onUploadChange" />
+    <input ref="fileInput" class="hiddenInput" type="file" multiple aria-label="选择本地素材" :disabled="uploading"
+           @change="onUploadChange"/>
   </aside>
 
   <assetMenu
-    :visible="menu.visible"
-    :x="menu.x"
-    :y="menu.y"
-    :entry="menu.entry"
-    :can-insert="!pickKinds"
-    :can-select="!!pickKinds && !!menu.entry && canPick(menu.entry)"
-    @command="onMenuCommand"
-    @close="menu.visible = false" />
+      :visible="menu.visible"
+      :x="menu.x"
+      :y="menu.y"
+      :entry="menu.entry"
+      :can-insert="!pickKinds"
+      :can-select="!!pickKinds && !!menu.entry && canPick(menu.entry)"
+      @command="onMenuCommand"
+      @close="menu.visible = false"/>
 
   <el-image-viewer
-    v-if="preview && preview.kind === 'image'"
-    teleported
-    :z-index="2600"
-    :url-list="[assetReadUrl(preview.path)]"
-    :initial-index="0"
-    hide-on-click-modal
-    @close="preview = undefined" />
+      v-if="preview && preview.kind === 'image'"
+      teleported
+      :z-index="2600"
+      :url-list="[assetReadUrl(preview.path)]"
+      :initial-index="0"
+      hide-on-click-modal
+      @close="preview = undefined"/>
 
   <el-dialog
-    v-if="preview && preview.kind === 'video'"
-    :model-value="true"
-    :title="preview.name"
-    width="min(880px, calc(100vw - 32px))"
-    :z-index="2600"
-    append-to-body
-    destroy-on-close
-    @closed="preview = undefined">
-    <video class="previewVideo" :src="assetReadUrl(preview.path)" controls autoplay playsinline preload="auto" />
+      v-if="preview && preview.kind === 'video'"
+      :model-value="true"
+      :title="preview.name"
+      width="min(880px, calc(100vw - 32px))"
+      :z-index="2600"
+      append-to-body
+      destroy-on-close
+      @closed="preview = undefined">
+    <video class="previewVideo" :src="assetReadUrl(preview.path)" controls autoplay playsinline preload="auto"/>
   </el-dialog>
 
   <el-dialog
-    v-if="preview && preview.kind === 'audio'"
-    :model-value="true"
-    :title="preview.name"
-    width="min(520px, calc(100vw - 32px))"
-    :z-index="2600"
-    append-to-body
-    destroy-on-close
-    @closed="preview = undefined">
-    <audio class="previewAudio" :src="assetReadUrl(preview.path)" controls autoplay preload="auto" />
+      v-if="preview && preview.kind === 'audio'"
+      :model-value="true"
+      :title="preview.name"
+      width="min(520px, calc(100vw - 32px))"
+      :z-index="2600"
+      append-to-body
+      destroy-on-close
+      @closed="preview = undefined">
+    <audio class="previewAudio" :src="assetReadUrl(preview.path)" controls autoplay preload="auto"/>
   </el-dialog>
 
   <el-dialog
-    v-model="saveVisible"
-    title="保存到素材库"
-    width="min(520px, calc(100vw - 32px))"
-    :z-index="2600"
-    append-to-body
-    destroy-on-close
-    :close-on-click-modal="false">
+      v-model="saveVisible"
+      title="保存到素材库"
+      width="min(520px, calc(100vw - 32px))"
+      :z-index="2600"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false">
     <el-form label-position="top" class="saveForm" @submit.prevent="confirmSave">
       <el-form-item v-if="saveItems.length === 1" label="素材名称">
-        <el-input v-model="saveName" aria-label="素材名称" placeholder="输入完整文件名" :disabled="saving" @keydown.enter.prevent="confirmSave" />
+        <el-input v-model="saveName" aria-label="素材名称" placeholder="输入完整文件名" :disabled="saving"
+                  @keydown.enter.prevent="confirmSave"/>
       </el-form-item>
       <el-form-item v-else label="要保存的素材">
         <span class="saveBatchHint">共 {{ saveItems.length }} 个素材，重名时自动追加序号</span>
@@ -181,15 +189,15 @@
         </div>
         <el-scrollbar max-height="200px" class="folderScroll">
           <button
-            v-for="folder in folderRows"
-            :key="folder.path"
-            class="folderItem"
-            :class="{ active: saveDirectory === folder.path }"
-            type="button"
-            :style="{ paddingLeft: `${8 + folder.depth * 14}px` }"
-            :disabled="saving"
-            @click="saveDirectory = folder.path">
-            <IconFolder :size="14" aria-hidden="true" />
+              v-for="folder in folderRows"
+              :key="folder.path"
+              class="folderItem"
+              :class="{ active: saveDirectory === folder.path }"
+              type="button"
+              :style="{ paddingLeft: `${8 + folder.depth * 14}px` }"
+              :disabled="saving"
+              @click="saveDirectory = folder.path">
+            <IconFolder :size="14" aria-hidden="true"/>
             <span>{{ folder.name }}</span>
           </button>
         </el-scrollbar>
@@ -198,21 +206,23 @@
     <template #footer>
       <el-button :disabled="saving" @click="saveVisible = false">取消</el-button>
       <el-button
-        type="primary"
-        :loading="saving"
-        :disabled="saveItems.length === 1 && !saveName.trim()"
-        @click="confirmSave">保存</el-button>
+          type="primary"
+          :loading="saving"
+          :disabled="saveItems.length === 1 && !saveName.trim()"
+          @click="confirmSave">保存
+      </el-button>
     </template>
   </el-dialog>
 
-  <el-dialog v-model="moveVisible" title="移动到" width="min(420px, calc(100vw - 32px))" :z-index="2600" append-to-body destroy-on-close>
+  <el-dialog v-model="moveVisible" title="移动到" width="min(420px, calc(100vw - 32px))" :z-index="2600" append-to-body
+             destroy-on-close>
     <el-select v-model="moveTarget" filterable class="moveSelect" aria-label="目标文件夹" :disabled="moving">
       <el-option
-        v-for="folder in folderRows"
-        :key="folder.path"
-        :label="folder.label"
-        :value="folder.path"
-        :disabled="moveDisabled(folder.path)" />
+          v-for="folder in folderRows"
+          :key="folder.path"
+          :label="folder.label"
+          :value="folder.path"
+          :disabled="moveDisabled(folder.path)"/>
     </el-select>
     <template #footer>
       <el-button :disabled="moving" @click="moveVisible = false">取消</el-button>
@@ -222,8 +232,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import {computed, ref, watch} from "vue";
+import {ElMessage, ElMessageBox} from "element-plus";
 import {
   IconCheck,
   IconChevronDown,
@@ -257,7 +267,7 @@ import {
   uploadAssetFile,
   type AssetEntry,
   type AssetKind,
-} from "../../../lib/assetApi";
+} from "../../../api/assets";
 
 export type AssetSaveItem = { name: string; url: string };
 
@@ -283,7 +293,7 @@ const preview = ref<{ name: string; path: string; kind: AssetKind }>();
 const pickKinds = ref<AssetKind[]>();
 const picked = ref<Set<string>>(new Set());
 
-const menu = ref<{ visible: boolean; x: number; y: number; entry?: AssetEntry }>({ visible: false, x: 0, y: 0 });
+const menu = ref<{ visible: boolean; x: number; y: number; entry?: AssetEntry }>({visible: false, x: 0, y: 0});
 const saveVisible = ref(false);
 const saveItems = ref<AssetSaveItem[]>([]);
 const saveName = ref("");
@@ -316,7 +326,7 @@ function filterEntries(items: AssetEntry[], keyword: string): AssetEntry[] {
     if (item.type === "directory") {
       const children = filterEntries(item.children ?? [], keyword);
       if (children.length || item.name.toLocaleLowerCase().includes(keyword)) {
-        result.push({ ...item, children });
+        result.push({...item, children});
       }
     } else if (item.name.toLocaleLowerCase().includes(keyword)) {
       result.push(item);
@@ -331,7 +341,7 @@ const rows = computed<Row[]>(() => {
   const result: Row[] = [];
   const walk = (items: AssetEntry[], depth: number) => {
     for (const item of items) {
-      result.push({ entry: item, depth });
+      result.push({entry: item, depth});
       if (item.type === "directory" && (keyword || expanded.value.includes(item.path))) {
         walk(item.children ?? [], depth + 1);
       }
@@ -344,12 +354,12 @@ const rows = computed<Row[]>(() => {
 /** 平铺的文件夹列表，供保存/移动对话框选择目标位置。 */
 const folderRows = computed(() => {
   const result: { path: string; name: string; label: string; depth: number }[] = [
-    { path: ".", name: "素材库", label: "素材库", depth: 0 },
+    {path: ".", name: "素材库", label: "素材库", depth: 0},
   ];
   const walk = (items: AssetEntry[], depth: number, prefix: string) => {
     for (const item of items) {
       if (item.type !== "directory") continue;
-      result.push({ path: item.path, name: item.name, label: `${prefix} / ${item.name}`, depth });
+      result.push({path: item.path, name: item.name, label: `${prefix} / ${item.name}`, depth});
       walk(item.children ?? [], depth + 1, `${prefix} / ${item.name}`);
     }
   };
@@ -489,7 +499,7 @@ function onRowDoubleClick(entry: AssetEntry) {
   }
   const kind = assetKind(entry.name);
   if (kind === "image" || kind === "video" || kind === "audio") {
-    preview.value = { name: entry.name, path: entry.path, kind };
+    preview.value = {name: entry.name, path: entry.path, kind};
   }
 }
 
@@ -501,7 +511,7 @@ function onDragStart(event: DragEvent, entry: AssetEntry) {
 }
 
 function openEntryMenu(event: MouseEvent, entry: AssetEntry) {
-  menu.value = { visible: true, x: event.clientX, y: event.clientY, entry };
+  menu.value = {visible: true, x: event.clientX, y: event.clientY, entry};
 }
 
 function parentOf(path: string) {
@@ -529,15 +539,15 @@ async function onMenuCommand(command: string) {
 
 async function startCreateFolder() {
   try {
-    const { value } = await ElMessageBox.prompt(
-      currentPath.value === "." ? "文件夹会创建在素材库根目录" : `文件夹会创建在「${currentPath.value}」里`,
-      "新建文件夹",
-      {
-        inputValue: "新建文件夹",
-        inputValidator: (input: string) => (!!input?.trim() && !/[\\/]/.test(input) ? true : "名称不能为空且不能包含斜杠"),
-        confirmButtonText: "创建",
-        cancelButtonText: "取消",
-      },
+    const {value} = await ElMessageBox.prompt(
+        currentPath.value === "." ? "文件夹会创建在素材库根目录" : `文件夹会创建在「${currentPath.value}」里`,
+        "新建文件夹",
+        {
+          inputValue: "新建文件夹",
+          inputValidator: (input: string) => (!!input?.trim() && !/[\\/]/.test(input) ? true : "名称不能为空且不能包含斜杠"),
+          confirmButtonText: "创建",
+          cancelButtonText: "取消",
+        },
     );
     const path = currentPath.value === "." ? value.trim() : `${currentPath.value}/${value.trim()}`;
     await createAssetFolder(path);
@@ -551,7 +561,7 @@ async function startCreateFolder() {
 
 async function renameEntry(entry: AssetEntry) {
   try {
-    const { value } = await ElMessageBox.prompt("名称", "重命名", {
+    const {value} = await ElMessageBox.prompt("名称", "重命名", {
       inputValue: entry.name,
       inputValidator: (input: string) => (!!input?.trim() && !/[\\/]/.test(input) ? true : "名称不能为空且不能包含斜杠"),
       confirmButtonText: "保存",
@@ -566,7 +576,7 @@ async function renameEntry(entry: AssetEntry) {
       currentPath.value = target + currentPath.value.slice(entry.path.length);
     }
     expanded.value = expanded.value.map((path) =>
-      path === entry.path || path.startsWith(`${entry.path}/`) ? target + path.slice(entry.path.length) : path,
+        path === entry.path || path.startsWith(`${entry.path}/`) ? target + path.slice(entry.path.length) : path,
     );
     await refresh();
   } catch (error) {
@@ -613,11 +623,11 @@ async function confirmMove() {
 async function deleteEntry(entry: AssetEntry) {
   try {
     await ElMessageBox.confirm(
-      entry.type === "directory"
-        ? `确定删除文件夹「${entry.name}」及其全部内容？此操作无法撤销。`
-        : `确定删除素材「${entry.name}」？`,
-      "删除素材",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+        entry.type === "directory"
+            ? `确定删除文件夹「${entry.name}」及其全部内容？此操作无法撤销。`
+            : `确定删除素材「${entry.name}」？`,
+        "删除素材",
+        {type: "warning", confirmButtonText: "删除", cancelButtonText: "取消"},
     );
     await removeAsset(entry.path);
     if (currentPath.value === entry.path || currentPath.value.startsWith(`${entry.path}/`)) currentPath.value = parentOf(entry.path);
@@ -713,33 +723,33 @@ async function confirmSave() {
 }
 
 watch(
-  () => props.visible,
-  (opened) => {
-    if (opened) {
-      void refresh();
-      return;
-    }
-    query.value = "";
-    preview.value = undefined;
-    menu.value.visible = false;
-    pickKinds.value = undefined;
-  },
-  { immediate: true },
+    () => props.visible,
+    (opened) => {
+      if (opened) {
+        void refresh();
+        return;
+      }
+      query.value = "";
+      preview.value = undefined;
+      menu.value.visible = false;
+      pickKinds.value = undefined;
+    },
+    {immediate: true},
 );
 
-defineExpose({ refresh, openSave, startPick, cancelPick });
+defineExpose({refresh, openSave, startPick, cancelPick});
 </script>
 
 <style scoped>
 .assetLibrary {
   position: absolute;
-  top: 14px;
+  bottom: 58px;
   left: 14px;
   /* 低于 Element Plus 的浮层（2000+），对话框和提示框才能盖住面板。 */
   z-index: 1900;
   display: flex;
   width: min(330px, calc(100% - 28px));
-  max-height: calc(100% - 28px);
+  max-height: calc(100% - 128px);
   flex-direction: column;
   border: 1px solid var(--el-border-color);
   border-radius: var(--el-border-radius-base);

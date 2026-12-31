@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 describe("video first-frame reference API", () => {
-  test("resolves an uploaded canvas image and submits it as MiniMax H3 first_frame", async () => {
+  test.each([false, true])('uploads and submits the local video API frame inputs (last frame: %s)', async (withLastFrame) => {
     const classes = [
       "UNETLoader", "CLIPLoader", "VAELoader", "MiniMaxH3MemoryEfficientSolAttentionPatch",
       "MiniMaxH3FusedModulation", "MiniMaxH3ChunkFeedForward", "EasyCache", "MiniMaxH3ImageToVideo",
@@ -37,7 +37,7 @@ describe("video first-frame reference API", () => {
     info.UNETLoader = { input: { required: { unet_name: [["minimax_h3_fl2va_dit_16g.safetensors"]] } } };
     info.CLIPLoader = { input: { required: { clip_name: [["qwen3vl_text_encoder.safetensors"]] } } };
     info.VAELoader = { input: { required: { vae_name: [["minimax_h3_video_vae_fp16.safetensors", "minimax_h3_audio_vae_fp32.safetensors"]] } } };
-    info.MiniMaxH3ImageToVideo = { input: { optional: { first_frame: ["IMAGE", {}] } } };
+    info.MiniMaxH3ImageToVideo = { input: { optional: { first_frame: ["IMAGE", {}], last_frame: ['IMAGE', {}] } } };
     let submitted: Record<string, any> | undefined;
     let uploadedName = "";
     comfyServer = Bun.serve({
@@ -89,7 +89,9 @@ describe("video first-frame reference API", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: "同一个人物起身",
+        ...(withLastFrame ? { resolution: '720p' } : {}),
         firstFrame: uploaded.data,
+        ...(withLastFrame ? { lastFrame: uploaded.data } : {}),
         continuity: {
           screenText: "今日步数：328 步",
           overlayText: "立即扫码",
@@ -102,6 +104,11 @@ describe("video first-frame reference API", () => {
     expect(uploadedName).toBe("h3-reference-4c4b6a3be1314ab86138bef4.png");
     expect(submitted?.prompt["19"]).toEqual({ class_type: "LoadImage", inputs: { image: uploadedName } });
     expect(submitted?.prompt["9"].inputs.first_frame).toEqual(["19", 0]);
+    if (withLastFrame) {
+      expect(submitted?.prompt['9'].inputs).toMatchObject({ width: 1280, height: 736 });
+      expect(submitted?.prompt['20']).toEqual({ class_type: 'LoadImage', inputs: { image: uploadedName } });
+      expect(submitted?.prompt['9'].inputs.last_frame).toEqual(['20', 0]);
+    } else expect(submitted?.prompt['9'].inputs.last_frame).toBeUndefined();
     expect(submitted?.prompt["9"].inputs.prompt).toContain("画面内必须准确显示的文字：今日步数：328 步");
     expect(submitted?.prompt["9"].inputs.prompt).toContain("后期叠加文案预留安全区域");
     expect(submitted?.prompt["9"].inputs.prompt).toContain("声音设计提示（后期音轨）：重低音咚声");

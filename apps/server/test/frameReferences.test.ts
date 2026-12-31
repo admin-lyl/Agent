@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { snapshotImageReference } from "../../web/src/pages/canvas/canvasApi";
+import { snapshotImageReference } from "../../web/src/api/canvas";
 import { clearFrameReference, frameReferenceHealth, lockFrameReference, migrateLegacyFrameReference } from "../../web/src/pages/canvas/frameReferences";
 import type { H3NodeData } from "../../web/src/pages/canvas/nodeSpecs";
 

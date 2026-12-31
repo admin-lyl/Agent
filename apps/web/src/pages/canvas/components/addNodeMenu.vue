@@ -1,39 +1,39 @@
 <template>
   <Teleport to="body">
     <div
-      v-if="visible"
-      ref="panel"
-      class="canvasMenuPanel addNodeMenu"
-      :style="{ left: `${left}px`, top: `${top}px` }"
-      role="dialog"
-      aria-label="添加节点"
-      @pointerdown.stop
-      @wheel.stop
-      @contextmenu.prevent>
+        v-if="visible"
+        ref="panel"
+        class="canvasMenuPanel addNodeMenu"
+        :style="{ left: `${left}px`, top: `${top}px`, maxHeight: `${Math.max(80, windowHeight - 16)}px` }"
+        role="dialog"
+        aria-label="添加节点"
+        @pointerdown.stop
+        @wheel.stop
+        @contextmenu.prevent>
       <div class="menuSearch">
-        <IconSearch :size="14" aria-hidden="true" />
+        <IconSearch :size="14" aria-hidden="true"/>
         <input
-          ref="searchInput"
-          v-model="query"
-          class="searchField"
-          placeholder="搜索节点"
-          aria-label="搜索节点"
-          @keydown="onKeydown" />
+            ref="searchInput"
+            v-model="query"
+            class="searchField"
+            placeholder="搜索节点"
+            aria-label="搜索节点"
+            @keydown="onKeydown"/>
       </div>
       <div class="menuList" role="listbox" aria-label="节点列表">
         <template v-for="group in groups" :key="group.name">
           <div class="menuTitle">{{ group.name }}</div>
           <button
-            v-for="item in group.items"
-            :key="item.type"
-            class="menuItem nodeItem"
-            :class="{ active: item.type === activeItem?.type }"
-            type="button"
-            role="option"
-            :aria-selected="item.type === activeItem?.type"
-            @mouseenter="activeKey = item.type"
-            @click="choose(item.type)">
-            <span class="nodeIcon"><component :is="item.icon" :size="18" aria-hidden="true" /></span>
+              v-for="item in group.items"
+              :key="item.type"
+              class="menuItem nodeItem"
+              :class="{ active: item.type === activeItem?.type }"
+              type="button"
+              role="option"
+              :aria-selected="item.type === activeItem?.type"
+              @mouseenter="activeKey = item.type"
+              @click="choose(item.type)">
+            <span class="nodeIcon"><component :is="item.icon" :size="18" aria-hidden="true"/></span>
             <span class="nodeText">
               <strong>{{ item.label }}</strong>
               <small>{{ item.description }}</small>
@@ -43,9 +43,9 @@
         </template>
         <p v-if="!filtered.length" class="emptyResult">没有匹配的节点</p>
       </div>
-      <div class="menuDivider" />
+      <div class="menuDivider"/>
       <button class="menuItem" type="button" @click="emit('upload')">
-        <span class="nodeIcon"><IconUpload :size="18" aria-hidden="true" /></span>
+        <span class="nodeIcon"><IconUpload :size="18" aria-hidden="true"/></span>
         <span class="nodeText"><strong>上传文件</strong><small>图片或视频会直接生成素材节点</small></span>
       </button>
     </div>
@@ -53,9 +53,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { IconSearch, IconUpload } from "@tabler/icons-vue";
-import type { MenuSpec, NodeType } from "../nodeSpecs";
+import {computed, nextTick, ref, watch} from "vue";
+import {IconSearch, IconUpload} from "@tabler/icons-vue";
+import type {MenuSpec, NodeType} from "../nodeSpecs";
 
 const props = defineProps<{
   visible: boolean;
@@ -70,19 +70,26 @@ const query = ref("");
 const activeKey = ref<string>();
 const left = ref(props.x);
 const top = ref(props.y);
+const windowHeight = ref(window.innerHeight);
+
+function place(x: number, y: number) {
+  windowHeight.value = window.innerHeight;
+  left.value = Math.max(8, Math.min(x, window.innerWidth - 308));
+  top.value = Math.max(8, Math.min(y, window.innerHeight - Math.min(panel.value?.offsetHeight || 420, window.innerHeight - 16) - 8));
+}
 
 const filtered = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase();
   if (!keyword) return props.items;
   return props.items.filter((item) =>
-    `${item.label} ${item.description} ${item.type}`.toLocaleLowerCase().includes(keyword));
+      `${item.label} ${item.description} ${item.type}`.toLocaleLowerCase().includes(keyword));
 });
 
 const groups = computed(() => {
   const names = ["素材", "生成"] as const;
   return names
-    .map((name) => ({ name, items: filtered.value.filter((item) => item.category === name) }))
-    .filter((group) => group.items.length);
+      .map((name) => ({name, items: filtered.value.filter((item) => item.category === name)}))
+      .filter((group) => group.items.length);
 });
 
 const flat = computed(() => groups.value.flatMap((group) => group.items));
@@ -92,16 +99,15 @@ watch(() => props.visible, async (visible) => {
   if (!visible) return;
   query.value = "";
   activeKey.value = undefined;
-  left.value = Math.min(props.x, window.innerWidth - 300);
-  top.value = Math.min(props.y, window.innerHeight - 420);
+  place(props.x, props.y);
   await nextTick();
+  place(props.x, props.y);
   searchInput.value?.focus();
 });
 
 watch([() => props.x, () => props.y], ([x, y]) => {
   if (!props.visible) return;
-  left.value = Math.min(x, window.innerWidth - 300);
-  top.value = Math.min(y, window.innerHeight - 420);
+  place(x, y);
 });
 
 watch(activeItem, (item) => {

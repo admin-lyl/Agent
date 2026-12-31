@@ -1,10 +1,11 @@
+import {fixtureCanvasCommand} from './fixtures/canvasCommand';
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startServer, type ServerRuntime } from "../src/runtime";
-import { createModelStore } from "../src/modelStore";
+import { createModelStore } from "../src/modules/models/modelStore";
 
 let directory: string;
 let runtime: ServerRuntime;
@@ -42,6 +43,8 @@ beforeEach(async () => {
     }
     if (path === "/qwen/api/storyboard/test") return Response.json({ status: "complete", result: { title: "Local Qwen test", durationSeconds: 5, shots: [{ script: "海边", videoPrompt: "海边", seconds: 5 }] } });
     if (request.headers.get("authorization") !== `Bearer ${secret}`) return Response.json({ error: { message: "Invalid API Key" } }, { status: 401 });
+    if (path === '/h3/health') return Response.json({ ok: true, service: 'H3 LongVideo Plus' });
+    if (path === '/h3/api/defaults') return Response.json({ settings: { quantization: 'fp8', fps: 24 } });
     if (path === "/v1/models") return Response.json({ data: [{ id: "mock-text" }, { id: "mock-image" }] });
     if (path === "/v1/chat/completions") {
       generated++;
@@ -57,7 +60,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
+async function request(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {body=await fixtureCanvasCommand(runtime.url,path,body,method);
   const response = await fetch(runtime.url + path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...(await response.json()) as { code: number; data: any; message: string } };
 }
@@ -68,10 +71,35 @@ function legacyQwen(overrides: Record<string, unknown> = {}) {
   return { requestId: crypto.randomUUID(), presetId: "qwen-storyboard", taskType: "text", baseUrl: `${remote.url}legacy-qwen`, modelKey: "qwen-storyboard", credential: secret, authType: "bearer", ...overrides };
 }
 
+test('H3 public video setup exposes the correct adapter and saves encrypted reusable defaults without generation', async () => {
+  const setup = await request('/api/settings/setup');
+  const preset = setup.data.presets.find((item: any) => item.id === 'h3-public');
+  expect(preset).toMatchObject({ location: 'self-hosted', authType: 'bearer', capabilities: [{ taskType: 'video', adapterType: 'h3-public-video', modelKey: 'h3-public-video' }] });
+  const input = cloud({ presetId: preset.id, taskType: 'video', baseUrl: `${remote.url}h3`, modelKey: preset.capabilities[0].modelKey });
+  const saved = await request('/api/settings/setup/connection', input);
+  expect(saved.status).toBe(200);
+  expect(saved.data.defaults.video).toBe(saved.data.model.id);
+  expect(saved.data.provider.location).toBe('self-hosted');
+  expect(saved.data.model.routes[0].adapterType).toBe('h3-public-video');
+  const connection = { providerId: saved.data.provider.id, adapterType: 'h3-public-video' };
+  expect((await request('/api/settings/providers/probe', connection)).data.authentication).toBe('passed');
+  expect((await request('/api/settings/providers/catalog', connection)).data).toEqual([{ modelKey: 'h3-public-video', displayName: 'H3 公网视频（文字生成）' }]);
+  expect(serviceRequests.every(path => ['/h3/health', '/h3/api/defaults'].includes(path))).toBe(true);
+  expect(JSON.stringify(saved)).not.toContain(secret);
+  const stored = runtime.database.query('SELECT secret FROM model_providers WHERE id=?').get(saved.data.provider.id) as { secret: string };
+  expect(stored.secret).not.toContain(secret);
+  await runtime.close(); runtime = await startServer({ dataDirectory: directory });
+  expect((await request('/api/settings/setup/connection', input)).data.model.id).toBe(saved.data.model.id);
+  expect((await request('/api/settings/model-defaults')).data.video).toBe(saved.data.model.id);
+  expect(generated).toBe(0);
+});
+
 test("a clean install opens and saves projects without models; skipping setup survives restart", async () => {
   expect((await request("/api/settings/providers")).data).toEqual([]);
   expect((await request("/api/settings/model-defaults")).data).toEqual({ text: "", image: "", video: "", textMode: "rules" });
   expect((await request("/api/settings/setup")).data.completed).toBe(false);
+  expect((await request("/api/workspace")).data.root).toBe("");
+  await request("/api/workspace", { root: directory }, "PUT");
   const project = (await request("/api/projects", { name: "No models required" })).data;
   const document = { nodes: [{ id: "text", type: "text", position: { x: 0, y: 0 }, data: { label: "Text", text: "Offline content" } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   expect((await request(`/api/canvases/${project.firstCanvas.id}`, document, "PUT")).status).toBe(200);
@@ -112,7 +140,7 @@ test("API setup is encrypted, idempotent and reusable after restart without auto
 
 test("one-click production with no video model does not leave a partial project", async () => {
   const plan = (await request("/api/storyboard/plan", { prompt: "海边散步", textMode: "rules", duration: 5, shots: 1 })).data;
-  const response = await request("/api/projects", { name: "Needs video setup", storyboard: plan, autoGenerate: true });
+  const response = await request("/api/projects", { name: "Needs video setup", directory, storyboard: plan, autoGenerate: true });
   expect(response.status).toBe(400);
   expect((await request("/api/projects")).data).toEqual([]);
   expect(serviceRequests).toEqual([]);
