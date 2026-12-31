@@ -12,6 +12,7 @@
     "start": "bun build/server/index.js",
     "typecheck": "bun run --filter '@h3-video/web' --filter '@h3-video/server' typecheck",
     "typecheck:desktop": "bun apps/desktop/scripts/typecheck.ts",
+    "setup:ffmpeg": "bun scripts/setupFfmpeg.ts",
     "repair:desktop": "bun apps/desktop/scripts/windowsOutput.ts",
     "dev:desktop": "bun run --filter '@h3-video/desktop' dev",
     "build:desktop": "bun run --filter '@h3-video/desktop' build",

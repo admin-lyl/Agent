@@ -204,8 +204,11 @@ bun apps/desktop/test/local-model-smoke.ts <安装归档目录> <H3权重目录>
 
 ```bash
 bun install
+bun run setup:ffmpeg # 下载并校验 Windows FFmpeg 9.1 到仓库根 ffmpeg/9.1/bin（首次需要联网）
 bun run dev          # 前端 http://localhost:5174/app/home，API http://localhost:3100/api
 ```
+
+源码开发时，服务端按 `FFMPEG_PATH` / `FFPROBE_PATH` 环境变量、仓库根 `ffmpeg/<版本>/bin/` 的顺序查找 FFmpeg，都找不到时在 Windows 上回退到 WSL 内的 `ffmpeg`。仓库不收录 FFmpeg 二进制（单个可执行文件超过 100 MB，且与安装包内置的版本分开管理），换电脑或新克隆后请运行一次 `bun run setup:ffmpeg`；也可以把已有电脑的 `ffmpeg/` 目录直接复制过来，或自行安装 FFmpeg 并设置上述环境变量。缺少 FFmpeg 时，抽帧、逐帧拉片、媒体信息读取、裁剪合并、封面/尾帧与制作导出会失败，其余功能不受影响。桌面安装包始终自带 FFmpeg，不依赖这一步。
 
 生产模式（构建后由 API 直接托管前端）：
 
