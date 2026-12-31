@@ -4,8 +4,6 @@
       :data="data"
       :selected="selected"
       node-type="videoGeneration" media-bleed media-adaptive
-      bottom-panel-mode="manual" bottom-panel-label="编辑"
-      v-model:panel-open="panelOpen"
       :detail="data.shotId ? `分镜任务 · ${statusText[data.status ?? 'idle']}` : statusText[data.status ?? 'idle']"
       :status-timing="currentTiming" :status-timing-status="currentTimingStatus">
     <div class="mediaCard" :class="{ mediaRunning: data.status === 'running', mediaFailed: data.status === 'failed' }">
@@ -233,7 +231,7 @@ import {resolveConnectedPrompt} from "../connectedInputs";
 import {canvasInputs, generationInputs, referenceError, videoInputCapability} from "@h3-video/shared/canvasInputs";
 import inputReferences from "../components/inputReferences.vue";
 import promptEditor from '../components/promptEditor.vue';
-import {usePromptReferenceSync} from '../usePromptReferenceSync';
+import {usePromptReferenceSync, usePromptTextReferenceSync} from '../usePromptReferenceSync';
 import creativePresets from '../components/creativePresets.vue';
 import {getModelDefaults, listModels, cancelMediaJob, probeProvider, type ModelRecord} from "../../../api/workspace";
 import {openModelSetup} from "../../../lib/modelSetup";
@@ -257,7 +255,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (badgeClock) clearInterval(badgeClock);
 });
-const panelOpen = ref(false);
 const generationPreview = ref<InstanceType<typeof canvasGenerationPreview>>();
 const stopping = ref(false);
 const observedTiming = ref<GenerationTiming>();
@@ -360,6 +357,8 @@ const prompt = computed({
 });
 usePromptReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
     .filter(item => item.kind === 'image').map(item => item.key), () => prompt.value, value => { prompt.value = value; });
+usePromptTextReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
+    .filter(item => item.kind === 'text').map(item => ({key: item.key, name: item.name})), () => prompt.value, value => { prompt.value = value; });
 const connectedImageSource = computed<FrameReferenceSource | undefined>(() => {
   // Read live edges in their saved order even while a fixed snapshot is active.
   const liveNodes = flow.getNodes.value.map(node => node.id === props.id ? {

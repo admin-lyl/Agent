@@ -12,6 +12,9 @@ const dispatch = (type: NodeType, original: Component) => markRaw(defineComponen
     }
 }));
 import type {NodeTypesObject} from "@vue-flow/core";
+import audioNode from "./nodes/audioNode.vue";
+import fileNode from "./nodes/fileNode.vue";
+import frameAnalysisNode from "./nodes/frameAnalysisNode.vue";
 import groupNode from "./nodes/groupNode.vue";
 import imageGenerationNode from "./nodes/imageGenerationNode.vue";
 import imageNode from "./nodes/imageNode.vue";
@@ -28,6 +31,9 @@ export const nodeTypes = {
     storyboardShot: dispatch('storyboardShot', storyboardShotNode),
     image: dispatch('image', imageNode),
     video: markRaw(videoNode),
+    audio: markRaw(audioNode),
+    file: markRaw(fileNode),
+    frameAnalysis: markRaw(frameAnalysisNode),
     imageGeneration: dispatch('imageGeneration', imageGenerationNode),
     videoGeneration: dispatch('videoGeneration', videoGenerationNode),
     videoMerge: dispatch('videoMerge', videoMergeNode),

@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createVideoFrames } from "../src/modules/media/videoFrames";
-import { extractVideoFrames, mediaToolPath, runFrameTool, sampleFrameIndices } from "../src/modules/media/ffmpegFrames";
+import { extractVideoFrames, mediaToolPath, runFrameTool, runMediaToolPipe, sampleFrameIndices } from "../src/modules/media/ffmpegFrames";
 import { readProjectAsset, writeProjectAsset } from "../src/modules/project/projectAssets";
 import { generationTasksFixture } from "./fixtures/generationTasks";
 import type { VideoFrames } from "@h3-video/shared/videoFrames";
@@ -21,6 +21,11 @@ async function until<T>(read: () => T | Promise<T>, check: (value: T) => boolean
   throw new Error("抽帧任务没有达到预期状态：" + JSON.stringify(await read()));
 }
 const url = (path: string) => `/api/projects/project/assets?${new URLSearchParams({ path })}`;
+/** 测试用短视频经 stdout 管道生成后再落盘，避免部分 Windows 环境子进程写文件被拒绝。 */
+async function fixtureVideo(target: string, extra: string[] = []) {
+  const bytes = await runMediaToolPipe("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1", ...extra, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]);
+  writeFileSync(target, bytes);
+}
 const fakeResult = { duration: 1, frames: [{ index: 0, timestamp: 0, bytes: Buffer.from([255, 216, 255, 217]) }] };
 async function setup(extract: typeof extractVideoFrames) {
   const root = directory(), db = new Database(":memory:");
@@ -113,7 +118,7 @@ test("real FFmpeg extracts six valid JPEGs at actual timestamps and handles VFR 
   const root = directory();
   for (const mode of ["normal", "vfr", "single"]) {
     const source = join(root, `测试 ${mode} video's.mp4`);
-    await runFrameTool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1", ...(mode === "vfr" ? ["-vf", "select=eq(n\\,0)+eq(n\\,1)+eq(n\\,4)+eq(n\\,9)", "-vsync", "vfr"] : []), ...(mode === "single" ? ["-frames:v", "1"] : []), "-c:v", "libx264", "-pix_fmt", "yuv420p", mediaToolPath(source)]);
+    await fixtureVideo(source, [...(mode === "vfr" ? ["-vf", "select=eq(n\\,0)+eq(n\\,1)+eq(n\\,4)+eq(n\\,9)", "-fps_mode", "vfr"] : []), ...(mode === "single" ? ["-frames:v", "1"] : [])]);
     const result = await extractVideoFrames(source, root, new AbortController().signal);
     expect(result.frames.map(frame => frame.timestamp)).toEqual(mode === "normal" ? [0, .2, .4, .6, .8, .9] : mode === "vfr" ? [0, .1, .4, .9] : [0]);
     for (const frame of result.frames) expect(frame.bytes.subarray(0, 2)).toEqual(Buffer.from([255, 216]));
@@ -122,11 +127,11 @@ test("real FFmpeg extracts six valid JPEGs at actual timestamps and handles VFR 
 
 test('video covers skip a black opening frame and are cached with the sampled results', async () => {
   const root = directory(), source = join(root, 'black-opening.mp4');
-  await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=1', '-vf', 'drawbox=color=black:t=fill:enable=lt(t\\,0.3)', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', mediaToolPath(source)]);
+  await fixtureVideo(source, ['-vf', 'drawbox=color=black:t=fill:enable=lt(t\\,0.3)']);
   const result = await extractVideoFrames(source, root, new AbortController().signal);
   expect(result.posterIndex).toBeGreaterThanOrEqual(3);
   const mostlyBlack = join(root, 'mostly-black.mp4');
-  await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=1', '-vf', 'drawbox=color=black:t=fill:enable=not(between(t\\,0.19\\,0.29))', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', mediaToolPath(mostlyBlack)]);
+  await fixtureVideo(mostlyBlack, ['-vf', 'drawbox=color=black:t=fill:enable=not(between(t\\,0.19\\,0.29))']);
   expect((await extractVideoFrames(mostlyBlack, root, new AbortController().signal)).posterIndex).toBe(2);
   mkdirSync(join(root, 'production'));
   copyFileSync(source, join(root, 'production', 'final.mp4'));

@@ -50,6 +50,7 @@
           v-model:nodes="nodes"
           v-model:edges="edges"
           :node-types="nodeTypes"
+          :edge-types="edgeTypes"
           :default-edge-options="defaultEdgeOptions"
           :snap-to-grid="snapEnabled"
           :snap-grid="[16, 16]"
@@ -145,9 +146,15 @@
           <button v-if="focusedSceneId" type="button" @click="focusedSceneId = ''">取消场景聚焦</button>
         </nav>
         <canvasEmpty v-if="loaded && !nodes.length && !loading" @create="createAtCenter"/>
+        <div v-if="alignmentGuides.vertical !== undefined || alignmentGuides.horizontal !== undefined" class="alignmentGuides" aria-hidden="true">
+          <span v-if="alignmentGuides.vertical !== undefined" class="alignmentGuide vertical" :style="{left: alignmentGuides.vertical + 'px'}"/>
+          <span v-if="alignmentGuides.horizontal !== undefined" class="alignmentGuide horizontal" :style="{top: alignmentGuides.horizontal + 'px'}"/>
+        </div>
         <selectionToolbar
             :assistant-open="agentVisible"
             @duplicate="duplicateSelection"
+            @copy="copySelection"
+            @save-asset="saveNodesToAssets(selectedIds())"
             @group="groupSelection"
             @ungroup="ungroupSelection"
             @delete="deleteSelection"
@@ -311,10 +318,13 @@ import {
   type AssetKind,
 } from "../../api/assets";
 import {nodeTypes} from "./nodeTypes";
+import {edgeTypes} from "./edgeTypes";
+import {isDerivedEdge, validateConnection} from '@h3-video/shared/canvasContract';
 import {
   filterTargets,
   findPort,
   menuSpecs,
+  nodeHandles,
   specOf,
   type H3NodeData,
   type MenuSpec,
@@ -351,7 +361,7 @@ import {useProductionCanvasSync} from './useProductionCanvasSync';
 import {applyCanvasAcknowledgement, reconcileAcknowledgedNodes} from './canvasAcknowledgement';
 import {createHistoryDocument} from './historyDocument';
 import {traceCanvas} from './canvasDiagnostics';
-import {loadCanvas, uploadMedia} from "../../api/canvas";
+import {describeFrameAnalysis, loadCanvas, runMediaTool as runMediaToolApi, uploadMedia, type MediaToolName} from "../../api/canvas";
 import {migrateLegacyFrameReference} from "./frameReferences";
 import {canvasNodeActionsKey} from "./canvasContext";
 import {productionContextKey} from "./productionContext";
@@ -363,7 +373,10 @@ import {
   type ModelRecord,
   type ProjectCanvas
 } from "../../api/workspace";
-import {reusableInputKind} from '@h3-video/shared/canvasInputs';
+import {canvasInputs, reusableInputKind} from '@h3-video/shared/canvasInputs';
+import {remapPromptReferences} from '@h3-video/shared/promptText';
+import {computeAlignment, type AlignRect} from './alignmentGuides';
+import {applyResultOperation, resultDerivedEdge, type ResultGraph, type ResultGraphNode, type ResultGraphEdge} from './resultNodes';
 import {openModelSetup} from "../../lib/modelSetup";
 import type {StoryboardPlan} from "../../api/storyboard";
 import {invalidateShotTailFrame, type AssistantShot} from "./shotEditing";
@@ -525,6 +538,51 @@ const tool = ref<"move" | "hand" | "select">("move");
 const activeView = ref<'canvas' | 'document'>('canvas');
 const controlPressed = ref(false);
 const snapEnabled = ref(false);
+const alignmentGuides = ref<{vertical?: number; horizontal?: number}>({});
+let pendingAlignmentSnap: {dx: number; dy: number; ids: string[]} | undefined;
+function clearAlignment() {
+  alignmentGuides.value = {};
+  pendingAlignmentSnap = undefined;
+}
+function nodeAlignRect(node: GraphNode, override?: {x: number; y: number}): AlignRect {
+  const spec = specOf(node.type);
+  const style = (typeof node.style === 'object' && node.style ? node.style : {}) as Record<string, unknown>;
+  const styleSize = (value: unknown) => typeof value === 'number' ? value : typeof value === 'string' ? parseFloat(value) || 0 : 0;
+  const width = Number(node.dimensions?.width || (node as any).width || node.data?.width || styleSize(style.width) || spec?.width || 240);
+  const height = Number(node.dimensions?.height || (node as any).height || node.data?.height || styleSize(style.height) || 80);
+  return {x: override?.x ?? node.computedPosition?.x ?? node.position.x, y: override?.y ?? node.computedPosition?.y ?? node.position.y, width, height};
+}
+function updateAlignmentGuides(node: GraphNode) {
+  if (snapEnabled.value || node.data?.agentManaged || node.parentNode) return clearAlignment();
+  const selected = flow.getSelectedNodes.value;
+  const movingNodes = selected.some(item => item.id === node.id) ? selected : [node];
+  const movingIds = new Set(movingNodes.map(item => item.id));
+  const rects = movingNodes.map(item => nodeAlignRect(item, item.id === node.id ? node.position : undefined));
+  if (!rects.length) return clearAlignment();
+  const minX = Math.min(...rects.map(rect => rect.x)), minY = Math.min(...rects.map(rect => rect.y));
+  const maxX = Math.max(...rects.map(rect => rect.x + rect.width)), maxY = Math.max(...rects.map(rect => rect.y + rect.height));
+  const moving: AlignRect = {x: minX, y: minY, width: maxX - minX, height: maxY - minY};
+  const others = flow.getNodes.value
+      .filter(item => !movingIds.has(item.id) && !item.hidden && !item.data?.agentManaged)
+      .map(item => nodeAlignRect(item));
+  const zoom = flow.viewport.value.zoom || 1;
+  const guide = computeAlignment(moving, others, 6 / zoom);
+  const next: {vertical?: number; horizontal?: number} = {};
+  if (guide.vertical !== undefined) next.vertical = flow.flowToScreenCoordinate({x: guide.vertical, y: 0}).x;
+  if (guide.horizontal !== undefined) next.horizontal = flow.flowToScreenCoordinate({x: 0, y: guide.horizontal}).y;
+  alignmentGuides.value = next;
+  pendingAlignmentSnap = guide.dx || guide.dy ? {dx: guide.dx, dy: guide.dy, ids: [...movingIds]} : undefined;
+}
+function applyAlignmentSnap() {
+  const pending = pendingAlignmentSnap;
+  clearAlignment();
+  if (!pending) return;
+  for (const id of pending.ids) {
+    const item = flow.findNode(id);
+    if (!item || item.parentNode) continue;
+    flow.updateNode(id, {position: {x: item.position.x + pending.dx, y: item.position.y + pending.dy}});
+  }
+}
 const showEdges = ref(true);
 const agentVisible = ref(true);
 const onlyProblemNodes = ref(false);
@@ -544,7 +602,7 @@ const documentMeta = ref<Record<string, unknown>>({});
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 let pendingAssetPick: ((entry?: AssetEntry) => void) | undefined;
 const edgeMenu = ref<{ id: string; x: number; y: number }>();
-const editingImage = ref<{ id: string; url: string; mode?: 'inpaint' | 'lighting' | 'angle' }>();
+const editingImage = ref<{ id: string; url: string; mode?: 'inpaint' | 'lighting' | 'angle' | 'variation' }>();
 let commitTimer: ReturnType<typeof setTimeout> | undefined;
 const persistence = useCanvasPersistence({
   projectId: props.projectId, canvasId: props.canvasId, name: nameDraft, loaded,
@@ -591,7 +649,12 @@ const flushSave = () => loadError.value || canvasDeleted ? Promise.resolve(true)
 const productionSync = useProductionCanvasSync({projectId: props.projectId, canvasId: props.canvasId,
   nodes, loaded, isAgentProject: () => !!documentMeta.value.agentProject});
 const {state: production, refresh: refreshProduction} = productionSync;
-let clipboard: { nodes: StoredNode[]; edges: StoredEdge[] } | undefined;
+type ClipboardReference = { key: string; name: string };
+let clipboard: {
+  nodes: StoredNode[];
+  edges: StoredEdge[];
+  references?: Record<string, { images: ClipboardReference[]; texts: ClipboardReference[] }>;
+} | undefined;
 
 const addMenu = reactive({
   sources: [] as string[],
@@ -640,7 +703,7 @@ const defaultEdgeOptions = markRaw({
     const active = source && target && (source.selected || source.dragging || target.selected || target.dragging);
     const scene = focusedSceneId.value;
     const focused = scene && nodes.value.some(node => node.parentNode === scene && (node.id === edge.source || node.id === edge.target));
-    return [isStoryboardAssociationEdge(edge) ? "storyboardAssociation" : "", active || focused ? "edgeActive" : "", scene && !focused ? "edgeMuted" : ""].filter(Boolean).join(" ");
+    return [isStoryboardAssociationEdge(edge) ? "storyboardAssociation" : "", isDerivedEdge(edge) ? "derivedRelation" : "", active || focused ? "edgeActive" : "", scene && !focused ? "edgeMuted" : ""].filter(Boolean).join(" ");
   },
 });
 
@@ -912,6 +975,69 @@ const history = useCanvasHistory(() => historyDocument.snapshot(currentDocument(
 });
 
 provide(canvasNodeActionsKey, {
+  connectInput: onConnect,
+  async runMediaTool(id, request) {
+    const source = nodes.value.find(node => node.id === id);
+    if (!source) return false;
+    return performMediaTool(source, source, request.tool, request);
+  },
+  async extractFrameAt(analysisNodeId, timestamp) {
+    const analysis = nodes.value.find(node => node.id === analysisNodeId);
+    const source = analysis?.data.mediaSourceNodeId ? nodes.value.find(node => node.id === analysis.data.mediaSourceNodeId) : undefined;
+    if (!analysis || !source) {
+      ElMessage.warning('来源视频已不在画布中');
+      return false;
+    }
+    return performMediaTool(analysis, source, 'extractFrame', {timestamp});
+  },
+  async analyzeVideo(id) {
+    const source = nodes.value.find(node => node.id === id);
+    if (!source) return false;
+    return performVideoAnalysis(source);
+  },
+  async describeFrames(id, options) {
+    const node = nodes.value.find(item => item.id === id);
+    if (!node) return false;
+    if (!props.projectId) {
+      ElMessage.error('缺少项目信息，无法进行 AI 分析');
+      return false;
+    }
+    if (node.data.mediaToolRunning) return false;
+    const images = (node.data.analysisPoints ?? []).filter(point => point.frameUrl).map(point => ({
+      url: point.frameUrl!, name: point.frameName, time: point.time,
+    }));
+    if (!images.length) {
+      ElMessage.warning('请先执行逐帧拉片并生成关键帧');
+      return false;
+    }
+    node.data.mediaToolRunning = true;
+    try {
+      const result = await describeFrameAnalysis(props.projectId, {modelId: options.modelId, prompt: options.prompt, images});
+      if (!nodes.value.includes(node)) return false;
+      node.data.aiAnalysis = {
+        summary: result.summary,
+        shots: result.shots,
+        modelId: result.modelId,
+        modelName: result.modelName,
+      };
+      node.data.message = `AI 拉片分析完成（${result.modelName}）`;
+      history.commit();
+      ElMessage.success('AI 拉片分析完成');
+      return true;
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : 'AI 分析失败');
+      return false;
+    } finally {
+      node.data.mediaToolRunning = false;
+    }
+  },
+  async pickAssetForReference(kind) {
+    if (kind !== 'image') return undefined;
+    const entry = await chooseAsset(['image']);
+    if (!entry) return undefined;
+    const node = await insertAsset(entry);
+    return node?.id;
+  },
   editImage(id, mode) {
     const source = flow.findNode(id);
     if (source?.data.url) editingImage.value = {id, url: source.data.url, mode};
@@ -990,7 +1116,22 @@ provide(canvasNodeActionsKey, {
         modelId: batch.modelId,
         params: Object.fromEntries(Object.entries({...batch.params, ...batch.effectiveParams}).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number'))
       };
-      nodes.value.push(image);
+      const context = {
+        projectId: props.projectId, canvasId: props.canvasId,
+        operationId: `adopt-image:${batch.jobId}:${asset.assetId}`, operationType: 'adoptImage',
+        sourceNodeId: source.id, sourceVersion: batch.jobId,
+        snapshot: {url: asset.url, assetId: asset.assetId, prompt: batch.prompt},
+      };
+      const graph = {
+        nodes: nodes.value as unknown as ResultGraph['nodes'],
+        edges: edges.value as unknown as ResultGraph['edges'],
+      };
+      const applied = applyResultOperation(context, {projectId: props.projectId, canvasId: props.canvasId}, graph, {
+        nodes: [image as unknown as ResultGraphNode],
+        edges: [resultDerivedEdge(context, image.id) as unknown as ResultGraphEdge],
+      });
+      if (!applied) return;
+      history.commit();
     }
     if (source.data.shotId) Object.assign(image.data, {
       shotId: source.data.shotId,
@@ -1066,6 +1207,261 @@ provide(canvasNodeActionsKey, {
   },
   setNodeMedia: applyNodeMedia,
 });
+
+async function performMediaTool(anchor: CanvasNode, source: CanvasNode, tool: MediaToolName, options: {start?: number; duration?: number; timestamp?: number; rows?: number; cols?: number; yaw?: number; pitch?: number; fov?: number}) {
+  if (!props.projectId) {
+    ElMessage.error('缺少项目信息，无法处理媒体');
+    return false;
+  }
+  const sourceUrl = source.data.url;
+  if (!sourceUrl) {
+    ElMessage.warning('请先为视频选择素材');
+    return false;
+  }
+  if (anchor.data.mediaToolRunning) return false;
+  anchor.data.mediaToolRunning = true;
+  if (source !== anchor) source.data.mediaToolRunning = true;
+  try {
+    const result = await runMediaToolApi(props.projectId, {
+      tool, source: sourceUrl, canvasId: props.canvasId, nodeId: source.id, ...options,
+    });
+    const context = {
+      projectId: props.projectId, canvasId: props.canvasId,
+      operationId: `media-tool:${source.id}:${tool}:${crypto.randomUUID()}`,
+      operationType: tool, sourceNodeId: source.id,
+      sourceVersion: sourceUrl,
+      snapshot: {sourceUrl, ...options},
+    };
+    const position = {
+      x: anchor.position.x + (anchor.dimensions?.width || storedNodeWidth(anchor)) + 80,
+      y: anchor.position.y,
+    };
+    const created: CanvasNode[] = [];
+    const imageNode = (label: string, media: {url?: string; name?: string}, at: {x: number; y: number}) => {
+      const node = createNode('image', at);
+      node.data = {
+        ...node.data,
+        label,
+        mediaName: media.name || label,
+        status: 'done',
+        url: media.url,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      return node;
+    };
+    if (tool === 'detectScenes') {
+      const scenes = result.scenes?.length ? result.scenes : [0];
+      const points = scenes.map((time, index) => ({time, label: `镜头 ${index + 1}`}));
+      const node = createNode('frameAnalysis', position);
+      node.data = {
+        ...node.data,
+        label: '拉片分析',
+        status: 'done',
+        sourceVideoUrl: sourceUrl,
+        mediaSourceNodeId: source.id,
+        analysisPoints: points,
+        text: points.map(point => `镜头 ${point.label.replace('镜头 ', '')} ${point.time.toFixed(1)}s`).join('\n'),
+        message: `识别到 ${points.length} 个镜头`,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      created.push(node);
+    } else if (tool === 'splitGrid') {
+      const items = result.items ?? [];
+      if (!items.length) {
+        ElMessage.warning('宫格切分没有生成有效图片');
+        return false;
+      }
+      const tileWidth = specOf('image')?.width ?? 280;
+      const tileHeight = 210;
+      const gap = 40;
+      for (const item of items) {
+        created.push(imageNode(`宫格 ${item.index}`, item, {
+          x: position.x + item.column * (tileWidth + gap),
+          y: position.y + item.row * (tileHeight + gap),
+        }));
+      }
+    } else if (tool === 'separateAV') {
+      const video = result.video;
+      if (!video) {
+        ElMessage.warning('分离音视频没有生成有效视频');
+        return false;
+      }
+      const videoNode = createNode('video', position);
+      videoNode.data = {
+        ...videoNode.data,
+        label: '分离视频',
+        mediaName: video.name || '分离视频',
+        status: 'done',
+        url: video.url,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      created.push(videoNode);
+      if (result.audio) {
+        const audioNode = createNode('audio', {
+          x: position.x + (specOf('video')?.width ?? 360) + 60,
+          y: position.y,
+        });
+        audioNode.data = {
+          ...audioNode.data,
+          label: '分离音频',
+          mediaName: result.audio.name || '分离音频',
+          status: 'done',
+          url: result.audio.url,
+          projectId: props.projectId,
+          canvasId: props.canvasId,
+        };
+        created.push(audioNode);
+      }
+    } else {
+      const type: NodeType = result.kind === 'audio' ? 'audio' : result.kind === 'image' ? 'image' : 'video';
+      const label = tool === 'extractAudio' ? '提取声音' : tool === 'extractFrame' ? '截取画面' : tool === 'panoramaCapture' ? '全景截图' : '截取片段';
+      const node = createNode(type, position);
+      node.data = {
+        ...node.data,
+        label,
+        mediaName: result.name || label,
+        status: 'done',
+        url: result.url,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      created.push(node);
+    }
+    const graph = {
+      nodes: nodes.value as unknown as ResultGraph['nodes'],
+      edges: edges.value as unknown as ResultGraph['edges'],
+    };
+    const applied = applyResultOperation(context, {projectId: props.projectId, canvasId: props.canvasId}, graph, {
+      nodes: created.map(node => node as unknown as ResultGraphNode),
+      edges: created.map(node => resultDerivedEdge(context, node.id) as unknown as ResultGraphEdge),
+    });
+    if (!applied) {
+      ElMessage.warning('结果已过期或重复，未写入画布');
+      return false;
+    }
+    history.commit();
+    ElMessage.success(tool === 'detectScenes'
+      ? `拉片完成，识别到 ${created[0]?.data.analysisPoints?.length ?? 0} 个镜头`
+      : tool === 'splitGrid' ? `宫格切分完成，生成 ${created.length} 张图片` : `${created[0]?.data.label ?? '媒体处理'}已完成`);
+    return true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '媒体处理失败');
+    return false;
+  } finally {
+    anchor.data.mediaToolRunning = false;
+    if (source !== anchor) source.data.mediaToolRunning = false;
+  }
+}
+
+async function performVideoAnalysis(source: CanvasNode) {
+  if (!props.projectId) {
+    ElMessage.error('缺少项目信息，无法处理媒体');
+    return false;
+  }
+  const sourceUrl = source.data.url;
+  if (!sourceUrl) {
+    ElMessage.warning('请先为视频选择素材');
+    return false;
+  }
+  if (source.data.mediaToolRunning) return false;
+  source.data.mediaToolRunning = true;
+  try {
+    const result = await runMediaToolApi(props.projectId, {
+      tool: 'analyzeVideo', source: sourceUrl, canvasId: props.canvasId, nodeId: source.id,
+    });
+    const keyframes = result.keyframes ?? [];
+    const clips = result.clips ?? [];
+    if (!keyframes.length && !clips.length) {
+      ElMessage.warning('没有可用的拉片结果');
+      return false;
+    }
+    const context = {
+      projectId: props.projectId, canvasId: props.canvasId,
+      operationId: `media-tool:${source.id}:analyzeVideo:${crypto.randomUUID()}`,
+      operationType: 'analyzeVideo', sourceNodeId: source.id,
+      sourceVersion: sourceUrl,
+      snapshot: {sourceUrl, scenes: result.scenes ?? []},
+    };
+    const frameByIndex = new Map(keyframes.map(frame => [frame.index, frame]));
+    const points = (clips.length ? clips.map(clip => ({index: clip.index, time: clip.start})) : keyframes.map(frame => ({index: frame.index, time: frame.time})))
+      .map(item => {
+        const frame = frameByIndex.get(item.index);
+        return {
+          time: item.time,
+          label: `镜头 ${item.index}`,
+          ...(frame ? {frameUrl: frame.url, frameName: frame.name} : {}),
+        };
+      });
+    const baseX = source.position.x + (source.dimensions?.width || storedNodeWidth(source)) + 80;
+    const baseY = source.position.y;
+    const created: CanvasNode[] = [];
+    const analysis = createNode('frameAnalysis', {x: baseX, y: baseY});
+    analysis.data = {
+      ...analysis.data,
+      label: '拉片分析',
+      status: 'done',
+      sourceVideoUrl: sourceUrl,
+      mediaSourceNodeId: source.id,
+      analysisPoints: points,
+      text: points.map(point => `${point.label} ${point.time.toFixed(1)}s`).join('\n'),
+      message: `识别到 ${points.length} 个镜头`,
+      projectId: props.projectId,
+      canvasId: props.canvasId,
+    };
+    created.push(analysis);
+    if (result.audio) {
+      const audio = createNode('audio', {x: baseX + (analysis.dimensions?.width || 300) + 80, y: baseY});
+      audio.data = {
+        ...audio.data,
+        label: '原音轨',
+        mediaName: result.audio.name,
+        status: 'done',
+        url: result.audio.url,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      created.push(audio);
+    }
+    clips.forEach((clip, index) => {
+      const column = index % 2;
+      const row = Math.floor(index / 2);
+      const video = createNode('video', {x: baseX + column * 320, y: baseY + 360 + row * 300});
+      video.data = {
+        ...video.data,
+        label: `镜头 ${clip.index} 片段`,
+        mediaName: clip.name,
+        status: 'done',
+        url: clip.url,
+        projectId: props.projectId,
+        canvasId: props.canvasId,
+      };
+      created.push(video);
+    });
+    const graph = {
+      nodes: nodes.value as unknown as ResultGraph['nodes'],
+      edges: edges.value as unknown as ResultGraph['edges'],
+    };
+    const applied = applyResultOperation(context, {projectId: props.projectId, canvasId: props.canvasId}, graph, {
+      nodes: created as unknown as ResultGraphNode[],
+      edges: created.map(node => resultDerivedEdge(context, node.id) as unknown as ResultGraphEdge),
+    });
+    if (!applied) {
+      ElMessage.warning('结果已过期或重复，未写入画布');
+      return false;
+    }
+    history.commit();
+    ElMessage.success(`拉片完成：${points.length} 个镜头，${keyframes.length} 张关键帧${result.audio ? '，已提取原音轨' : ''}`);
+    return true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '拉片分析失败');
+    return false;
+  } finally {
+    source.data.mediaToolRunning = false;
+  }
+}
 
 function branchInputs(ids: string[], type: 'imageGeneration' | 'videoGeneration') {
   const sources = [...new Set(ids)].map(id => flow.findNode(id));
@@ -1280,7 +1676,11 @@ onMounted(async () => {
   flow.onEdgeClick(onEdgeClick);
   flow.onMoveStart(closeAllMenus);
   flow.onMove(scheduleComposerPosition);
-  flow.onNodeDrag(scheduleComposerPosition);
+  flow.onNodeDrag(({node}) => {
+    updateAlignmentGuides(node);
+    scheduleComposerPosition();
+  });
+  flow.onNodeDragStop(applyAlignmentSnap);
   flow.onSelectionDrag(scheduleComposerPosition);
   flow.onNodesChange(scheduleComposerPosition);
   flow.onPaneClick(() => deselectAll());
@@ -1785,23 +2185,26 @@ async function renameNode(id: string) {
 
 // ---------- 节点创建与连线 ----------
 function onConnect(connection: Connection) {
-  if (!connection.source || !connection.target || connection.source === connection.target) return;
-  const exists = edges.value.some((edge) =>
-      edge.source === connection.source && edge.target === connection.target
-      && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
-  if (exists) return;
+  if (!connection.source || !connection.target || connection.source === connection.target) return false;
   const target = flow.findNode(connection.target);
   const source = flow.findNode(connection.source);
-  if (target?.data.agentManaged && (agentRunning(agentState.value) || !['asset', 'image'].includes(String(target.data.agentKind)) || connection.targetHandle !== 'reference' || !['asset', 'image', 'reference'].includes(String(source?.data.agentKind)))) return void ElMessage.info('暂停后可将项目参考或资产连接到图片节点；其他制作关系由工程维护');
-  const sourcePort = specOf(source?.type)?.outputs.find(port => port.id === connection.sourceHandle);
-  const targetPort = specOf(target?.type)?.inputs.find(port => port.id === connection.targetHandle);
-  if (!sourcePort || !targetPort || sourcePort.dataType !== targetPort.dataType) return;
-  if (target && targetPort.dataType === 'image') target.data.referenceMode = 'live';
+  if (target?.data.agentManaged && (agentRunning(agentState.value) || !['asset', 'image'].includes(String(target.data.agentKind)) || connection.targetHandle !== 'reference' || !['asset', 'image', 'reference'].includes(String(source?.data.agentKind)))) {
+    void ElMessage.info('暂停后可将项目参考或资产连接到图片节点；其他制作关系由工程维护');
+    return false;
+  }
+  if (!validateConnection(connection, {
+    sourceHandles: nodeHandles(source?.type, 'source'),
+    targetHandles: nodeHandles(target?.type, 'target'),
+    edges: edges.value,
+  })) return false;
+  const targetPort = findPort(target?.type, connection.targetHandle ?? undefined, 'target');
+  if (target && targetPort?.dataType === 'image') target.data.referenceMode = 'live';
   edges.value = normalizeStoryboardEdges(nodes.value, [...edges.value, {
     ...connection,
     id: crypto.randomUUID(),
     type: 'simplebezier'
   } as CanvasEdge]);
+  return true;
 }
 
 function onConnectEnd(event?: MouseEvent | TouchEvent) {
@@ -1922,9 +2325,19 @@ function copyNodes(ids: Set<string>) {
     ElMessage.info('请让项目 Agent 添加或复制镜头，以保留工程引用');
     return;
   }
+  const references: Record<string, { images: ClipboardReference[]; texts: ClipboardReference[] }> = {};
+  for (const node of nodes.value) {
+    if (!ids.has(node.id)) continue;
+    const inputs = canvasInputs(nodes.value, edges.value, node.id);
+    references[node.id] = {
+      images: inputs.filter(item => item.kind === 'image').map(item => ({key: item.key, name: item.name})),
+      texts: inputs.filter(item => item.kind === 'text').map(item => ({key: item.key, name: item.name})),
+    };
+  }
   clipboard = {
     nodes: nodes.value.filter((node) => ids.has(node.id)).map(toStoredNode),
     edges: edges.value.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map(toStoredEdge),
+    references,
   };
 }
 
@@ -1952,15 +2365,39 @@ async function pasteNodes(position?: { x: number; y: number }) {
         : {x: 240, y: 240};
     return point;
   })();
-  const pasted = source.nodes.map((node) => ({
-    ...structuredClone(node),
-    id: map.get(node.id)!,
-    parentNode: node.parentNode ? map.get(node.parentNode) : undefined,
-    position: node.parentNode
-        ? {...node.position}
-        : {x: Math.round(base.x + (node.position.x - minX)), y: Math.round(base.y + (node.position.y - minY))},
-    selected: true,
-  })) as CanvasNode[];
+  const remapClipboardKey = (key: string) => {
+    if (key === 'fixed') return key;
+    const [sourceId, handle] = JSON.parse(key) as [string, string];
+    const mapped = map.get(sourceId);
+    return mapped ? JSON.stringify([mapped, handle]) : undefined;
+  };
+  const pasted = source.nodes.map((node) => {
+    const copy = {
+      ...structuredClone(node),
+      id: map.get(node.id)!,
+      parentNode: node.parentNode ? map.get(node.parentNode) : undefined,
+      position: node.parentNode
+          ? {...node.position}
+          : {x: Math.round(base.x + (node.position.x - minX)), y: Math.round(base.y + (node.position.y - minY))},
+      selected: true,
+    } as CanvasNode;
+    const references = source.references?.[node.id];
+    if (references) {
+      const nextImages = references.images.flatMap(item => remapClipboardKey(item.key) ? [{key: item.key, name: item.name}] : []);
+      const nextTexts = references.texts.flatMap(item => remapClipboardKey(item.key) ? [{key: item.key, name: item.name}] : []);
+      if (Array.isArray(copy.data.referenceOrder)) {
+        copy.data.referenceOrder = copy.data.referenceOrder
+            .map(remapClipboardKey)
+            .filter((key): key is string => !!key);
+      }
+      for (const field of ['prompt', 'videoPrompt'] as const) {
+        if (typeof copy.data[field] === 'string') {
+          copy.data[field] = remapPromptReferences(copy.data[field], references.images, nextImages, references.texts, nextTexts);
+        }
+      }
+    }
+    return copy;
+  });
   const pastedEdges = source.edges
       .filter((edge) => map.has(edge.source) && map.has(edge.target))
       .map((edge) => ({
@@ -2390,7 +2827,7 @@ function onAssetPicked(entry: AssetEntry) {
 
 function assetNodeType(entry: AssetEntry): NodeType | undefined {
   const kind = assetKind(entry.name);
-  return kind === "image" ? "image" : kind === "video" ? "video" : undefined;
+  return kind === "image" ? "image" : kind === "video" ? "video" : kind === "audio" ? "audio" : undefined;
 }
 
 /** 把素材文件落到项目里（与 Toonflow 一致：插入画布会复制，项目自包含）。 */
@@ -2402,7 +2839,7 @@ async function materializeAsset(entry: AssetEntry, nodeId: string) {
 /** 把素材库文件放到画布上：图片生图片节点，视频生视频节点，文件复制进项目。 */
 async function insertAsset(entry: AssetEntry, position?: { x: number; y: number }) {
   const type = assetNodeType(entry);
-  if (!type) return void ElMessage.warning("仅支持把图片或视频素材插入画布");
+  if (!type) return void ElMessage.warning("仅支持把图片、视频或音频素材插入画布");
   const rect = workspace.value?.getBoundingClientRect();
   const base = position
       ?? (rect ? flow.screenToFlowCoordinate({x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}) : {
@@ -2464,8 +2901,8 @@ function applyNodeMedia(id: string, url: string, name?: string) {
 async function applyAssetToNode(id: string, entry: AssetEntry) {
   const node = nodes.value.find(item => item.id === id);
   if (!node || !canReplaceNodeMedia(node)) return;
-  const expected = ['video', 'videoGeneration'].includes(node.type || '') ? 'video' : 'image';
-  if (assetNodeType(entry) !== expected) return void ElMessage.warning('请选择' + (expected === 'video' ? '视频' : '图片') + '素材');
+  const expected = ['video', 'videoGeneration'].includes(node.type || '') ? 'video' : node.type === 'audio' ? 'audio' : 'image';
+  if (assetNodeType(entry) !== expected) return void ElMessage.warning('请选择' + (expected === 'video' ? '视频' : expected === 'audio' ? '音频' : '图片') + '素材');
   try {
     const url = await materializeAsset(entry, id);
     applyNodeMedia(id, url, entry.name);
@@ -2477,7 +2914,7 @@ async function applyAssetToNode(id: string, entry: AssetEntry) {
 async function pickAssetForNode(id: string) {
   const node = nodes.value.find((item) => item.id === id);
   if (!node || !canReplaceNodeMedia(node)) return;
-  const kind: AssetKind = ['video', 'videoGeneration'].includes(node.type || '') ? "video" : "image";
+  const kind: AssetKind = ['video', 'videoGeneration'].includes(node.type || '') ? "video" : node.type === 'audio' ? "audio" : "image";
   const entry = await chooseAsset([kind]);
   if (entry) await applyAssetToNode(id, entry);
 }
@@ -3060,6 +3497,30 @@ function resetTemporaryHand() {
 
 .hiddenInput {
   display: none;
+}
+
+.alignmentGuides {
+  position: fixed;
+  inset: 0;
+  z-index: 1800;
+  pointer-events: none;
+}
+
+.alignmentGuide {
+  position: fixed;
+  background: var(--el-color-primary);
+}
+
+.alignmentGuide.vertical {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.alignmentGuide.horizontal {
+  left: 0;
+  right: 0;
+  height: 1px;
 }
 
 @media (max-width: 900px) {

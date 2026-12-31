@@ -4,13 +4,13 @@
       <img :src="posterUrl" :alt="label + '封面'" @error="invalidatePoster"/>
       <button type="button" class="posterPlay" :aria-label="'播放' + label" @click="playing = true">▶</button>
     </template>
-    <video v-else :src="sourceUrl" controls muted playsinline preload="metadata" :aria-label="label"/>
+    <video v-else ref="videoElement" :src="sourceUrl" controls muted playsinline preload="metadata" :aria-label="label"/>
     <span v-if="posterError" class="posterNote" role="status">封面暂不可用，可直接播放视频</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import type {VideoFrames} from '@h3-video/shared/videoFrames';
 
 const posterCache = new Map<string, string>();
@@ -24,6 +24,11 @@ const props = withDefaults(defineProps<{
 const posterUrl = ref('');
 const posterError = ref(false);
 const playing = ref(false);
+const videoElement = ref<HTMLVideoElement>();
+function pauseIfHidden() {
+  if (document.hidden) videoElement.value?.pause();
+}
+onMounted(() => document.addEventListener('visibilitychange', pauseIfHidden));
 const label = computed(() => props.label || '视频');
 let controller: AbortController | undefined;
 let requestToken = 0;
@@ -109,12 +114,14 @@ watch([() => props.projectId, () => props.sourceUrl, () => props.poster], () => 
 watch(() => props.active, active => {
   if (active) void loadPoster();
   else {
+    videoElement.value?.pause();
     controller?.abort();
     controller = undefined;
     requestToken += 1;
   }
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', pauseIfHidden);
   controller?.abort();
   requestToken += 1;
 });

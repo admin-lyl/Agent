@@ -1,7 +1,7 @@
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {mediaToolPath, runFrameTool} from './ffmpegFrames';
+import {mediaToolPath, runFrameTool, runMediaToolPipe} from './ffmpegFrames';
 import {cropPosition, ratioNumber, type MediaMetadata, type VideoFraming} from '@h3-video/shared/videoPresentation';
 
 export async function probeMedia(source: string): Promise<Extract<MediaMetadata, { status: 'ready' }>> {
@@ -41,10 +41,13 @@ export async function inspectFrame(bytes: Buffer, ratio?: string, framing?: Vide
         const width = r >= 1 ? Math.round(720 * r / 2) * 2 : 720;
         const height = r >= 1 ? 720 : Math.round(720 / r / 2) * 2;
         const target = join(directory, 'prepared.png');
-        await runFrameTool('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
+        // 通过 stdout 管道取图再由 Node 落盘：部分 Windows 环境下子进程 ffmpeg 直接写文件会返回 Permission denied。
+        const preparedBytes = await runMediaToolPipe('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
             '-protocol_whitelist', 'file,pipe', '-i', mediaToolPath(source), '-vf', framingFilters(width, height, framing).join(','),
-            '-frames:v', '1', '-update', '1', mediaToolPath(target)]);
-        return {original, prepared: await probeMedia(target), bytes: await readFile(target)};
+            '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1']);
+        if (!preparedBytes.length) throw new Error('未能生成处理后的首尾帧');
+        await writeFile(target, preparedBytes);
+        return {original, prepared: await probeMedia(target), bytes: preparedBytes};
     } finally {
         await rm(directory, {recursive: true, force: true});
     }

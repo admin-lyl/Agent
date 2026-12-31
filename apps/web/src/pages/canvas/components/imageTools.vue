@@ -26,6 +26,9 @@
       <label v-if="mode === 'lighting'">光线<select v-model="lighting" aria-label="打光方式">
         <option v-for="value in lights" :key="value">{{ value }}</option>
       </select></label>
+      <label v-if="mode === 'variation'">变体数量<select v-model.number="variationCount" aria-label="变体数量" :disabled="busy">
+        <option v-for="value in variationCounts" :key="value" :value="value">{{ value }} 张</option>
+      </select></label>
       <template v-if="mode !== 'crop'">
         <label>编辑要求<textarea v-model="prompt" aria-label="图片编辑要求" placeholder="描述你希望发生的变化…"
                                  :disabled="busy"/></label>
@@ -45,7 +48,7 @@
     <template #footer>
       <el-button :disabled="busy" @click="emit('close')">取消</el-button>
       <el-button type="primary" :loading="busy" :disabled="!ready || mode !== 'crop' && !modelId" @click="apply">
-        {{ mode === 'crop' ? '保存为新图片' : '创建编辑节点' }}
+        {{ mode === 'crop' ? '保存为新图片' : mode === 'variation' ? '生成变体节点' : '创建编辑节点' }}
       </el-button>
     </template>
   </el-dialog>
@@ -69,27 +72,35 @@ export type ImageEditResult = {
   maskUrl?: string;
   mode?: 'inpaint' | 'expand'
 };
-const props = defineProps<{ sourceId: string; sourceUrl: string; initialMode?: 'crop' | 'inpaint' | 'expand' | 'angle' | 'lighting' }>();
+const props = defineProps<{ sourceId: string; sourceUrl: string; initialMode?: 'crop' | 'inpaint' | 'expand' | 'angle' | 'lighting' | 'variation' }>();
 const emit = defineEmits<{ close: []; apply: [result: ImageEditResult] }>();
 const modes = [{id: 'crop', label: '裁剪'}, {id: 'inpaint', label: '局部重绘'}, {
   id: 'expand',
   label: '扩图'
-}, {id: 'angle', label: '多角度'}, {id: 'lighting', label: '打光'}] as const;
+}, {id: 'angle', label: '多角度'}, {id: 'lighting', label: '打光'}, {id: 'variation', label: '图片变体'}] as const;
 const mode = ref<(typeof modes)[number]['id']>(props.initialMode || 'crop');
 const instructions = {
   crop: '拖动框选保留区域，另存为画布中的新图片。',
   inpaint: '涂抹需要修改的区域，然后描述修改要求。',
   expand: '选择向四周扩展的范围，模型将补全透明区域。',
   angle: '以当前图片为参考，生成指定视角的新图片。',
-  lighting: '保持主体和构图，调整画面光线。'
+  lighting: '保持主体和构图，调整画面光线。',
+  variation: '以当前图片为参考，保持主体和风格生成新的变体图片。'
 };
 const angles = ['正面', '左侧三分之二视角', '右侧三分之二视角', '背面', '俯视', '仰视'];
 const lights = ['柔和自然光', '左侧主光', '右侧主光', '轮廓逆光', '暖色夕阳', '冷色月光'];
-const angle = ref(angles[1]), lighting = ref(lights[0]), prompt = ref(''), brush = ref(5), padding = ref(25);
+const angle = ref(angles[1]), lighting = ref(lights[0]), prompt = ref(''), brush = ref(5), padding = ref(25), variationCount = ref(1);
 const preview = ref<HTMLCanvasElement>(), ready = ref(false), busy = ref(false), error = ref('');
 const models = ref<ModelRecord[]>([]), modelId = ref('');
 const masked = computed(() => mode.value === 'inpaint' || mode.value === 'expand');
 const availableModels = computed(() => models.value.filter(model => model.routes.some(route => route.taskType === 'image' && route.enabled && (masked.value ? route.adapterType === 'openai-images' && /^gpt-image/i.test(model.modelKey) : referenceLimit(route.adapterType, model.modelKey, 'image') > 0))));
+const variationCounts = computed(() => {
+  const counts = imageCapability(models.value.find(model => model.id === modelId.value)).counts;
+  return counts.length ? counts : [1];
+});
+watch(variationCounts, counts => {
+  if (!counts.includes(variationCount.value)) variationCount.value = counts[0] || 1;
+});
 watch(availableModels, items => {
   if (!items.some(item => item.id === modelId.value)) modelId.value = items[0]?.id || '';
 });
@@ -219,7 +230,8 @@ async function apply() {
       if (mode.value === 'inpaint' && (!painted || !prompt.value.trim())) throw Error('请涂抹修改区域并填写编辑要求');
       result.modelId = modelId.value;
       result.params = {...defaultImageParams(imageCapability(models.value.find(model => model.id === modelId.value)))};
-      const instruction = mode.value === 'angle' ? `保持参考图的主体身份、服装与细节，生成${angle.value}的画面。` : mode.value === 'lighting' ? `保持参考图的主体身份与构图，将光线调整为${lighting.value}。` : mode.value === 'expand' ? '保持原图区域，向四周自然延展画面，补全透明区域，延续原图风格、透视和光线。' : '仅修改蒙版透明区域，保持其余区域的主体和细节。';
+      if (mode.value === 'variation') result.params.count = variationCounts.value.includes(variationCount.value) ? variationCount.value : 1;
+      const instruction = mode.value === 'variation' ? '保持参考图的主体身份与整体风格，生成与当前画面不同但风格一致的变体。' : mode.value === 'angle' ? `保持参考图的主体身份、服装与细节，生成${angle.value}的画面。` : mode.value === 'lighting' ? `保持参考图的主体身份与构图，将光线调整为${lighting.value}。` : mode.value === 'expand' ? '保持原图区域，向四周自然延展画面，补全透明区域，延续原图风格、透视和光线。' : '仅修改蒙版透明区域，保持其余区域的主体和细节。';
       result.prompt = instruction + '\n' + prompt.value.trim();
       if (masked.value) {
         result.mode = mode.value as 'inpaint' | 'expand';

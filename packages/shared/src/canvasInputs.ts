@@ -1,5 +1,6 @@
 import {validatePromptImages} from './promptImageReferences';
 import {siliconFlowImageProfile} from './siliconflowImages';
+import {isInputEdge} from './canvasContract';
 
 /** Canvas connections describe live inputs. Jobs store an immutable copy at submission. */
 export type InputNode = { id: string; type?: string; data?: object };
@@ -8,7 +9,7 @@ export type InputEdge = {
     target: string;
     sourceHandle?: string | null;
     targetHandle?: string | null;
-    data?: { kind?: string }
+    data?: { kind?: string; relation?: 'input' | 'derived' | string }
 };
 export type CanvasInput = {
     key: string;
@@ -37,7 +38,7 @@ export function canvasInputs(nodes: InputNode[], edges: InputEdge[], targetId: s
     const fixed = data.referenceMode === 'fixed' || (data.referenceMode !== 'live' && !!data.referenceImageUrl);
     const inputs: CanvasInput[] = [];
     for (const edge of edges) {
-        if (edge.target !== targetId || edge.data?.kind === 'storyboardAssociation') continue;
+        if (edge.target !== targetId || !isInputEdge(edge)) continue;
         const kind = edge.targetHandle === 'prompt' ? 'text' : ['image', 'reference'].includes(edge.targetHandle || '') ? 'image' : undefined;
         if (!kind || (kind === 'image' && fixed)) continue;
         const source = nodes.find(node => node.id === edge.source);

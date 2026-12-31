@@ -1,8 +1,7 @@
 <template>
   <nodeSkeleton :id="id" :data="data" :selected="selected" node-type="imageGeneration" media-bleed media-adaptive
                 :detail="!running && data.status === 'done' && visibleResult && !visibleResult.complete ? '本批数量不符' : statusText[data.status ?? 'idle']"
-                :status-timing="currentTiming" :status-timing-status="currentTimingStatus" bottom-panel-mode="manual"
-                bottom-panel-label="编辑" v-model:panel-open="panelOpen">
+                :status-timing="currentTiming" :status-timing-status="currentTimingStatus">
     <div class="imageMediaCard"
          :class="{ working: data.status === 'running', failed: data.status === 'failed', hasBatch: canBrowseBatch }">
       <img v-if="data.url && !canBrowseBatch" :src="data.url" alt="当前输出图片" draggable="false"/>
@@ -155,7 +154,7 @@ import {resolveConnectedPrompt} from '../connectedInputs';
 import {canvasInputs, generationInputs, referenceError} from '@h3-video/shared/canvasInputs';
 import inputReferences from '../components/inputReferences.vue';
 import promptEditor from '../components/promptEditor.vue';
-import {usePromptReferenceSync} from '../usePromptReferenceSync';
+import {usePromptReferenceSync, usePromptTextReferenceSync} from '../usePromptReferenceSync';
 import creativePresets from '../components/creativePresets.vue';
 import {canvasNodeActionsKey} from '../canvasContext';
 import {openModelSetup} from '../../../lib/modelSetup';
@@ -173,7 +172,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (badgeClock) clearInterval(badgeClock);
 });
-const panelOpen = ref(false);
 const flow = useVueFlow();
 const hasImages = computed(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id).some(item => item.kind === 'image'));
 const actions = inject(canvasNodeActionsKey);
@@ -258,6 +256,8 @@ const prompt = computed({
 });
 usePromptReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
     .filter(item => item.kind === 'image').map(item => item.key), () => prompt.value, value => { prompt.value = value; });
+usePromptTextReferenceSync(() => canvasInputs(flow.getNodes.value, flow.getEdges.value, props.id)
+    .filter(item => item.kind === 'text').map(item => ({key: item.key, name: item.name})), () => prompt.value, value => { prompt.value = value; });
 const selectedModel = computed(() => imageModels.value.find(item => item.id === model.value));
 const adapter = computed(() => selectedModel.value?.routes.find(route => route.taskType === 'image' && route.enabled)?.adapterType || '');
 const model = computed({

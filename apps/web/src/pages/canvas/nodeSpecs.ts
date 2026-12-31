@@ -2,8 +2,10 @@ import type {Component} from "vue";
 import {markRaw} from "vue";
 import {
     IconBox,
+    IconFileText,
     IconFileUnknown,
     IconMovie,
+    IconMusic,
     IconPhoto,
     IconTextSize,
     IconVideo,
@@ -16,12 +18,15 @@ export type NodeType =
     | "storyboardShot"
     | "image"
     | "video"
+    | "audio"
+    | "file"
+    | "frameAnalysis"
     | "videoMerge"
     | "imageGeneration"
     | "videoGeneration"
     | "unknown"
     | "canvasGroup";
-export type DataType = "text" | "image" | "video";
+export type DataType = "text" | "image" | "video" | "audio" | "file";
 export type NodeStatus = "idle" | "running" | "done" | "failed";
 export type PromptSyncStatus = "synced" | "stale";
 
@@ -121,6 +126,22 @@ export type H3NodeData = {
     text?: string;
     prompt?: string;
     url?: string;
+    /** 媒体工具生成的来源视频，用于在拉片分析节点中回溯或继续截取。 */
+    sourceVideoUrl?: string;
+    /** 拉片分析得到的镜头切换时间点（秒）。 */
+    analysisPoints?: Array<{ time: number; label: string; frameUrl?: string; frameName?: string }>;
+    /** 用户手动触发 AI 拉片分析后的结果。 */
+    aiAnalysis?: {
+        summary: string;
+        shots: Array<{ time?: number; description: string; camera?: string; text?: string }>;
+        modelId: string;
+        modelName: string;
+    };
+    parentOperationId?: string;
+    /** 派生结果节点回溯到的来源节点（例如拉片分析继续截帧）。 */
+    mediaSourceNodeId?: string;
+    /** 媒体工具处理中，用于禁用重复触发。 */
+    mediaToolRunning?: boolean;
     promptId?: string;
     /** 单镜头的全部已完成结果；url 始终指向当前选中的最终版本。 */
     videoVersions?: VideoVersion[];
@@ -280,6 +301,42 @@ export const nodeSpecs: Record<NodeType, NodeSpec> = {
         resizable: true,
         menu: true,
     },
+    audio: {
+        label: "音频",
+        description: "导入音频素材，或保存视频提取的声音",
+        category: "素材",
+        icon: markRaw(IconMusic),
+        inputs: [],
+        outputs: [{id: "audio", label: "音频", dataType: "audio"}],
+        defaults: () => ({label: "音频", status: "idle"}),
+        width: 256,
+        resizable: true,
+        menu: true,
+    },
+    file: {
+        label: "文件",
+        description: "媒体工具生成的文件",
+        category: "素材",
+        icon: markRaw(IconFileText),
+        inputs: [],
+        outputs: [{id: "file", label: "文件", dataType: "file"}],
+        defaults: () => ({label: "文件", status: "idle"}),
+        width: 240,
+        resizable: false,
+        menu: false,
+    },
+    frameAnalysis: {
+        label: "拉片分析",
+        description: "视频镜头切换点与时间线",
+        category: "生成",
+        icon: markRaw(IconMovie),
+        inputs: [],
+        outputs: [{id: "text", label: "镜头时间线", dataType: "text"}],
+        defaults: () => ({label: "拉片分析", status: "idle", analysisPoints: []}),
+        width: 300,
+        resizable: true,
+        menu: false,
+    },
     imageGeneration: {
         label: "图片生成",
         description: "用文本和参考图生成画面",
@@ -361,9 +418,8 @@ export function specOf(type: string | undefined): NodeSpec | undefined {
     return type ? nodeSpecs[type as NodeType] : undefined;
 }
 
-export function isTypeCompatible(source: DataType, target: DataType) {
-    return source === target;
-}
+import {isTypeCompatible} from '@h3-video/shared/canvasContract';
+export {isTypeCompatible};
 
 /** 端口按所在节点与方向查找，用于连线校验与菜单过滤。 */
 export function findPort(type: string | undefined, handleId: string | undefined, kind: "source" | "target"): PortSpec | undefined {
@@ -371,6 +427,17 @@ export function findPort(type: string | undefined, handleId: string | undefined,
     if (!spec) return undefined;
     const ports = kind === "source" ? spec.outputs : spec.inputs;
     return ports.find((port) => port.id === handleId) ?? ports[0];
+}
+
+export function nodeHandles(type: string | undefined, kind: "source" | "target") {
+    const spec = specOf(type);
+    if (!spec) return [];
+    return (kind === "source" ? spec.outputs : spec.inputs).map((port) => ({
+        id: port.id,
+        type: kind,
+        dataType: port.dataType,
+        label: port.label,
+    }));
 }
 
 export function acceptsSource(type: string | undefined, dataType: DataType) {

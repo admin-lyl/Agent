@@ -64,6 +64,14 @@ describe('Toonflow canvas references', () => {
         expect(referenceError('siliconflow-image', 'unknown-edit', 'image', 1)).toContain('仅支持文字');
         expect(referenceError('openai-images', 'gpt-image-1', 'image', 3)).toBe('');
     });
+    test('derived edges never reach generation inputs while legacy edges without relation stay inputs', () => {
+        const document = structuredClone(nodes);
+        const derived = edges.map(edge => ({...edge, data: {relation: 'derived'}}));
+        expect(canvasInputs(document, derived, 'video')).toEqual([]);
+        expect(generationInputs(document, derived, 'video', '缓慢推进')).toMatchObject({prompt: '缓慢推进', images: []});
+        expect(canvasInputs(document, edges, 'video').filter(item => item.kind === 'image').map(item => item.url)).toEqual(['/a.png', '/b.png']);
+        expect(generationInputs(document, edges, 'video', '缓慢推进').prompt).toContain('保持人物服装');
+    });
     test('video route settings can restrict frames but cannot invent unsupported inputs', () => {
         expect(referenceError('siliconflow-video', 'MiniMaxAI/MiniMax-H3', 'video', 1, {firstFrame: false})).toContain('仅支持文字');
         expect(referenceError('comfyui-h3-video', 'minimax-h3-local', 'video', 2, {lastFrame: false})).toContain('最多支持 1');

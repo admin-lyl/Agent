@@ -26,12 +26,6 @@
       <span v-if="detail" class="titleDetail" dir="ltr">{{ detail }}</span>
       <span v-if="statusTimingLabel" class="statusTiming" role="note">{{ statusTimingLabel }}</span>
       <div v-if="!data.agentManaged" class="nodeActions nodrag nopan" @pointerdown.stop @dblclick.stop>
-        <el-button v-if="$slots.bottom && bottomPanelMode === 'manual'" class="panelToggle" text size="small"
-                   :aria-expanded="bottomPanelOpen" :aria-controls="`node-panel-${id}`"
-                   :aria-label="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`"
-                   :title="`${bottomPanelOpen ? '收起' : '打开'}${bottomPanelLabel}面板`"
-                   @click.stop="bottomPanelOpen = !bottomPanelOpen">{{ bottomPanelOpen ? '收起' : bottomPanelLabel }}
-        </el-button>
         <el-button text :icon="IconCopyPlus" title="创建副本" aria-label="创建副本"
                    @click.stop="actions?.duplicateNode(id)"/>
         <el-button text :icon="IconTrash" title="删除节点" aria-label="删除节点" @click.stop="actions?.removeNode(id)"/>
@@ -99,18 +93,12 @@
       </section>
     </el-dialog>
     <div
-        v-if="$slots.bottom && (!composerEligible || !composer) && (bottomPanelMode === 'selected' ? nodeSelected : bottomPanelOpen)"
+        v-if="$slots.bottom && (!composerEligible || !composer) && nodeSelected"
         :id="`node-panel-${id}`"
         class="nodeBottomPanel nodrag nopan nowheel"
-        :style="panelStyle"
-        @keydown.esc.stop="bottomPanelMode === 'manual' && (bottomPanelOpen = false)"
         @pointerdown.stop
         @dblclick.stop
         @wheel.stop>
-      <header v-if="bottomPanelMode === 'manual'" class="panelHeading">
-        <strong>{{ data.label }} · {{ bottomPanelLabel }}</strong>
-        <el-button text size="small" aria-label="关闭编辑面板" @click.stop="bottomPanelOpen = false">收起</el-button>
-      </header>
       <slot name="bottom"/>
     </div>
   </div>
@@ -120,7 +108,8 @@
 import {computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch} from "vue";
 import {Handle, Position, useVueFlow, type Connection} from "@vue-flow/core";
 import {IconCircleDashed, IconCircleDot, IconCopyPlus, IconDots, IconTrash, IconHistory} from "@tabler/icons-vue";
-import {specOf, type H3NodeData, type NodeType} from "./nodeSpecs";
+import {nodeHandles, specOf, type H3NodeData, type NodeType} from "./nodeSpecs";
+import {validateConnection} from "@h3-video/shared/canvasContract";
 import {legacyMediaTemplateWidth} from "./canvasModel";
 import {canvasNodeActionsKey} from "./canvasContext";
 import deferredNodeTools from './components/deferredNodeTools.vue';
@@ -135,12 +124,10 @@ const props = withDefaults(defineProps<{
   detail?: string;
   statusTiming?: GenerationTiming;
   statusTimingStatus?: 'running' | 'succeeded' | 'stopped';
-  bottomPanelMode?: 'selected' | 'manual';
-  bottomPanelLabel?: string;
   mediaBleed?: boolean;
   mediaAdaptive?: boolean;
   mediaBorderless?: boolean;
-}>(), {bottomPanelMode: 'selected', bottomPanelLabel: '编辑', mediaBorderless: true});
+}>(), {mediaBorderless: true});
 const timingNow = ref(Date.now());
 let timingClock: ReturnType<typeof setInterval> | undefined;
 watch(() => props.statusTimingStatus === 'running' && !!props.statusTiming?.runStartedAt, active => {
@@ -204,34 +191,6 @@ const nodeStyle = computed(() => autoMediaSize.value
         ? 'min(72vw, 360px, calc(min(56vh, 360px) * ' + previewRatio.value + '))'
         : 'min(72vw, 320px)'}
     : {width: `${size.value.width}px`, ...(size.value.height ? {height: `${size.value.height}px`} : {})});
-const bottomPanelOpen = defineModel<boolean>('panelOpen', {default: false});
-watch(nodeSelected, selected => {
-  if (!selected) bottomPanelOpen.value = false;
-});
-watch(bottomPanelOpen, open => {
-  if (!open || props.bottomPanelMode !== 'manual') return;
-  const node = flow.findNode(props.id);
-  if (!node) return;
-  flow.removeSelectedNodes(flow.getSelectedNodes.value.filter(item => item.id !== props.id));
-  flow.addSelectedNodes([node]);
-});
-const panelStyle = computed(() => {
-  const node = flow.findNode(props.id);
-  if (!node || !nodeSelected.value) return {};
-  const zoom = flow.viewport.value.zoom || 1;
-  const point = flow.flowToScreenCoordinate(node.computedPosition);
-  const width = Math.min(620, (window.innerWidth - 32) / zoom);
-  const height = Math.min(560, window.innerHeight - 120);
-  const left = Math.max(16, Math.min(point.x, window.innerWidth - width * zoom - 16));
-  const top = Math.max(80, Math.min(point.y + (node.dimensions.height + 12) * zoom, window.innerHeight - height - 16));
-  return {
-    left: `${(left - point.x) / zoom}px`,
-    top: `${(top - point.y) / zoom}px`,
-    width: `${width}px`,
-    maxHeight: `${height / zoom}px`,
-    overflowY: 'auto' as const
-  };
-});
 const editing = ref(false);
 const detailsOpen = ref(false);
 const labelDraft = ref("");
@@ -272,11 +231,10 @@ watch(() => [props.data.width, props.data.height, savedStyleSize('width'), saved
 });
 
 function isValidConnection(connection: Connection) {
-  const sourceSpec = specOf(flow.findNode(connection.source)?.type);
-  const targetSpec = specOf(flow.findNode(connection.target)?.type);
-  const sourcePort = sourceSpec?.outputs.find((port) => port.id === connection.sourceHandle);
-  const targetPort = targetSpec?.inputs.find((port) => port.id === connection.targetHandle);
-  return !!sourcePort && !!targetPort && sourcePort.dataType === targetPort.dataType;
+  return validateConnection(connection, {
+    sourceHandles: nodeHandles(flow.findNode(connection.source)?.type, 'source'),
+    targetHandles: nodeHandles(flow.findNode(connection.target)?.type, 'target'),
+  });
 }
 
 function openMenu(event: MouseEvent) {
@@ -348,21 +306,6 @@ function finishResize() {
   border-radius: var(--el-border-radius-base);
   background: var(--el-bg-color-overlay);
   box-shadow: var(--el-box-shadow-light);
-}
-
-.panelHeading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: -7px -8px 10px 0;
-  font-size: 12px;
-}
-
-.panelHeading strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .nodeSkeleton .titleBar {
@@ -463,17 +406,6 @@ function finishResize() {
   height: 24px;
   margin: 0;
   padding: 0;
-}
-
-.nodeSkeleton.composer .nodeActions :deep(.panelToggle) {
-  display: none;
-}
-
-.nodeSkeleton .nodeActions :deep(.panelToggle) {
-  width: auto;
-  min-width: 42px;
-  padding: 0 5px;
-  font-size: 11px;
 }
 
 .nodeSkeleton .cardContainer {

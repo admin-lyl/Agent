@@ -24,6 +24,8 @@
           <el-button text :icon="IconBoxMultiple" :disabled="!canGroup" @click="emit('group')">打组</el-button>
         </template>
         <el-button v-if="hasGroup" text :icon="IconDeselect" @click="emit('ungroup')">解组</el-button>
+        <el-button text :icon="IconCopy" @click="emit('copy')">复制节点</el-button>
+        <el-button text :icon="IconFolders" :disabled="!mediaCount" @click="emit('saveAsset')">添加到素材库</el-button>
         <el-button v-if="!canArrange" text :icon="IconCopyPlus" @click="emit('duplicate')">创建副本</el-button>
         <el-button text :icon="IconTrash" @click="emit('delete')">删除</el-button>
       </div>
@@ -37,8 +39,10 @@ import {canArrangeNodes, canGroupNodes, type ArrangeNode} from '../arrange';
 import {getRectOfNodes, useVueFlow} from "@vue-flow/core";
 import {
   IconBoxMultiple,
+  IconCopy,
   IconCopyPlus,
   IconDeselect,
+  IconFolders,
   IconLayoutColumns,
   IconLayoutGrid,
   IconLayoutRows,
@@ -48,6 +52,8 @@ import {
 defineProps<{ assistantOpen: boolean }>();
 const emit = defineEmits<{
   duplicate: [];
+  copy: [];
+  saveAsset: [];
   group: [];
   ungroup: [];
   delete: [];
@@ -58,6 +64,7 @@ const selected = computed(() => flow.getSelectedNodes.value);
 const visible = computed(() => selected.value.length > 1 || selected.value.length === 1 && ['unknown', 'canvasGroup'].includes(selected.value[0]?.type || ''));
 const canArrange = computed(() => canArrangeNodes(selected.value as unknown as ArrangeNode[], flow.getNodes.value as unknown as ArrangeNode[]));
 const hasGroup = computed(() => selected.value.some((node) => node.type === "canvasGroup"));
+const mediaCount = computed(() => selected.value.filter((node) => typeof node.data?.url === "string" && !!node.data.url).length);
 const canGroup = computed(() => canGroupNodes(selected.value as unknown as ArrangeNode[], flow.getNodes.value as unknown as ArrangeNode[]));
 
 const toolbarStyle = computed(() => {

@@ -91,6 +91,55 @@ export function saveCanvas(id: string, snapshot: CanvasSnapshot, command: {comma
     });
 }
 
+export type MediaToolName = "extractAudio" | "cutClip" | "extractFrame" | "detectScenes" | "analyzeVideo" | "splitGrid" | "panoramaCapture" | "separateAV";
+
+export type MediaToolResult = {
+    kind: "audio" | "video" | "image" | "frameAnalysis" | "images" | "separateAV";
+    url?: string;
+    path?: string;
+    name?: string;
+    scenes?: number[];
+    keyframes?: Array<{ index: number; time: number; url: string; path: string; name: string }>;
+    clips?: Array<{ index: number; start: number; end?: number; url: string; path: string; name: string }>;
+    audio?: { url: string; path: string; name: string };
+    video?: { url: string; path: string; name: string };
+    items?: Array<{ index: number; row: number; column: number; url: string; path: string; name: string }>;
+};
+
+export type FrameAnalysisDescription = {
+    summary: string;
+    shots: Array<{ time?: number; description: string; camera?: string; text?: string }>;
+    modelId: string;
+    modelName: string;
+};
+
+export function describeFrameAnalysis(projectId: string, body: {
+    modelId?: string;
+    prompt?: string;
+    images: Array<{ url: string; name?: string; time?: number }>;
+}): Promise<FrameAnalysisDescription> {
+    return request<FrameAnalysisDescription>(`/api/projects/${encodeURIComponent(projectId)}/frame-analysis/describe`, json(body));
+}
+
+export function runMediaTool(projectId: string, body: {
+    tool: MediaToolName;
+    source: string;
+    canvasId: string;
+    nodeId: string;
+    name?: string;
+    start?: number;
+    duration?: number;
+    timestamp?: number;
+    threshold?: number;
+    rows?: number;
+    cols?: number;
+    yaw?: number;
+    pitch?: number;
+    fov?: number;
+}): Promise<MediaToolResult> {
+    return request<MediaToolResult>(`/api/projects/${encodeURIComponent(projectId)}/media-tools`, json(body));
+}
+
 export async function uploadMedia(file: File): Promise<UploadedFile> {
     let response: Response;
     try {

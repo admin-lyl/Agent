@@ -8,6 +8,7 @@ import { applicationDirectory } from "./infrastructure/paths";
 import { installAgentRoutes } from "./routes/agent";
 import { installAssetsRoutes } from "./routes/assets";
 import { installCanvasesRoutes } from "./routes/canvases";
+import { installMediaToolsRoutes } from "./routes/mediaTools";
 import { installModelsRoutes } from "./routes/models";
 import { installProjectAssetsRoutes } from "./routes/projectAssets";
 import { installProjectCreationRoutes } from "./routes/projectCreation";
@@ -31,6 +32,7 @@ export function createApp(database: Database, options: ServerAppOptions) {
     installCanvasesRoutes(app, database, context);
     installAssetsRoutes(app, database, context);
     installProjectAssetsRoutes(app, database, context);
+    installMediaToolsRoutes(app, context);
     installStoryboardRoutes(app, database, context);
     installModelsRoutes(app, database, context);
     const webDist = options.webDirectory ?? join(applicationDirectory, "build/web");

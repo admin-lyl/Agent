@@ -28,3 +28,18 @@ test('connection changes update a closed editor while undo restores prompt and r
  expect(prompt.value).toBe('【图片引用已移除】是人物，【图片1】是场景');
  stop();
 });
+
+test('renaming a text source updates its reference tag but ambiguous names stay untouched',async()=>{
+ const {ref,nextTick}=await import('vue');
+ const {usePromptTextReferenceSync}=await import('../src/pages/canvas/usePromptReferenceSync');
+ const refs=ref([{key:'["script","text"]',name:'分镜脚本'}]);
+ const prompt=ref('参考【文本：分镜脚本】生成首帧');
+ const stop=usePromptTextReferenceSync(()=>refs.value,()=>prompt.value,value=>{prompt.value=value;});
+ refs.value=[{key:'["script","text"]',name:'第一镜脚本'}];
+ await nextTick();
+ expect(prompt.value).toBe('参考【文本：第一镜脚本】生成首帧');
+ refs.value=[{key:'["script","text"]',name:'第一镜脚本'},{key:'["script2","text"]',name:'第一镜脚本'}];
+ await nextTick();
+ expect(prompt.value).toBe('参考【文本：第一镜脚本】生成首帧');
+ stop();
+});
